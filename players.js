@@ -215,7 +215,7 @@ async function loadKodikTokens() {
   return tokens;
 }
 
-async function kodikSearchRequest(token, title) {
+async function kodikSearchRequest(token, title, timeout = 7000) {
   const params = new URLSearchParams({
     token,
     title,
@@ -225,7 +225,7 @@ async function kodikSearchRequest(token, title) {
   });
   const response = await fetch('https://kodik-api.com/search?' + params, {
     cache: 'no-store',
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!response.ok) throw new Error('HTTP ' + response.status);
   const data = await response.json();
@@ -240,18 +240,17 @@ async function searchKodik(title) {
   const ordered = kodikWorkingToken
     ? [kodikWorkingToken, ...tokens.filter((token) => token !== kodikWorkingToken)]
     : tokens;
-  let lastError = null;
-  for (const token of ordered) {
-    try {
-      const results = await kodikSearchRequest(token, value);
-      kodikWorkingToken = token;
-      return results;
-    } catch (error) {
-      lastError = error;
-    }
+  const attempts = await Promise.all(ordered.slice(0, 4).map(async (token) => {
+    try { return { token, results: await kodikSearchRequest(token, value) }; }
+    catch { return null; }
+  }));
+  const hit = attempts.find(Boolean);
+  if (hit) {
+    kodikWorkingToken = hit.token;
+    return hit.results;
   }
   kodikTokenCandidates = null;
-  throw lastError || new Error('Kodik не ответил');
+  throw new Error('Kodik не ответил — попробуй ещё раз');
 }
 
 function renderKodikResults(results, title) {

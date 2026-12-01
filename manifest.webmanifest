@@ -1,1 +1,1 @@
-{"background_color":"#0e1015","short_name":"Tsuzuki","icons":[{"sizes":"any","type":"image/png","src":"icon.png"}],"lang":"ru","theme_color":"#0e1015","display":"standalone","name":"Tsuzuki","scope":"/Tsuzuki/","start_url":"/Tsuzuki/"}
+{"background_color":"#0e1015","short_name":"Tsuzuki","icons":[{"sizes":"any","type":"image/png","src":"icon.png"}],"lang":"ru","theme_color":"#0e1015","display":"standalone","name":"Tsuzuki","scope":"./","start_url":"./"}
