@@ -4,7 +4,7 @@ import { initPlayer, openPlayer, enterPlayer, pausePlayer } from './players.js';
 
 const $ = id => document.getElementById(id);
 let login=null, pending=null, version=0, toastTimer, localUrl;
-const labels={planned:'Буду смотреть',watching:'Смотрю',completed:'Просмотрено',on_hold:'Отложено',dropped:'Брошено'};
+const labels={planned:'Р‘СѓРґСѓ СЃРјРѕС‚СЂРµС‚СЊ',watching:'РЎРјРѕС‚СЂСЋ',completed:'РџСЂРѕСЃРјРѕС‚СЂРµРЅРѕ',on_hold:'РћС‚Р»РѕР¶РµРЅРѕ',dropped:'Р‘СЂРѕС€РµРЅРѕ'};
 function note(text) {
   $('message').textContent=text;
   clearTimeout(toastTimer);
@@ -12,10 +12,10 @@ function note(text) {
 }
 function setUser(value){
   login=value;
-  $('profile').textContent=login ? '@'+login : 'Войти';
+  $('profile').textContent=login ? '@'+login : 'Р’РѕР№С‚Рё';
   $('logged').hidden=!login; $('auth').hidden=!!login;
   $('who').textContent=login||'';
-  if(!login){$('account-count').textContent='—';$('account-watching').textContent='—';$('account-completed').textContent='—';}
+  if(!login){$('account-count').textContent='вЂ”';$('account-watching').textContent='вЂ”';$('account-completed').textContent='вЂ”';}
 }
 async function accountStats(){
   if(!login)return;
@@ -36,56 +36,56 @@ function button(label,act,cls){
 }
 async function catalog(){
   const rev=++version;
-  $('catalog-state').textContent='Загружаем каталог…'; $('titles').replaceChildren();
+  $('catalog-state').textContent='Р—Р°РіСЂСѓР¶Р°РµРј РєР°С‚Р°Р»РѕРівЂ¦'; $('titles').replaceChildren();
   try{
     const rows=await api('catalog?q='+encodeURIComponent($('search').elements.q.value.trim()));
     if(rev!==version)return;
-    $('catalog-state').textContent=rows.length?'':'По этому запросу ничего не найдено.';
+    $('catalog-state').textContent=rows.length?'':'РџРѕ СЌС‚РѕРјСѓ Р·Р°РїСЂРѕСЃСѓ РЅРёС‡РµРіРѕ РЅРµ РЅР°Р№РґРµРЅРѕ.';
     if(rows.length && !$('search').elements.q.value.trim()){
       const a=rows[0], feature=el('article',null,'feature');
       const art=el('img');art.src=a.poster;art.alt='';feature.append(art);
       const copy=el('div',null,'feature-copy');
-      copy.append(el('small',[a.year,...a.genres.slice(0,2)].filter(Boolean).join('  ·  ')),el('h2',a.title));
+      copy.append(el('small',[a.year,...a.genres.slice(0,2)].filter(Boolean).join('  В·  ')),el('h2',a.title));
       if(a.original!==a.title)copy.append(el('p',a.original));
-      copy.append(button('Добавить в библиотеку',async()=>{
+      copy.append(button('Р”РѕР±Р°РІРёС‚СЊ РІ Р±РёР±Р»РёРѕС‚РµРєСѓ',async()=>{
         if(!login){pending=a;location.hash='account';return;}
-        await api('library','POST',a);note('Тайтл в библиотеке');
+        await api('library','POST',a);note('РўР°Р№С‚Р» РІ Р±РёР±Р»РёРѕС‚РµРєРµ');
       },'add'));
-      copy.append(button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes)));
-      feature.append(copy);$('titles').append(feature,el('h2','Популярные тайтлы','shelf-title'));
+      copy.append(button('РЎРјРѕС‚СЂРµС‚СЊ',()=>openPlayer(a.title,a.original,a.episodes,a.id)));
+      feature.append(copy);$('titles').append(feature,el('h2','РџРѕРїСѓР»СЏСЂРЅС‹Рµ С‚Р°Р№С‚Р»С‹','shelf-title'));
     }
     for(const a of rows){
       const card=el('article',null,'card');
       const poster=el(a.poster?'img':'div',null,'poster');
       if(a.poster){poster.src=a.poster;poster.alt='';poster.loading='lazy';}
-      const meta=[a.year,a.episodes ? a.episodes+' сер.' : '',Number(a.score)>0?'★ '+a.score:''].filter(Boolean).join(' · ');
-      card.append(poster,el('strong',a.title),el('small',meta),button('В библиотеку',async()=>{
-        if(!login){pending=a;location.hash='account';note('Войдите, чтобы сохранить тайтл');return;}
-        await api('library','POST',a);note('Тайтл в библиотеке');
-      },'add'),button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes)));
+      const meta=[a.year,a.episodes ? a.episodes+' СЃРµСЂ.' : '',Number(a.score)>0?'в… '+a.score:''].filter(Boolean).join(' В· ');
+      card.append(poster,el('strong',a.title),el('small',meta),button('Р’ Р±РёР±Р»РёРѕС‚РµРєСѓ',async()=>{
+        if(!login){pending=a;location.hash='account';note('Р’РѕР№РґРёС‚Рµ, С‡С‚РѕР±С‹ СЃРѕС…СЂР°РЅРёС‚СЊ С‚Р°Р№С‚Р»');return;}
+        await api('library','POST',a);note('РўР°Р№С‚Р» РІ Р±РёР±Р»РёРѕС‚РµРєРµ');
+      },'add'),button('РЎРјРѕС‚СЂРµС‚СЊ',()=>openPlayer(a.title,a.original,a.episodes,a.id)));
       $('titles').append(card);
     }
   }catch(e){if(rev===version)$('catalog-state').textContent=e.message;}
 }
 async function library(){
   const rev=++version, root=$('entries');root.replaceChildren();
-  if(!login){root.append(button('Войти в аккаунт',()=>location.hash='account'));return;}
+  if(!login){root.append(button('Р’РѕР№С‚Рё РІ Р°РєРєР°СѓРЅС‚',()=>location.hash='account'));return;}
   const rows=await api('library');
   if(rev!==version)return;
-  if(!rows.length)root.append(el('p','Пока пусто. Добавьте первый тайтл из каталога.'));
+  if(!rows.length)root.append(el('p','РџРѕРєР° РїСѓСЃС‚Рѕ. Р”РѕР±Р°РІСЊС‚Рµ РїРµСЂРІС‹Р№ С‚Р°Р№С‚Р» РёР· РєР°С‚Р°Р»РѕРіР°.'));
   for(const a of rows){
     const row=el('article',null,'row'),controls=el('div',null,'controls'),select=el('select');
-    select.setAttribute('aria-label','Статус '+a.title);
+    select.setAttribute('aria-label','РЎС‚Р°С‚СѓСЃ '+a.title);
     for(const [key,value] of Object.entries(labels))select.add(new Option(value,key,false,key===a.status));
     select.onchange=async()=>{
       select.disabled=true;
       try{await api('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
       catch(e){select.value=a.status;note(e.message);}finally{select.disabled=false;}
     };
-    const counter=el('span','Серий: '+a.watched);
+    const counter=el('span','РЎРµСЂРёР№: '+a.watched);
     const change=async delta=>{await api('library','PATCH',{id:a.id,delta});await library();};
-    controls.append(button('−',()=>change(-1)),counter,button('+',()=>change(1)),button('Смотреть',()=>openPlayer(a.title)),select,button('Удалить',async()=>{
-      if(confirm('Удалить «'+a.title+'» из библиотеки?')){await api('library','DELETE',{id:a.id});await library();}
+    controls.append(button('в€’',()=>change(-1)),counter,button('+',()=>change(1)),button('РЎРјРѕС‚СЂРµС‚СЊ',()=>openPlayer(a.title,'',0,a.id)),select,button('РЈРґР°Р»РёС‚СЊ',async()=>{
+      if(confirm('РЈРґР°Р»РёС‚СЊ В«'+a.title+'В» РёР· Р±РёР±Р»РёРѕС‚РµРєРё?')){await api('library','DELETE',{id:a.id});await library();}
     }));
     row.append(el('h2',a.title),controls);root.append(row);
   }
@@ -99,7 +99,7 @@ async function render(){
   if(current==='player')enterPlayer();else pausePlayer();
   try{if(current==='catalog')await catalog();if(current==='library')await library();if(current==='account')await accountStats();}catch(e){note(e.message);}
 }
-$('logout').onclick=async()=>{try{await api('logout','POST',{});pending=null;setUser(null);$('entries').replaceChildren();note('Вы вышли из аккаунта');}catch(e){note(e.message);}};
+$('logout').onclick=async()=>{try{await api('logout','POST',{});pending=null;setUser(null);$('entries').replaceChildren();note('Р’С‹ РІС‹С€Р»Рё РёР· Р°РєРєР°СѓРЅС‚Р°');}catch(e){note(e.message);}};
 $('search').onsubmit=e=>{e.preventDefault();catalog();};
 function accountHint(text) {
   const hint=$('auth-hint');
@@ -120,8 +120,8 @@ if(configured){
     }
   });
 }else{
-  accountHint('Облачные аккаунты ещё не подключены.');
-}try{setUser((await api('me')).login);}catch(e){note('Не удалось проверить вход');}
+  accountHint('РћР±Р»Р°С‡РЅС‹Рµ Р°РєРєР°СѓРЅС‚С‹ РµС‰С‘ РЅРµ РїРѕРґРєР»СЋС‡РµРЅС‹.');
+}try{setUser((await api('me')).login);}catch(e){note('РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕРІРµСЂРёС‚СЊ РІС…РѕРґ');}
 window.addEventListener('hashchange',render);
 window.addEventListener('pageshow',async e=>{if(e.persisted){try{setUser((await api('me')).login);render();}catch(err){note(err.message);}}});
 render();

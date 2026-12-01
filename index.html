@@ -133,22 +133,23 @@
       </div>
 
       <div class="source-panel" id="panel-kodik" hidden>
-        <form id="kodik-form" class="searchbar compact">
-          <span class="search-icon" aria-hidden="true">◍</span>
-          <input type="url" required name="url" placeholder="https://kodikplayer.com/…" aria-label="Ссылка на плеер Kodik">
-          <button type="submit">Открыть</button>
-        </form>
-        <p class="hint">Kodik на сайте открывается как есть — с рекламой его плеера. Без рекламы Kodik играет в приложении Tsuzuki.</p>
         <div id="kodik-results" class="fallback" hidden></div>
-        <div class="kodik-help">
-          <strong>Не нашлось автоматически?</strong>
-          <p>Вставь прямую ссылку на плеер вида <code>https://kodikplayer.com/…</code> в поле выше. Или открой тайтл в приложении Tsuzuki — там Kodik работает с автоподбором.</p>
-          <div class="fallback-actions">
-            <a class="fallback-button" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener noreferrer">Открыть Tsuzuki ↗</a>
-            <button type="button" id="kodik-copy-title" class="fallback-button ghost">Скопировать название</button>
+        <details id="kodik-manual" class="kodik-manual">
+          <summary>Вставить ссылку на Kodik вручную</summary>
+          <form id="kodik-form" class="searchbar compact">
+            <span class="search-icon" aria-hidden="true">◍</span>
+            <input type="url" required name="url" placeholder="https://kodikplayer.com/…" aria-label="Ссылка на плеер Kodik">
+            <button type="submit">Открыть</button>
+          </form>
+          <div class="kodik-help">
+            <p>Плеер Kodik открывается как есть — с рекламой. В приложении Tsuzuki тот же Kodik работает без рекламы и с автоподбором токена.</p>
+            <div class="fallback-actions">
+              <a class="fallback-button" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener noreferrer">Открыть Tsuzuki ↗</a>
+              <button type="button" id="kodik-copy-title" class="fallback-button ghost">Скопировать название</button>
+            </div>
+            <p class="hint">Внутри Kodik-плеера выбери серию. Если вместо плеера чёрный экран — открой прямую ссылку в новой вкладке.</p>
           </div>
-          <p class="hint">Внутри Kodik-плеера выбери серию. Если вместо плеера чёрный экран — открой прямую ссылку в новой вкладке.</p>
-        </div>
+        </details>
       </div>
 
       <div class="source-panel" id="panel-file" hidden>

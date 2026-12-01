@@ -22,6 +22,7 @@ let currentEpisode = null;
 let currentQuality = 0;
 let currentQuery = '';
 let currentOriginal = '';
+let currentShikimoriId = 0;
 let expectedEpisodes = 0;
 let fallbackVisible = false;
 let qualitySwitching = false;
@@ -215,14 +216,15 @@ async function loadKodikTokens() {
   return tokens;
 }
 
-async function kodikSearchRequest(token, title, timeout = 7000) {
+async function kodikSearchRequest(token, title, timeout = 7000, shikimoriId = 0) {
   const params = new URLSearchParams({
     token,
-    title,
     limit: '24',
     with_episodes: 'true',
     types: 'anime,anime-serial',
   });
+  if (Number(shikimoriId) > 0) params.set('shikimori_id', String(shikimoriId));
+  else params.set('title', title);
   const response = await fetch('https://kodik-api.com/search?' + params, {
     cache: 'no-store',
     signal: AbortSignal.timeout(timeout),
@@ -241,7 +243,7 @@ async function searchKodik(title) {
     ? [kodikWorkingToken, ...tokens.filter((token) => token !== kodikWorkingToken)]
     : tokens;
   const attempts = await Promise.all(ordered.slice(0, 4).map(async (token) => {
-    try { return { token, results: await kodikSearchRequest(token, value) }; }
+    try { return { token, results: await kodikSearchRequest(token, value, 7000, currentShikimoriId) }; }
     catch { return null; }
   }));
   const hit = attempts.find(Boolean);
@@ -359,6 +361,8 @@ function showFallback(reason, title) {
   paste.onclick = () => {
     setSource('kodik');
     updateKodikHelp(title || currentQuery);
+    const manual = $('kodik-manual');
+    if (manual) manual.open = true;
     const form = $('kodik-form');
     if (form) {
       form.hidden = false;
@@ -472,17 +476,18 @@ function normalizeTitle(value) {
   return String(value || '').toLowerCase().replace(/[^a-zа-яё0-9]+/g, '');
 }
 
-async function searchAnilibria(query, alternate = '') {
+async function searchAnilibria(query, alternate = '', shikimoriId = 0) {
   const text = String(query || '').trim();
   currentQuery = text;
   currentOriginal = String(alternate || '').trim();
+  currentShikimoriId = Number(shikimoriId) || 0;
   if (!text) { setStatus('Введи название тайтла.'); return; }
   hideFallback();
   currentRelease = null;
   currentEpisode = null;
   setStatus('Ищу в AniLibria…');
-  const host = $('anilibria-episodes');
-  if (host) host.replaceChildren();
+  const episodesHost = $('anilibria-episodes');
+  if (episodesHost) episodesHost.replaceChildren();
   try {
     const wantedTitles = [text, currentOriginal]
       .filter(Boolean)
@@ -498,10 +503,8 @@ async function searchAnilibria(query, alternate = '') {
         if (release && !seen.has(release.id)) { seen.add(release.id); releases.push(release); }
       }
     }
-    renderReleases(releases);
-    let best = null;
-    let bestScore = 0;
-    for (const release of releases) {
+    // ИЗМЕНЕНО: показываем только реально подходящие релизы, а не весь мусор из поиска.
+    const scored = releases.map((release) => {
       const names = [
         releaseTitle(release),
         release?.name?.english,
@@ -516,23 +519,25 @@ async function searchAnilibria(query, alternate = '') {
           else if (name.includes(wanted) || wanted.includes(name)) score = Math.max(score, 60);
         }
       }
-      if (score > bestScore) { best = release; bestScore = score; }
+      return { release, score };
+    });
+    const relevant = scored.filter((item) => item.score >= 60).sort((a, b) => b.score - a.score);
+    if (!relevant.length) {
+      const host = $('anilibria-releases');
+      if (host) host.replaceChildren();
+      setStatus('На AniLibria этого тайтла нет.');
+      showFallback('Подходящего релиза на AniLibria нет — скорее всего, тайтл недоступен по лицензии. Можно открыть его через Kodik.', text);
+      return;
     }
-    if (best && bestScore >= 60) {
-      const isMovie = best?.type?.value === 'MOVIE';
-      if (isMovie && expectedEpisodes > 1) {
-        setStatus(`На AniLibria есть только фильм «${releaseTitle(best)}». Сериала в AniLibria нет.`);
-        showFallback('Сериал недоступен на AniLibria по лицензии — доступен только фильм. Открой тайтл через Kodik.', text);
-        return;
-      }
-      await loadRelease(best);
-    } else if (!releases.length) {
-      setStatus('В AniLibria этого тайтла нет — скорее всего, он недоступен по лицензии.');
-      showFallback('AniLibria не отдаёт этот тайтл (лицензия или удалён из каталога). Можно найти его на Kodik.', text);
-    } else {
-      setStatus('Точного совпадения нет — выбери релиз из списка или открой тайтл через Kodik.');
-      showFallback('Подходящего релиза на AniLibria нет. Открой нужный тайтл через Kodik.', text);
+    renderReleases(relevant.map((item) => item.release));
+    const best = relevant[0].release;
+    const isMovie = best?.type?.value === 'MOVIE';
+    if (isMovie && expectedEpisodes > 1) {
+      setStatus(`На AniLibria есть только фильм «${releaseTitle(best)}». Сериала в AniLibria нет.`);
+      showFallback('Сериал недоступен на AniLibria по лицензии — доступен только фильм. Открой тайтл через Kodik.', text);
+      return;
     }
+    await loadRelease(best);
   } catch (error) {
     setStatus(error.message || 'AniLibria недоступна.');
     showFallback('AniLibria не ответила. Можно попробовать Kodik.', text);
@@ -574,14 +579,15 @@ function openKodik(value) {
   showStage('kodik');
 }
 
-export function openPlayer(title, original = '', episodeCount = 0) {
+export function openPlayer(title, original = '', episodeCount = 0, shikimoriId = 0) {
   expectedEpisodes = Number(episodeCount) || 0;
+  currentShikimoriId = Number(shikimoriId) || 0;
   location.hash = 'player';
   setSource('anilibria');
   initPlayer();
   const form = $('anilibria-search');
   if (form && form.elements.q) form.elements.q.value = title || '';
-  if (title) searchAnilibria(title, original);
+  if (title) searchAnilibria(title, original, currentShikimoriId);
   else setStatus('Найди тайтл по названию.');
 }
 
