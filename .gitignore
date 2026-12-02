@@ -22,3 +22,7 @@ app/src/main/assets/www/
 .supabase-admin.json
 .friends-accounts.json
 
+
+# site source is not a generated build
+!cloud/dist/
+!cloud/dist/**
