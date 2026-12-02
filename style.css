@@ -790,3 +790,76 @@ body.player-route .gesture-hint { margin: 6px 0 0; }
 .telegram-chip:hover { background: rgba(34,158,217,.22); }
 .new-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 17px; padding: 0 5px; border-radius: 999px; background: #ff5d48; color: #fff; font-size: 9px; font-style: normal; font-weight: 900; letter-spacing: .06em; vertical-align: middle; }
 @media (max-width: 700px) { .telegram-chip { display: none; } .telegram-cta { width: 100%; } }
+
+/* 2.0.2: главная — Telegram, возможности, манга и загрузки */
+.tg-spot {
+  position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(240px, .65fr);
+  gap: 30px; align-items: center; margin: 34px 0 26px; padding: clamp(24px, 4vw, 44px);
+  border: 1px solid rgba(34, 158, 217, .35); border-radius: 28px;
+  background: radial-gradient(700px 340px at 10% 0%, rgba(34,158,217,.26), transparent 66%), linear-gradient(135deg, #111c2a, #12141b 68%);
+  box-shadow: 0 28px 70px rgba(0,0,0,.28);
+}
+.tg-spot h2 { max-width: 640px; margin: 8px 0 12px; font-size: clamp(30px, 4vw, 52px); line-height: 1.03; }
+.tg-spot p { max-width: 600px; margin: 0 0 20px; color: #b8c8d8; }
+.tg-glow { position: absolute; width: 360px; height: 360px; right: 12%; top: -180px; border-radius: 50%; background: #229ed9; filter: blur(110px); opacity: .23; pointer-events: none; }
+.tg-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.tg-handle { color: #a8e2ff; font-size: 13px; font-weight: 700; text-decoration: none; }
+.tg-handle:hover { text-decoration: underline; }
+.tg-perks { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 18px; }
+.tg-perks span { padding: 6px 10px; border: 1px solid rgba(255,255,255,.1); border-radius: 999px; background: rgba(255,255,255,.045); color: #c9d9e7; font-size: 11.5px; }
+.tg-phone { position: relative; z-index: 1; width: min(100%, 280px); margin-left: auto; padding: 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 26px; background: #0d1017; box-shadow: 0 22px 55px rgba(0,0,0,.4); transform: rotate(2deg); }
+.tg-phone-top { display: flex; justify-content: space-between; color: #dceafa; font-size: 12px; margin-bottom: 10px; }
+.tg-phone-top span { color: #5fbce8; font-size: 10px; }
+.tg-mini-poster { height: 150px; border-radius: 14px; background: radial-gradient(circle at 66% 28%, rgba(255,255,255,.5), transparent 4%), linear-gradient(140deg, #34213e, #c56543 50%, #2a3143); }
+.tg-mini-line { height: 8px; width: 86%; margin-top: 11px; border-radius: 99px; background: rgba(255,255,255,.14); }
+.tg-mini-line.short { width: 54%; margin-top: 7px; background: rgba(255,255,255,.08); }
+.tg-mini-cta { margin-top: 13px; padding: 11px 10px; border-radius: 12px; background: #229ed9; color: #fff; text-align: center; font-size: 12px; font-weight: 800; }
+.features-strip { margin: 18px 0 30px; }
+.features-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.info-card { padding: 19px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(145deg, rgba(255,255,255,.045), rgba(255,255,255,.012)); transition: transform .18s var(--ease), border-color .18s var(--ease); }
+.info-card:hover { transform: translateY(-3px); border-color: rgba(255,145,111,.35); }
+.info-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; margin-bottom: 12px; border-radius: 10px; background: rgba(255,112,78,.13); color: var(--accent); font-size: 16px; }
+.info-card b { display: block; margin-bottom: 5px; font-size: 15px; }
+.info-card p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.manga-spot { display: grid; grid-template-columns: minmax(220px,.75fr) minmax(0,1.25fr); gap: 34px; align-items: center; margin: 34px 0; padding: clamp(22px, 4vw, 38px); border: 1px solid var(--line); border-radius: 26px; background: radial-gradient(600px 300px at 10% 8%, rgba(175,130,255,.13), transparent 68%), var(--panel); }
+.manga-visual { position: relative; min-height: 250px; }
+.manga-book { position: absolute; left: 8%; top: 12%; width: 150px; height: 210px; padding: 17px; display: flex; flex-direction: column; justify-content: flex-end; border: 1px solid rgba(255,255,255,.12); border-radius: 8px 16px 16px 8px; background: linear-gradient(145deg, #4a2b5b, #b66c50 60%, #252638); box-shadow: -10px 18px 38px rgba(0,0,0,.38); transform: rotate(-8deg); }
+.manga-book.second { left: 43%; top: 22%; transform: rotate(8deg); background: linear-gradient(145deg, #233f4f, #6e8d75 60%, #242432); }
+.manga-book span { font-size: 9px; letter-spacing: .18em; color: rgba(255,255,255,.6); }
+.manga-book b { font-size: 17px; color: #fff; }
+.manga-book small { font-size: 10px; color: rgba(255,255,255,.6); margin-top: 3px; }
+.manga-copy h2 { margin: 7px 0 12px; font-size: clamp(27px, 3.4vw, 42px); line-height: 1.08; }
+.manga-copy p { color: var(--muted); max-width: 610px; }
+.manga-list { display: grid; gap: 7px; margin: 17px 0 21px; padding: 0; list-style: none; color: var(--text-2); font-size: 13px; }
+.manga-list li::before { content: '✦'; color: var(--accent); margin-right: 8px; }
+.download-strip { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin: 28px 0 12px; padding: 26px 30px; border: 1px solid var(--line); border-radius: 22px; background: linear-gradient(120deg, rgba(255,112,78,.09), rgba(255,255,255,.02)); }
+.download-strip h2 { margin: 3px 0 6px; font-size: clamp(23px, 2.6vw, 32px); }
+.download-strip p { margin: 0; color: var(--muted); max-width: 560px; font-size: 13px; }
+.download-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; flex-shrink: 0; }
+.footer { display: flex !important; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; }
+.footer-main { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; color: var(--faint); }
+.footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
+.footer-links a { color: var(--muted); text-decoration: none; font-size: 12px; }
+.footer-links a:hover { color: var(--accent); }
+@media (max-width: 900px) {
+  .tg-spot, .manga-spot { grid-template-columns: 1fr; }
+  .tg-phone { margin: 0 auto; }
+  .features-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .download-strip { flex-direction: column; align-items: flex-start; }
+  .manga-visual { min-height: 225px; }
+}
+@media (max-width: 560px) {
+  .features-grid { grid-template-columns: 1fr; }
+  .tg-spot { margin-top: 22px; border-radius: 20px; }
+  .manga-spot { border-radius: 20px; }
+  .footer { flex-direction: column; align-items: flex-start; }
+  .tg-actions .hero-cta { width: 100%; }
+}
+
+/* 2.0.2: Telegram-строка сверху */
+.tg-topline { display: flex; align-items: center; gap: 9px; max-width: 1180px; margin: 12px auto 0; padding: 11px 14px; border: 1px solid rgba(34,158,217,.32); border-radius: 14px; background: linear-gradient(90deg, rgba(34,158,217,.16), rgba(34,158,217,.04)); color: #cfeaff; text-decoration: none; font-size: 12.5px; }
+.tg-topline:hover { border-color: rgba(34,158,217,.6); background: rgba(34,158,217,.2); }
+.tg-topline b { color: #fff; }
+.tg-topline-ico { display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 auto; border-radius: 8px; background: #229ED9; color: #fff; font-size: 13px; }
+.tg-topline-arrow { margin-left: auto; font-size: 18px; color: #7fd4ff; }
+@media (max-width: 700px) { .tg-topline { margin: 9px 14px 0; font-size: 11.5px; padding: 9px 11px; } }
