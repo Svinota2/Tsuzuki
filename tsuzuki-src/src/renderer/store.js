@@ -20,7 +20,7 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - ensureEntry: + franchise, shikiScore, airedDate, metaAt
 //  - getContinueWatching с настройками, hideContinue, clearContinue
 //  - importRates — общий импорт (MAL, AniList, Shikimori)
@@ -38,6 +38,9 @@ const EMPTY = () => ({
     accent: null, kodikToken: null, showAdult: false,
     // ИЗМЕНЕНО В 1.3: согласие на анонимную статистику (null — ещё не выбрано)
     telemetry: null,
+    // ИЗМЕНЕНО В 1.9.11: очередь удалений и снимок облака для синхронизации
+    cloudDeletes: {},
+    cloudSnapshot: null,
   },
   online: {},           // id → последняя озвучка/серия в онлайн-плеере
   // ИЗМЕНЕНО В 1.3: анонимная статистика, рекомендации, очередь синхронизации
@@ -97,7 +100,9 @@ function normalize(data) {
     if (!entry.positions || typeof entry.positions !== 'object') entry.positions = {};
     entry.score = Number(entry.score) || 0;
     entry.episodes = Number(entry.episodes) || 0;
-    entry.episodesAired = Number(entry.episodesAired) || entry.episodes || 0;
+    const aired = entry.episodesAired;
+    entry.episodesAired = aired == null || aired === '' || !Number.isFinite(Number(aired))
+      ? entry.episodes : Number(aired);
     if (entry.status === undefined) entry.status = null;
     if (!entry.title) entry.title = entry.name || 'Без названия';
     if (!entry.addedAt) entry.addedAt = entry.updatedAt || new Date().toISOString();
@@ -118,9 +123,18 @@ export async function initStore() {
 function persist() {
   // сохраняем не на каждый клик, а раз в 300 мс — так быстрее
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.saveData(state), 300);
+  saveTimer = setTimeout(flushPending, 300);
   listeners.forEach((fn) => fn());
 }
+
+function flushPending() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  window.api.saveData(state);
+}
+window.addEventListener('pagehide', flushPending);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushPending(); });
 
 // Подписка на изменения: onChange(() => перерисовать()) — вернёт функцию отписки
 export function onChange(fn) {
@@ -157,6 +171,10 @@ export function ensureEntry(anime) {
   const id = String(anime.id);
   const now = new Date().toISOString();
   const prev = state.library[id];
+  // Если тайтл вернули в список — отменяем отложенное удаление из облака.
+  if (Number(anime.id) > 0 && state.prefs.cloudDeletes?.[id]) {
+    delete state.prefs.cloudDeletes[id];
+  }
   state.library[id] = {
     status: null,
     watched: [],
@@ -203,6 +221,59 @@ export function setOnlineState(id, patch) {
 
 export const getOnlineState = (id) => state.online[String(id)] || null;
 
+// ИЗМЕНЕНО В 1.9.7: «Продолжить просмотр» синхронизируется между устройствами.
+// Отдаём/принимаем только небольшие поля карточки, чтобы не раздувать metadata.
+export function getCloudContinue() {
+  return Object.entries(state.online || {})
+    .map(([id, v]) => ({
+      id: String(id),
+      tr: v?.tr || '',
+      trTitle: v?.trTitle || '',
+      season: v?.season || 0,
+      episode: v?.episode || 0,
+      title: v?.title || '',
+      poster: v?.poster || '',
+      kind: v?.kind || '',
+      animeStatus: v?.animeStatus || '',
+      at: v?.at || '',
+      hidden: !!v?.hidden,
+    }))
+    .filter((v) => v.title && v.episode)
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+    .slice(0, 20);
+}
+
+export function applyCloudContinue(rows) {
+  if (!Array.isArray(rows) || !rows.length) return 0;
+  let changed = 0;
+  for (const row of rows) {
+    const id = String(row?.id || '');
+    if (!id || !row?.title || !row?.episode) continue;
+    const local = state.online[id];
+    const remoteAt = new Date(row.at || 0).getTime();
+    const localAt = new Date(local?.at || 0).getTime();
+    if (!local || remoteAt > localAt) {
+      state.online[id] = {
+        ...(local || {}),
+        id: Number(id),
+        tr: row.tr || '',
+        trTitle: row.trTitle || '',
+        season: Number(row.season) || 0,
+        episode: Number(row.episode) || 0,
+        title: row.title,
+        poster: row.poster || '',
+        kind: row.kind || '',
+        animeStatus: row.animeStatus || '',
+        at: row.at || new Date().toISOString(),
+        hidden: !!row.hidden,
+      };
+      changed++;
+    }
+  }
+  if (changed) persist();
+  return changed;
+}
+
 // Последние открытые серии — для блока «Продолжить просмотр».
 // Что прятать, настраивается в CONFIG (и в «Настройках» → «Главная»).
 export function getContinueWatching(limit = CONFIG.CONTINUE_LIMIT) {
@@ -222,12 +293,14 @@ export function hideContinue(id) {
   const v = state.online[String(id)];
   if (!v) return;
   v.hidden = true;
+  v.at = new Date().toISOString(); // ИЗМЕНЕНО В 1.9.7: скрытие уходит на другие устройства
   persist();
 }
 
 // Убрать всё из «Продолжить просмотр»
 export function clearContinue() {
-  for (const v of Object.values(state.online || {})) if (v) v.hidden = true;
+  const now = new Date().toISOString();
+  for (const v of Object.values(state.online || {})) if (v) { v.hidden = true; v.at = now; }
   persist();
 }
 
@@ -276,8 +349,17 @@ export function setFolder(anime, folder) {
 }
 
 export function removeEntry(id) {
-  delete state.library[String(id)];
-  delete state.online[String(id)];
+  const key = String(id);
+  delete state.library[key];
+  delete state.online[key];
+  for (const collection of state.collections) {
+    collection.ids = collection.ids.filter((item) => item !== key);
+  }
+  // ИЗМЕНЕНО В 1.9.11: удаление уходит в облако и переживает перезапуск приложения.
+  if (Number(id) > 0) {
+    if (!state.prefs.cloudDeletes) state.prefs.cloudDeletes = {};
+    state.prefs.cloudDeletes[key] = new Date().toISOString();
+  }
   persist();
 }
 
@@ -337,6 +419,8 @@ export const isWatched = (id, ep) => !!getEntry(id)?.watched.includes(ep);
 export const watchedCount = (id) => getEntry(id)?.watched.length || 0;
 
 export function setEpisodeWatched(anime, ep, watched = true) {
+  ep = Number(ep);
+  if (!Number.isSafeInteger(ep) || ep < 1 || isWatched(anime.id, ep) === watched) return;
   const e = ensureEntry(anime);
   const set = new Set(e.watched);
   watched ? set.add(ep) : set.delete(ep);
@@ -350,6 +434,7 @@ export function setEpisodeWatched(anime, ep, watched = true) {
   autoStatus(e);
   pushSync(e.id); // ИЗМЕНЕНО В 1.3: на синхронизацию
   touch(e);
+  flushPending();
 }
 
 export const toggleEpisode = (anime, ep) => setEpisodeWatched(anime, ep, !isWatched(anime.id, ep));
@@ -388,7 +473,7 @@ export function savePosition(id, fileName, seconds) {
   e.positions[fileName] = Math.floor(seconds);
   // позицию сохраняем тихо, без перерисовки интерфейса
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => window.api.saveData(state), 300);
+  saveTimer = setTimeout(flushPending, 300);
 }
 export const getPosition = (id, fileName) => getEntry(id)?.positions?.[fileName] || 0;
 
@@ -429,6 +514,87 @@ export function importRates(rates, mode = 'overwrite') {
 
 // Старое имя — оставлено, чтобы не ломать вызовы
 export const importShikimoriRates = (rates) => importRates(rates).added;
+
+// ИЗМЕНЕНО В 1.9.5: применить строки облачной библиотеки к локальной.
+// Нужно для фоновой синхронизации: статус/серии, изменённые на телефоне,
+// подтягиваются на ПК (и наоборот). Локальные записи без облачной пары не трогаем.
+export function applyCloudRows(rows) {
+  if (!Array.isArray(rows) || !rows.length) return 0;
+  const allowed = new Set(CONFIG.STATUSES.map((s) => s.id));
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const row of rows) {
+    const id = Number(row?.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const status = allowed.has(row.status) ? row.status : 'planned';
+    const watched = Math.max(0, Math.min(100000, Number(row.watched) || 0));
+    let e = getEntry(id);
+    if (!e) {
+      e = ensureEntry({
+        id,
+        russian: String(row.title || 'Без названия'),
+        name: String(row.title || ''),
+        poster: { mainUrl: row.poster || '' },
+      });
+      e.status = status;
+      e.watched = range(1, watched);
+      e.updatedAt = now;
+      changed++;
+      continue;
+    }
+    let dirty = false;
+    if (e.status !== status) { e.status = status; dirty = true; }
+    const max = Number(e.episodes) > 0 ? Number(e.episodes) : watched;
+    const target = range(1, Math.min(watched, max));
+    const current = Array.isArray(e.watched) ? e.watched : [];
+    if (current.length !== target.length || current.some((value, index) => value !== target[index])) {
+      e.watched = target;
+      dirty = true;
+    }
+    if (dirty) { e.updatedAt = now; changed++; }
+  }
+  if (changed) persist();
+  return changed;
+}
+
+// ИЗМЕНЕНО В 1.9.11: удаления из облака применяются на всех устройствах.
+export function applyCloudDeletions(ids) {
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  let changed = 0;
+  for (const raw of ids) {
+    const key = String(raw);
+    if (state.library[key]) { delete state.library[key]; changed++; }
+    delete state.online[key];
+    for (const collection of state.collections || []) {
+      collection.ids = (collection.ids || []).filter((item) => item !== key);
+    }
+  }
+  if (changed) persist();
+  return changed;
+}
+
+// Снимок последнего известного облака — чтобы после перезапуска приложения
+// понять, что тайтл удалили на другом устройстве, а не создать его заново.
+export const getCloudSnapshot = () => state.prefs.cloudSnapshot || null;
+export function setCloudSnapshot(value) {
+  const next = value || null;
+  if (JSON.stringify(state.prefs.cloudSnapshot || null) === JSON.stringify(next)) return;
+  state.prefs.cloudSnapshot = next;
+  persist();
+}
+
+export const getCloudDeletes = () => Object.keys(state.prefs.cloudDeletes || {});
+export function clearCloudDeletes(ids) {
+  if (!Array.isArray(ids) || !ids.length) return;
+  let changed = false;
+  for (const id of ids) {
+    if (state.prefs.cloudDeletes && state.prefs.cloudDeletes[String(id)]) {
+      delete state.prefs.cloudDeletes[String(id)];
+      changed = true;
+    }
+  }
+  if (changed) persist();
+}
 
 // ---------- Дозаполнение сведений у старых записей ----------
 // Записи, у которых нет франшизы или оценки Shikimori (созданы до обновления)

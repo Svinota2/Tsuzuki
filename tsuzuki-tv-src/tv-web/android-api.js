@@ -36,8 +36,8 @@
   // у каждого свой. Замени НИК на свой ник на GitHub (публичный репозиторий релизов).
   // Формат: { "versionCode": 8, "versionName": "1.6.0", "apk": "https://…apk",
   //           "sha256": "hex…", "page": "https://…/releases", "notes": "…" }
-  var UPDATE_URL_TV = 'https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-tv.json';
-  var UPDATE_URL_PHONE = 'https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-phone.json';
+  var UPDATE_URL_TV = 'https://api.github.com/repositories/1449356634/releases/latest';
+  var UPDATE_URL_PHONE = 'https://api.github.com/repositories/1449356634/releases/latest';
   // Старое имя оставлено запасным: используется, если адрес для этой платформы пуст.
   var UPDATE_URL = '';
   // Разрешённые хосты для скачивания APK (только https). Свой сайт добавь сюда.
@@ -60,7 +60,7 @@
   var KODIK_API = 'https://kodik-api.com';
   var KODIK_TOKENS_URL = 'https://raw.githubusercontent.com/YaNesyTortiK/AnimeParsers/refs/heads/main/kdk_tokns/tokens.json';
   var KODIK_CACHE_KEY = 'tsuzuki.kodik.token';
-  var KODIK_UA = 'Tsuzuki/1.6.5 (anime tracker)';
+  var KODIK_UA = 'Tsuzuki/1.8.4 (anime tracker)';
 
   function b64utf8(s) {
     try {
@@ -154,12 +154,15 @@
   }
 
   // Запрос с токеном. Если публичный токен протух — один раз обновляем и повторяем.
+  // ИЗМЕНЕНО В 1.7.1: снова работает автоподбор токена Kodik (как в 1.6.x).
+  // Сначала свой токен из настроек, иначе публичный из AnimeParsers.
   async function kodikCall(path, params, fromRenderer) {
     var resolved = await resolveKodikToken(fromRenderer);
     try {
       return { data: await kodikRequest(path, Object.assign({}, params, { token: resolved.token })), source: resolved.source };
     } catch (err) {
-      if (!/токен|token/i.test(String((err && err.message) || '')) || resolved.source === 'user') throw err;
+      var msg = String((err && err.message) || '');
+      if (!/токен|token/i.test(msg) || resolved.source === 'user') throw err;
       clearKodikCache();
       var fresh = await fetchPublicKodikToken();
       return { data: await kodikRequest(path, Object.assign({}, params, { token: fresh })), source: 'public' };
@@ -183,6 +186,23 @@
       B[method].apply(B, [id].concat(args));
     });
   }
+
+  // ДОБАВЛЕНО В 1.8.2: отступ сверху под фронталку/статус-бар (телефон).
+  // Значение читается из Java (safeTopDp) и отдаётся в CSS как --safe-top.
+  function applySafeTop() {
+    try {
+      var dp = 0;
+      if (window.__deviceType === 'phone' && window.AndroidBridge && typeof window.AndroidBridge.safeTopDp === 'function') {
+        dp = Number(window.AndroidBridge.safeTopDp()) || 0;
+      }
+      if (!(dp > 0)) dp = 24;
+      document.documentElement.style.setProperty('--safe-top', dp + 'px');
+    } catch (e) {
+      try { document.documentElement.style.setProperty('--safe-top', '24px'); } catch (e2) { /* ignore */ }
+    }
+  }
+  applySafeTop();
+  window.addEventListener('resize', applySafeTop);
 
   async function http(method, url, headers, body) {
     return call('request', method, url, JSON.stringify(headers || {}), body || '');
@@ -268,6 +288,23 @@
   }
 
   window.api = {
+    openDirectVideo: function (url, opts) {
+      if (opts && (opts.qualities || opts.openingStop)) {
+        B.openDirectVideoEx(url, opts.title || '', Number(opts.openingStart) || 0, Number(opts.openingStop) || 0, JSON.stringify(opts.qualities || []));
+      } else {
+        B.openDirectVideo(url);
+      }
+    },
+    getBlocklist: async function() {
+      var response = await http('GET', 'https://api.github.com/repositories/1449356634/releases/latest', {}, '');
+      if (response.status !== 200) throw new Error('Список недоступен');
+      var release = JSON.parse(response.text);
+      var asset = (release.assets || []).find(function(a) { return a.name === 'blocked.json'; });
+      if (!asset || !updateHostAllowed(asset.browser_download_url)) throw new Error('Список недоступен');
+      var list = await http('GET', asset.browser_download_url, {}, '');
+      if (list.status !== 200) throw new Error('Список недоступен');
+      return JSON.parse(list.text);
+    },
     isTV: true,
     platform: (window.__deviceType === 'phone' ? 'android-phone' : 'android-tv'),
 
@@ -420,6 +457,14 @@
         if (res.status === 404) { lastUpdate = { status: 'disabled', reason: 'not-found' }; return lastUpdate; }
         if (res.status >= 400) throw new Error('сервер');
         var info = JSON.parse(res.text || '{}');
+        if (Array.isArray(info.assets)) {
+          var filename = window.__deviceType === 'phone' ? 'version-phone.json' : 'version-tv.json';
+          var asset = info.assets.find(function (item) { return item.name === filename; });
+          if (!asset || !updateHostAllowed(asset.browser_download_url)) throw new Error('Манифест обновления не найден');
+          res = await http('GET', asset.browser_download_url, {}, '');
+          if (res.status !== 200) throw new Error('Манифест недоступен');
+          info = JSON.parse(res.text);
+        }
         var current = 0;
         try { current = Number(B.getVersionCode()) || 0; } catch (e) { current = 0; }
         if (Number(info.versionCode) > current) {
@@ -498,7 +543,36 @@
       });
     },
 
-    // ---------- Системные функции ПК — на Android не нужны ----------
+    // ДОБАВЛЕНО В 1.8.0: онлайн-каталог и читалка манги (MangaDex)
+    mangaRequest: function (path) {
+      var url = 'https://api.mangadex.org' + String(path || '');
+      return http('GET', url, { 'User-Agent': KODIK_UA, Accept: 'application/json' }, '').then(function (r) {
+        if (!r || r.status !== 200) throw new Error('MangaDex ответил ' + ((r && r.status) || '?'));
+        return JSON.parse(r.text);
+      });
+    },
+
+    // ДОБАВЛЕНО В 1.8.0: картинки манги как data-URL (страницы, обложки)
+    imageDataUrl: function (url) {
+      return call('imageDataUrl', url).then(function (r) { return r && r.data; });
+    },
+
+    // ДОБАВЛЕНО В 1.8.3: AniLibria — каталог и прямые HLS-серии
+    anilibriaRequest: function (path) {
+      var url = 'https://anilibria.top/api/v1' + String(path || '');
+      return http('GET', url, { 'User-Agent': KODIK_UA, Accept: 'application/json' }, '').then(function (r) {
+        if (!r || r.status !== 200) throw new Error('AniLibria ответила ' + ((r && r.status) || '?'));
+        return JSON.parse(r.text);
+      });
+    },
+    // ДОБАВЛЕНО В 1.8.2: страницы манги кэшируются в файл и раздаются
+    // WebViewAssetLoader по своему origin (data-URL получались слишком большими).
+    cacheImage: function (url) {
+      return call('cacheImage', url).then(function (r) {
+        if (!r || !r.path) throw new Error('кэш картинки недоступен');
+        return 'https://appassets.androidplatform.net' + r.path;
+      });
+    },
     setCloseToTray: async function () { return { ok: false }; },
     setAutostart: async function () { return { ok: false }; },
     // ИЗМЕНЕНО В 1.5: фоновая проверка новых серий (WorkManager) и проверка по кнопке
@@ -532,7 +606,10 @@
     openPlayer: function (url, title) { return call('openPlayer', url, title || ''); },
 
     // Сайты и сервисы открываются в браузере или приложении сервиса
-    openWeb: async function (url) { B.openExternal(url); },
+    openWeb: async function (url) {
+      if (url === "https://mangalib.me/ru/manga/list") B.openMangaLib();
+      else B.openExternal(url);
+    },
     openExternal: async function (url) { B.openExternal(url); },
 
     // ---------- Блокировка рекламы: на Android недоступна (WebView) ----------

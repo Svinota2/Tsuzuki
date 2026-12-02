@@ -5,7 +5,7 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - file:openText — открыть файл списка (.xml/.gz/.json) для импорта
 //  - anilist:graphql — запрос к AniList для импорта по нику
 // ------------------------------------------------------------
@@ -189,6 +189,9 @@ async function shikiRequest(urlPath, options = {}) {
 // он не обязателен: если токен не задан, берём рабочий публичный токен из
 // открытой библиотеки AnimeParsers (github.com/YaNesyTortiK/AnimeParsers).
 // Публичный токен общий и может перестать работать — тогда вставь свой.
+// ДОБАВЛЕНО В 1.9.0: прямые HLS-ссылки Kodik (свой плеер без рекламы) и скачивание серий
+require('./kodik-video').register(ipcMain);
+
 const KODIK_API = 'https://kodik-api.com';
 
 let autoKodikToken = null; // { token, source, at }
@@ -298,24 +301,20 @@ async function kodikRequest(urlPath, params = {}) {
   return data;
 }
 
-// Запрос с нужным токеном. Если публичный токен протух — один раз
-// перезапрашиваем список токенов и повторяем запрос.
+// Запрос с нужным токеном: свой токен пользователя в приоритете, иначе
+// публичный из AnimeParsers. Если публичный протух — один раз перезапрашиваем
+// список токенов и повторяем запрос.
+// ИЗМЕНЕНО В 1.7.1: снова работает автоподбор токена Kodik (как в 1.6.x).
 async function kodikCall(urlPath, params, fromRenderer) {
-  let resolved = await resolveKodikToken(fromRenderer);
+  const resolved = await resolveKodikToken(fromRenderer);
   try {
-    return {
-      data: await kodikRequest(urlPath, { ...params, token: resolved.token }),
-      source: resolved.source === 'user' ? 'user' : 'public',
-    };
+    return { data: await kodikRequest(urlPath, { ...params, token: resolved.token }), source: resolved.source };
   } catch (err) {
     const tokenProblem = /токен|token/i.test(String(err?.message || ''));
     if (!tokenProblem || resolved.source === 'user') throw err;
     forgetAutoToken();
     const fresh = await fetchPublicKodikToken();
-    return {
-      data: await kodikRequest(urlPath, { ...params, token: fresh }),
-      source: 'public',
-    };
+    return { data: await kodikRequest(urlPath, { ...params, token: fresh }), source: 'public' };
   }
 }
 
@@ -375,6 +374,7 @@ function registerIpc() {
   // Открыть текстовый файл (импорт списков из других программ).
   // .gz распаковываем сами — MyAnimeList отдаёт экспорт в .xml.gz
   ipcMain.handle('file:openText', async (_e, { title, extensions } = {}) => {
+
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: title || 'Выбери файл',
       filters: [{ name: 'Файлы списка', extensions: extensions || ['xml', 'gz', 'json', 'txt'] }],
@@ -393,6 +393,44 @@ function registerIpc() {
   });
 
   // AniList (импорт списка по нику). Только чтение открытых данных.
+  ipcMain.handle('manga:download', async (event, volume) => {
+    if (!['02kats','03kats','04kats','05kats','06kats1912','07kats','09kats1912','10kats1912','11kats','12kats'].includes(volume)) throw new Error('Неизвестный том');
+    const name = 'Hokusai_manga_-_hokusaimanga' + volume + '.pdf';
+    const hash = require('crypto').createHash('md5').update(name).digest('hex');
+    const url = 'https://upload.wikimedia.org/wikipedia/commons/' + hash[0] + '/' + hash.slice(0,2) + '/' + name;
+    const {filePath} = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {defaultPath:name, filters:[{name:'PDF',extensions:['pdf']}]});
+    if (!filePath) return false;
+    const archiveId = 'hokusaimanga' + volume;
+    const mirrors = [`https://archive.org/download/${archiveId}/${archiveId}.pdf`, url];
+    let bytes;
+    for (const mirror of mirrors) {
+      try {
+        const response = await net.fetch(mirror, {signal: AbortSignal.timeout(90000)});
+        if (!response.ok) continue;
+        const data = Buffer.from(await response.arrayBuffer());
+        if (data.subarray(0,5).toString() === '%PDF-') { bytes = data; break; }
+      } catch { /* Следующий архив хранит тот же том. */ }
+    }
+    if (!bytes) throw new Error('Сейчас оба архива недоступны. Попробуй позже.');
+    const tmp = filePath + '.' + require('crypto').randomUUID() + '.part';
+    try {
+      await fs.promises.writeFile(tmp, bytes, {flag:'wx'});
+      await fs.promises.rename(tmp, filePath);
+    } finally { await fs.promises.rm(tmp, {force:true}); }
+    return true;
+  });
+
+  // ИЗМЕНЕНО В 1.7.0
+  ipcMain.handle('blocklist:get', async () => {
+    const response = await net.fetch(settings.BLOCKLIST_URL, { headers: { 'User-Agent': settings.USER_AGENT } });
+    if (!response.ok) throw new Error('Список ограничений недоступен');
+    const release = await response.json();
+    const asset = release.assets?.find(item => item.name === 'blocked.json');
+    if (!asset || !/^https:\/\/github\.com\//.test(asset.browser_download_url)) throw new Error('Список ограничений отсутствует');
+    const list = await net.fetch(asset.browser_download_url);
+    if (!list.ok) throw new Error('Список ограничений недоступен');
+    return list.json();
+  });
   ipcMain.handle('anilist:graphql', async (_e, query, variables) => {
     const res = await net.fetch('https://graphql.anilist.co', {
       method: 'POST',
@@ -454,6 +492,48 @@ function registerIpc() {
       ? data
       : (data?.results || data?.translations || Object.values(data || {}));
     return { count: list.length, source: source === 'user' ? 'user' : 'public' };
+  });
+
+  // ДОБАВЛЕНО В 1.8.3: AniLibria — публичный каталог и прямые HLS-серии.
+  ipcMain.handle('anilibria:request', async (_e, path) => {
+    const url = new URL('https://anilibria.top/api/v1' + String(path || ''));
+    if (url.protocol !== 'https:' || url.hostname !== 'anilibria.top' || !url.pathname.startsWith('/api/v1/')) {
+      throw new Error('Недопустимый адрес API AniLibria');
+    }
+    const res = await net.fetch(url.toString(), {
+      headers: { 'User-Agent': settings.USER_AGENT, Accept: 'application/json' },
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`AniLibria ответила ${res.status}: ${text.slice(0, 200)}`);
+    return JSON.parse(text);
+  });
+  // Манга: запросы к публичному API MangaDex (без ключа).
+  // ДОБАВЛЕНО В 1.8.0: онлайн-каталог и читалка манги.
+  ipcMain.handle('manga:request', async (_e, path) => {
+    const url = new URL('https://api.mangadex.org' + String(path || ''));
+    if (url.protocol !== 'https:' || url.hostname !== 'api.mangadex.org') {
+      throw new Error('Недопустимый адрес API манги');
+    }
+    // ДОБАВЛЕНО В 1.8.7: таймаут, чтобы «онлайн-каталог» не висел минуту,
+    // если MangaDex заблокирован в сети (в РФ он часто недоступен).
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await net.fetch(url.toString(), {
+        headers: { 'User-Agent': settings.USER_AGENT, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`MangaDex ответил ${res.status}: ${text.slice(0, 200)}`);
+      return JSON.parse(text);
+    } catch (err) {
+      if (err && (err.name === 'AbortError' || /aborted/i.test(String(err.message)))) {
+        throw new Error('MangaDex не отвечает — возможно, он заблокирован в вашей сети');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   ipcMain.handle('folder:pick', async () => {

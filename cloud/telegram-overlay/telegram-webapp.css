@@ -1,0 +1,68 @@
+/* Telegram Mini App — только для сборки telegram.
+   Обычный браузер не получает этот файл. */
+:root.tsuzuki-telegram {
+  --tsz-safe-top: var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --tsz-safe-right: var(--tg-safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --tsz-safe-bottom: var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --tsz-safe-left: var(--tg-safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --tsz-content-top: var(--tg-content-safe-area-inset-top, 0px);
+  --tsz-content-bottom: var(--tg-content-safe-area-inset-bottom, 0px);
+  --tsz-keyboard-offset: 0px;
+  --tsz-viewport-height: 100dvh;
+}
+
+html.tsuzuki-telegram,
+html.tsuzuki-telegram body {
+  min-height: var(--tsz-viewport-height, 100dvh);
+}
+
+html.tsuzuki-telegram body {
+  overflow-x: hidden;
+}
+
+html.tsuzuki-telegram .topbar {
+  padding-top: calc(var(--tsz-safe-top) + var(--tsz-content-top) + 14px);
+  padding-left: max(14px, var(--tsz-safe-left));
+  padding-right: max(14px, var(--tsz-safe-right));
+}
+
+html.tsuzuki-telegram main {
+  padding-bottom: calc(118px + var(--tsz-safe-bottom) + var(--tsz-content-bottom));
+}
+
+html.tsuzuki-telegram .bottomnav {
+  left: max(12px, var(--tsz-safe-left));
+  right: max(12px, var(--tsz-safe-right));
+  bottom: calc(8px + var(--tsz-safe-bottom) + var(--tsz-content-bottom) + var(--tsz-keyboard-offset));
+}
+
+html.tsuzuki-telegram .toast {
+  bottom: calc(86px + var(--tsz-safe-bottom) + var(--tsz-content-bottom) + var(--tsz-keyboard-offset));
+}
+
+html.tsuzuki-telegram .auth-panel,
+html.tsuzuki-telegram .account-panel {
+  scroll-margin-bottom: calc(150px + var(--tsz-keyboard-offset));
+}
+
+html.tsuzuki-telegram input,
+html.tsuzuki-telegram textarea,
+html.tsuzuki-telegram select {
+  scroll-margin-block: calc(90px + var(--tsz-keyboard-offset)) 150px;
+}
+
+html.tsuzuki-telegram.tsz-keyboard-open .bottomnav {
+  /* Нижняя навигация остаётся доступной и поднимается над клавиатурой. */
+  transition: bottom .18s ease-out;
+}
+
+html.tsuzuki-telegram .footer {
+  padding-bottom: calc(32px + var(--tsz-safe-bottom) + var(--tsz-content-bottom));
+}
+
+/* Telegram часто открывает Mini App в тёмной теме — не даём фону мигнуть белым. */
+@media (prefers-color-scheme: light) {
+  html.tsuzuki-telegram {
+    background: #0e1015;
+  }
+}

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <!-- Откуда можно грузить картинки, видео и скрипты. Добавил новый сайт с картинками — допиши сюда. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' https: data: file:; media-src 'self' https: file: blob:; frame-src https://rutube.ru https://vkvideo.ru https://kodikplayer.com https://*.kodikplayer.com https://kodik.info https://*.kodik.info https://kodik.biz https://*.kodik.biz; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; font-src 'self' data:; connect-src 'self' https:" />
+  <title>Tsuzuki</title>
+  <link rel="stylesheet" href="styles/theme.css" />
+  <link rel="stylesheet" href="styles/app.css" />
+  <link rel="stylesheet" href="vendor/video-js.min.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Боковое меню. Новый раздел: добавь ссылку сюда и маршрут в app.js -->
+    <aside class="sidebar">
+      <a class="logo" href="#/catalog" title="На главную — каталог">
+        <span class="logo-mark"><img class="logo-img" src="icon.png" alt=""></span>
+        <span class="logo-text">Tsuzuki</span>
+      </a>
+      <nav class="nav">
+        <a href="#/catalog" data-route="catalog"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span>Каталог</a>
+        <a href="#/manga" data-route="manga"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M3.5 5.5A2.5 2.5 0 0 1 6 3h5.5v16H6a2.5 2.5 0 0 0-2.5 2.5z"/><path d="M20.5 5.5A2.5 2.5 0 0 0 18 3h-5.5v16H18a2.5 2.5 0 0 1 2.5 2.5z"/></svg></span>Манга</a>
+        <a href="#/discover" data-route="discover"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z"/><path d="M18.5 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/></svg></span>Для тебя</a>
+        <a href="#/people" data-route="people"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20.2c0-3.6 3.1-5.7 7-5.7s7 2.1 7 5.7"/></svg></span>Люди</a>
+        <a href="#/library" data-route="library"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M6 3h9a2 2 0 0 1 2 2v16l-6.5-4.5L4 21V5a2 2 0 0 1 2-2z"/></svg></span>Библиотека</a>
+      <a href="#/account" data-route="account"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M4.8 20c0-3.8 3.2-6 7.2-6s7.2 2.2 7.2 6"/></svg></span>Аккаунт</a>
+        <a href="#/history" data-route="history"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5"/><path d="M4 4.5V8h3.5"/><path d="M12 8v4.2l2.6 1.6"/></svg></span>История</a>
+        <a href="#/calendar" data-route="calendar"><span class="nav-ico"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg></span>Календарь</a>
+        <a href="#/stats" data-route="stats"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg></span>Статистика</a>
+        <a href="#/settings" data-route="settings"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 4.5l1.7 1.7M17.8 17.8l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.5 19.5l1.7-1.7M17.8 6.2l1.7-1.7"/></svg></span>Настройки</a>
+      </nav>
+      <div class="sidebar-foot" id="sidebar-stats"></div>
+    </aside>
+
+    <!-- Сюда app.js рисует текущий раздел -->
+    <main class="content" id="view"></main>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="vendor/video.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

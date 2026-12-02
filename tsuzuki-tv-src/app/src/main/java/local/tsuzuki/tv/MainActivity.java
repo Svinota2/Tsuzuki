@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.WebChromeClient;
@@ -22,6 +23,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.webkit.WebViewAssetLoader;
+
+import java.io.File;
+import java.io.FileInputStream;
 
 public class MainActivity extends Activity {
 
@@ -60,15 +64,41 @@ public class MainActivity extends Activity {
         android.webkit.CookieManager cookieManager = android.webkit.CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= 21) cookieManager.setAcceptThirdPartyCookies(web, true);
+        // ДОБАВЛЕНО В 1.8.3: всплывающие окна с рекламой не открываем, плюс режем
+        // рекламные/трекерные хосты в том числе внутри iframe плеера.
+        s.setSupportMultipleWindows(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        AdBlocker.load(this);
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .setDomain(HOST)
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                // ДОБАВЛЕНО В 1.8.2: страницы манги из кэша приложения
+                .addPathHandler("/manga/", new WebViewAssetLoader.PathHandler() {
+                    @Override
+                    public WebResourceResponse handle(String path) {
+                        try {
+                            File dir = new File(getCacheDir(), "manga");
+                            File file = new File(dir, String.valueOf(path).replaceAll("[^A-Za-z0-9._-]", "_"));
+                            if (!file.getCanonicalPath().startsWith(dir.getCanonicalPath() + File.separator)) return null;
+                            if (!file.isFile()) return null;
+                            String mime = file.getName().toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
+                            return new WebResourceResponse(mime, null, new FileInputStream(file));
+                        } catch (Exception e) {
+                            return null;
+                        }
+                    }
+                })
                 .build();
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                // ДОБАВЛЕНО В 1.8.3: блокируем рекламу/трекеры (включая запросы из iframe плеера)
+                if (AdBlocker.isBlocked(request.getUrl().toString())) {
+                    return new WebResourceResponse("text/plain", "utf-8",
+                            new java.io.ByteArrayInputStream(new byte[0]));
+                }
                 return loader.shouldInterceptRequest(request.getUrl());
             }
 
@@ -79,9 +109,29 @@ public class MainActivity extends Activity {
                 bridge.openExternal(url.toString());           // чужие — в браузер/приложение
                 return true;
             }
+
+            // ДОБАВЛЕНО В 1.8.10: после загрузки страницы снимаем фокус,
+            // чтобы Android не открывал клавиатуру сам.
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.clearFocus();
+                view.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        view.clearFocus();
+                    }
+                }, 350);
+            }
         });
         // Нужен, чтобы работали confirm()/alert() (например, «Убрать тайтл из списка?»)
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            // ДОБАВЛЕНО В 1.8.3: popunder-реклама не должна открывать новые окна
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                return false;
+            }
+        });
 
         bridge = new NativeBridge(this, web);
         web.addJavascriptInterface(bridge, "AndroidBridge");

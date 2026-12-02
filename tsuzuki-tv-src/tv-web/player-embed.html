@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <!-- ДОБАВЛЕНО В 1.8.3: обёртка для полноэкранного плеера на Android.
+       Прямую ссылку Kodik открывать как страницу нельзя — их плеер
+       показывает «страницы не существует». Поэтому плеер живёт в iframe. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src https: data:; frame-src https://kodikplayer.com https://*.kodikplayer.com https://kodik.info https://*.kodik.info https://kodik.biz https://*.kodik.biz https://*.libria.fun https://anilibria.top" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tsuzuki — плеер</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    iframe { display: block; width: 100%; height: 100%; border: 0; }
+    .close {
+      position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 10px; z-index: 5;
+      width: 44px; height: 44px; border-radius: 14px; border: 0; cursor: pointer;
+      background: rgba(20, 20, 28, .75); color: #fff; font: 20px/1 system-ui, sans-serif;
+    }
+    .err { display: flex; height: 100%; align-items: center; justify-content: center; color: #c7ccd6; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; text-align: center; padding: 20px; }
+  </style>
+</head>
+<body>
+  <button class="close" onclick="window.closePlayer && window.closePlayer()">✕</button>
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const url = params.get('url') || '';
+      const title = params.get('title') || '';
+      if (title) document.title = title + ' — Tsuzuki';
+      window.closePlayer = function () {
+        try { window.AndroidBridge && window.AndroidBridge.closePlayer(); } catch (e) { history.back(); }
+      };
+      function fail(text) {
+        const d = document.createElement('div');
+        d.className = 'err';
+        d.textContent = text;
+        document.body.appendChild(d);
+      }
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:') throw new Error('bad url');
+        const frame = document.createElement('iframe');
+        frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+        frame.allowFullscreen = true;
+        frame.referrerPolicy = 'no-referrer';
+        frame.title = 'Плеер';
+        frame.src = parsed.toString();
+        document.body.insertBefore(frame, document.body.firstChild);
+      } catch (e) {
+        fail('Не удалось открыть плеер.');
+      }
+    })();
+  </script>
+</body>
+</html>

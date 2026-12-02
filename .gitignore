@@ -19,3 +19,6 @@ release/
 
 # Генерируется sync-www.sh
 app/src/main/assets/www/
+.supabase-admin.json
+.friends-accounts.json
+

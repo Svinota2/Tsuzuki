@@ -7,7 +7,7 @@
 import { CONFIG } from '../config.js';
 import { setPlaying } from '../api/presence.js'; // ИЗМЕНЕНО В 1.6.2
 import * as store from '../store.js';
-import { esc, parseEpisodeNumber, formatTime, toast } from '../utils.js';
+import { esc, parseEpisodeNumber, formatTime, toast, attachSeekGestures } from '../utils.js';
 
 export async function render(root, [id, indexStr = '0']) {
   const entry = store.getEntry(id);
@@ -39,7 +39,13 @@ export async function render(root, [id, indexStr = '0']) {
           <a class="btn btn-sm btn-ghost" href="#/anime/${esc(id)}">← К тайтлу</a>
           <a class="t ttl" id="ptitle" href="#/anime/${esc(id)}" title="Открыть страницу тайтла"></a>
         </div>
-        <div class="player-video"><video id="video" controls autoplay></video></div>
+        <div class="player-video"><video id="video" controls autoplay></video>
+          <div class="tap-seek" id="local-tap-seek" aria-hidden="true">
+            <button type="button" data-overlay-seek="-10" aria-label="Назад на 10 секунд">−10 с</button>
+            <button type="button" data-overlay-seek="10" aria-label="Вперёд на 10 секунд">+10 с</button>
+          </div>
+        </div>
+        <p class="gesture-hint">Двойной клик/тап по видео: слева −10 с, справа +10 с, по центру — пауза</p>
         <div class="player-bar">
           <button class="btn btn-sm" id="prev">⏮ Пред.</button>
           <button class="btn btn-sm" id="next">След. ⏭</button>
@@ -66,6 +72,35 @@ export async function render(root, [id, indexStr = '0']) {
 
   const page = root.querySelector('.player-page');
   const video = page.querySelector('#video');
+  const playerVideoHost = page.querySelector('.player-video');
+  const tapSeek = page.querySelector('#local-tap-seek');
+  let tapSeekTimer = null;
+  const showTapSeek = () => {
+    if (!tapSeek) return;
+    tapSeek.classList.add('on');
+    clearTimeout(tapSeekTimer);
+    tapSeekTimer = setTimeout(() => tapSeek.classList.remove('on'), 2200);
+  };
+  const seekBy = (delta) => {
+    video.currentTime = Math.max(0, Math.min((video.duration || Infinity) - 0.25, (video.currentTime || 0) + delta));
+    showTapSeek();
+  };
+  // ИЗМЕНЕНО: скип ±10 секунд — поверх видео и с автоскрытием.
+  const detachSeekGestures = attachSeekGestures(playerVideoHost || video, {
+    getTime: () => video.currentTime,
+    setTime: (value) => { video.currentTime = value; },
+    toggle: () => { if (video.paused) video.play().catch(() => {}); else video.pause(); },
+  });
+  tapSeek?.querySelectorAll('[data-overlay-seek]').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      seekBy(Number(button.dataset.overlaySeek) || 0);
+    });
+  });
+  playerVideoHost?.addEventListener('pointermove', showTapSeek, { passive: true });
+  playerVideoHost?.addEventListener('touchstart', showTapSeek, { passive: true });
+  setTimeout(showTapSeek, 900);
 
   // ---------- Субтитры (ДОБАВЛЕНО В 1.4) ----------
   let subs = [];
@@ -325,6 +360,8 @@ export async function render(root, [id, indexStr = '0']) {
 
   // При уходе со страницы: запоминаем позицию, снимаем клавиши, останавливаем видео
   return () => {
+    detachSeekGestures();
+    clearTimeout(tapSeekTimer);
     if (video.currentTime > 0 && !video.ended) store.savePosition(id, files[index].name, video.currentTime);
     document.removeEventListener('keydown', onKey);
     if (offMini) offMini(); // ДОБАВЛЕНО В 1.6.3: отписываемся от событий мини-плеера

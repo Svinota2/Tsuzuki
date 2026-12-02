@@ -15,7 +15,7 @@ import { esc, toast, plural } from '../utils.js';
 const HOST = 'https://shikimori.io';
 const PAUSE = 400;
 
-let building = false;
+let pendingBuild = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const posterOf = (image) => {
@@ -72,7 +72,11 @@ async function buildRecommendations() {
       .filter((e) => e.status === 'completed' || e.status === 'watching')
       .sort((a, b) => (b.watched?.length || 0) - (a.watched?.length || 0));
   }
-  if (!source.length) return { empty: true, items: [] };
+  if (!source.length) {
+    const hidden = new Set([...store.getHiddenRecs(), ...entries.map(e => String(e.id))]);
+    const popular = await searchAnimes({ order: 'popularity' });
+    return { items: popular.filter(a => !hidden.has(String(a.id))).map(a => ({ ...a, reason: 'Популярное в каталоге' })) };
+  }
 
   const top = source.slice(0, CONFIG.DISCOVER_TOP_TITLES);
 
@@ -179,7 +183,7 @@ export function render(root) {
         <button class="btn" data-act="refresh" ${state.loading ? 'disabled' : ''}>
           ${state.loading ? 'Подбираем…' : 'Обновить подборку'}
         </button>
-        <span class="faint" data-status>${state.loading ? 'Смотрим любимые тайтлы и ищем похожие…' : state.error || (items.length ? `Найдено: ${items.length}` : '')}</span>
+        <span class="faint" data-status>${state.loading ? 'Смотрим любимые тайтлы и ищем похожие…' : esc(state.error) || (items.length ? `Найдено: ${items.length}` : '')}</span>
       </div>
       ${state.empty
         ? `<div class="empty"><div class="empty-big">✦</div>Пока не из чего собрать подборку.<br>
@@ -200,13 +204,14 @@ export function render(root) {
   }
 
   async function load(force = false) {
-    if (building) return;
-    building = true;
+    if (state.loading) return;
     state.loading = true;
     state.error = '';
     draw();
     try {
-      const res = await buildRecommendations();
+      pendingBuild ??= buildRecommendations().finally(() => { pendingBuild = null; });
+      const res = await pendingBuild;
+      if (!page.isConnected) return;
       state.items = res.items || [];
       state.empty = !!res.empty;
       store.setRecsCache(state.items);
@@ -214,7 +219,6 @@ export function render(root) {
     } catch (err) {
       state.error = 'Не удалось собрать подборку: ' + err.message;
     } finally {
-      building = false;
       state.loading = false;
       draw();
     }
@@ -241,7 +245,7 @@ export function render(root) {
     if (card) location.hash = `#/anime/${card.dataset.open}`;
   });
 
-  if (fresh && cached.list) {
+  if (fresh && cached.list?.length) {
     state.items = cached.list;
     draw();
     // обновляем в фоне, если кеш старше половины срока

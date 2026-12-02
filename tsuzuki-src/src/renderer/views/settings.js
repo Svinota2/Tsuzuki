@@ -3,14 +3,15 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - раздел «Внешний вид и поведение» (из custom.js)
 //  - импорт из MAL-файла и AniList
 // ------------------------------------------------------------
 
 import * as store from '../store.js';
+import { refreshBlocklist } from '../api/blocklist.js';
 import { fetchUserList, clearFranchiseCache } from '../api/shikimori.js';
-import { parseMalXml, fetchAniList, applyImport } from '../api/importers.js';
+import { parseMalXml, fetchAniList, applyImport, parseAnixartBookmarks, importAnixart } from '../api/importers.js';
 import { OPTIONS, GROUPS, valueOf, setOption, resetCustom, applyCustom } from '../custom.js';
 import { kodikError } from '../api/kodik.js';
 import { ACCENTS, applyAccent } from '../theme.js';
@@ -26,6 +27,8 @@ import { trackDailyOpen, resetInstallId } from '../api/telemetry.js';
 let liveUpdateListener = null;
 
 export async function render(root) {
+  // ДОБАВЛЕНО В 1.8.6: на телефоне прячем настройки, которые относятся к ПК/раскладке
+  const isPhone = window.__deviceType === 'phone';
   root.scrollTop = 0;
   const [dataPath, appInfo] = await Promise.all([
     window.api.dataPath(),
@@ -127,6 +130,7 @@ export async function render(root) {
       <div class="page">
         <h1 class="page-title">Настройки</h1>
         <div class="settings">
+          <div class="box"><h3>Аккаунт Tsuzuki</h3><a class="btn" href="#/account">Общая библиотека и вход</a></div>
           <div class="box">
             <h3>Акцентный цвет</h3>
             <p>Цвет кнопок и отметок. Остальные цвета — в файле src/renderer/styles/theme.css.</p>
@@ -141,6 +145,26 @@ export async function render(root) {
             <h3>Каталог</h3>
             <p>Shikimori по умолчанию скрывает тайтлы с рейтингом 18+ (R+ и выше). Включи, если хочешь видеть их в поиске и каталоге.</p>
             <label class="check-row"><input type="checkbox" id="show-adult" ${showAdult ? 'checked' : ''}> <span>${showAdult ? 'Показывать 18+' : '18+ скрыты'}</span></label>
+          </div>
+
+          <div class="box">
+            <h3>Перенос из Anixart</h3>
+            <p>В Anixart: <b>Профиль → Настройки → Управление данными → Экспорт закладок</b>. Сохрани файл
+               <b>Anixart_Bookmarks.txt</b> и выбери его здесь — статусы и оценки перенесутся сюда.</p>
+            <div class="row">
+              <button class="btn btn-accent" data-act="import-anixart">Выбрать файл Anixart…</button>
+              <label class="check-row" style="margin:0"><input type="checkbox" id="anixart-skip" checked> <span>Не трогать тайтлы, которые уже есть</span></label>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <label class="faint" style="flex:0 0 auto">В экспорте нет статусов — импортировать как:</label>
+              <select class="select" id="anixart-mode" style="flex:1 1 200px">
+                <option value="">из файла (без статуса → в планах)</option>
+                <option value="planned">В планах</option>
+                <option value="completed">Просмотрено</option>
+                <option value="watching">Смотрю</option>
+              </select>
+            </div>
+            <p id="anixart-status" style="margin:10px 0 0"></p>
           </div>
 
           <div class="box">
@@ -174,7 +198,7 @@ export async function render(root) {
 
           <div class="box">
             <h3>Kodik — онлайн-просмотр</h3>
-            <p>Свой токен не обязателен: если поле пустое, приложение само найдёт рабочий публичный токен из открытой библиотеки <b>AnimeParsers</b> (токен общий, может перестать работать в любой момент). Свой токен выдаётся владельцам сайтов: <b>support@kodikres.com</b>. Можно также задать переменную окружения <span class="kbd">KODIK_TOKEN</span>.</p>
+            <p>Токен не обязателен: если поле пустое, приложение само найдёт рабочий публичный токен. Свой токен (выдаётся на support@kodikres.com) нужен, только если автоподбор не работает; на ПК можно задать переменную окружения <span class="kbd">KODIK_TOKEN</span>.</p>
             <div class="row">
               <input class="input" id="kodik-token" placeholder="Токен Kodik API" style="flex:1" value="${esc(store.getPrefs().kodikToken || '')}">
               <button class="btn btn-accent" data-act="save-kodik">Сохранить</button>
@@ -205,6 +229,14 @@ export async function render(root) {
             <p>Tsuzuki — каталог и трекер аниме. Список, история и настройки хранятся только на твоём устройстве.</p>
             <div class="row">
               <a class="btn" href="#/privacy">Политика конфиденциальности</a>
+              <a class="btn" href="#/terms">Пользовательское соглашение</a>
+              <a class="btn" href="#/rights">Правообладателям</a>
+              <button class="btn" data-act="refresh-blocklist">Обновить список ограничений</button>
+              <a class="btn" href="#/services">Сервисы</a>
+              <a class="btn" href="#/manga">Манга</a>
+              <a class="btn" href="#/people">Люди</a>
+              <a class="btn" href="#/history">История</a>
+              <a class="btn" href="#/stats">Статистика</a>
             </div>
           </div>
 
@@ -264,6 +296,11 @@ export async function render(root) {
         }
         if (act === 'import-shiki') await importShiki(page);
         if (act === 'import-mal') await importOther(page, 'mal');
+    if (act === 'import-anixart') await importAnixartFile(page);
+        if (act === 'refresh-blocklist') {
+          try { await refreshBlocklist(); toast('Список ограничений обновлён', 'ok'); }
+          catch { toast('Список ограничений недоступен', 'error'); }
+        }
         if (act === 'import-anilist') await importOther(page, 'anilist');
         if (act === 'reset-custom' && (await confirmDialog('Вернуть все настройки внешнего вида и поведения к стандартным?', { ok: 'Сбросить' }))) {
           resetCustom(); resetCatalog(); draw(); toast('Настройки сброшены', 'ok');
@@ -327,23 +364,20 @@ export async function render(root) {
     store.setPref('kodikToken', token || null);
     const status = page.querySelector('#kodik-status');
     status.style.color = 'var(--text-2)';
-    status.textContent = token ? 'Свой токен сохранён.' : 'Свой токен удалён. Будет использован публичный.';
-    toast(token ? 'Токен Kodik сохранён' : 'Будет использован публичный токен Kodik', 'ok');
+    status.textContent = token ? 'Токен сохранён.' : 'Токен удалён.';
+    toast(token ? 'Токен Kodik сохранён' : 'Токен Kodik удалён', 'ok');
   }
 
   async function checkKodik(page) {
     const token = page.querySelector('#kodik-token').value.trim();
     const status = page.querySelector('#kodik-status');
     status.style.color = '';
-    status.textContent = token ? 'Проверяю токен…' : 'Ищу публичный токен…';
+    status.textContent = 'Проверяю токен…';
     try {
       const result = await window.api.kodikCheck(token);
       const count = typeof result === 'number' ? result : result.count;
-      const source = typeof result === 'object' && result.source ? result.source : 'user';
       status.style.color = 'var(--good)';
-      status.textContent = source === 'user'
-        ? `Токен рабочий. Доступно переводов: ${count}.`
-        : `Публичный токен рабочий. Доступно переводов: ${count}. Свой можно не вводить.`;
+      status.textContent = `Токен рабочий. Доступно переводов: ${count}.`;
     } catch (err) {
       status.style.color = 'var(--bad)';
       status.textContent = 'Ошибка: ' + kodikError(err);
@@ -356,6 +390,12 @@ export async function render(root) {
       const v = valueOf(o);
       if (o.type === 'toggle') {
         return `<label class="check-row"><input type="checkbox" data-opt="${o.key}" ${v ? 'checked' : ''}> <span>${esc(o.label)}</span></label>`;
+      }
+      if (o.key === 'uiScale') {
+        const levels = Array.from({ length: 11 }, (_, i) => 80 + i * 5);
+        return `<label class="opt-row">${esc(o.label)}<select class="select" data-opt="uiScale">
+          ${levels.map(n => `<option value="${n}" ${n === Number(v) ? 'selected' : ''}>${n}%</option>`).join('')}
+        </select></label>`;
       }
       if (o.type === 'select') {
         const choices = typeof o.choices === 'function' ? o.choices() : o.choices;
@@ -372,11 +412,16 @@ export async function render(root) {
         <div class="block-head"><h3>Внешний вид и поведение</h3>
           <button class="btn btn-sm btn-ghost" data-act="reset-custom">Сбросить</button></div>
         <p>Меняется сразу. Свои пункты можно добавить в файле src/renderer/custom.js.</p>
-        ${Object.entries(GROUPS).map(([g, title]) => `
-          <div class="opt-group">
+        ${Object.entries(GROUPS).map(([g, title]) => {
+          // ДОБАВЛЕНО В 1.8.6: на телефоне убираем пункты про раскладку ПК/Discord/трей
+          const PHONE_HIDDEN = new Set(['uiScale', 'cardWidth', 'radius', 'sidebarWidth', 'SHOW_SIDEBAR_STATS', 'DISCORD_PRESENCE', 'DISCORD_PRESENCE_BROWSE', 'closeToTray', 'autostart']);
+          const options = OPTIONS.filter((o) => o.group === g && !(isPhone && (PHONE_HIDDEN.has(o.key) || o.type === 'range')));
+          if (!options.length) return '';
+          return `<div class="opt-group">
             <div class="opt-title">${esc(title)}</div>
-            ${OPTIONS.filter((o) => o.group === g).map(control).join('')}
-          </div>`).join('')}
+            ${options.map(control).join('')}
+          </div>`;
+        }).join('')}
       </div>`;
   }
 
@@ -444,6 +489,37 @@ export async function render(root) {
       (r.notFound ? `, не найдено на Shikimori ${r.notFound}` : '') +
       '.' + note;
     toast(`Импортировано ${r.added} тайтлов`, 'ok');
+  }
+
+  // ДОБАВЛЕНО В 1.8.8: перенос закладок из Anixart (экспорт .txt/.json)
+  async function importAnixartFile(page) {
+    const status = page.querySelector('#anixart-status');
+    const skip = page.querySelector('#anixart-skip')?.checked !== false;
+    const file = await window.api.openTextFile({ title: 'Файл закладок Anixart', extensions: ['txt', 'json', 'csv'] });
+    if (!file) return;
+    let entries;
+    try {
+      entries = parseAnixartBookmarks(file.text);
+    } catch (err) {
+      status.textContent = 'Ошибка: ' + err.message;
+      return;
+    }
+    if (!entries.length) { status.textContent = 'В файле не нашлось закладок.'; return; }
+    status.textContent = `${file.name}: найдено ${entries.length} закладок, ищу на Shikimori…`;
+    const defaultStatus = page.querySelector('#anixart-mode')?.value || '';
+    const r = await importAnixart(entries, {
+      mode: skip ? 'skip' : 'overwrite',
+      defaultStatus,
+      onProgress: (done, total) => { status.textContent = `Ищу на Shikimori: ${done} из ${total}…`; },
+    });
+    const summary = `Готово: добавлено ${r.added}` +
+      (r.skipped ? `, пропущено (уже есть) ${r.skipped}` : '') +
+      (r.notFound ? `, не найдено на Shikimori ${r.notFound}` : '') + '.' +
+      (r.failed?.length ? ' Не найдены: ' + r.failed.slice(0, 5).join(', ') + (r.notFound > 5 ? '…' : '') : '');
+    draw();
+    const freshStatus = document.querySelector('#anixart-status');
+    if (freshStatus) freshStatus.textContent = summary;
+    toast(r.added > 0 ? `Импортировано ${r.added} тайтлов` : 'Ничего не импортировано', r.added > 0 ? 'ok' : 'err');
   }
 
   async function importShiki(page) {

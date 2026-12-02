@@ -8,7 +8,7 @@ module.exports = {
   SHIKIMORI_URL: 'https://shikimori.io',
 
   // Shikimori просит указывать название приложения в User-Agent.
-  USER_AGENT: 'Tsuzuki/1.6.5 (anime tracker)', // ИЗМЕНЕНО В 1.5
+  USER_AGENT: 'Tsuzuki/1.9.11 (anime tracker)', // ИЗМЕНЕНО В 1.9.11
 
   // ---------- Аккаунт Shikimori (двусторонняя синхронизация) ----------
   // Создай OAuth-приложение в настройках профиля на shikimori.io
@@ -44,13 +44,14 @@ module.exports = {
   // Windows: приложение раз в несколько часов проверяет файл, тихо качает установщик,
   //   сверяет SHA-256 и предлагает перезапуститься.
   // Linux: ничего не качает (установщик .exe не запустить) — открывает страницу релиза.
-  UPDATE_JSON_URL: process.env.TSUZUKI_UPDATE_URL || 'https://github.com/Svinota2/Tsuzuki/releases/latest/download/version.json',
+  UPDATE_JSON_URL: process.env.TSUZUKI_UPDATE_URL || 'https://api.github.com/repositories/1449356634/releases/latest',
   // Куда вести на Linux, если в version.json нет поля "page":
-  UPDATE_PAGE: 'https://github.com/Svinota2/Tsuzuki/releases/latest',
+  UPDATE_PAGE: 'https://t.me/TsuzukiAnime',
   // Разрешённые хосты для скачивания установщика (только https).
   // Свой сайт добавь сюда, иначе скачивание будет отклонено.
   UPDATE_ALLOWED_HOSTS: ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],
   // Как часто проверять обновления в фоне, часов
+  BLOCKLIST_URL: 'https://api.github.com/repositories/1449356634/releases/latest',
   UPDATE_INTERVAL_HOURS: 6,
 
   // ---------- Фоновые проверки ----------
@@ -96,5 +97,6 @@ module.exports = {
   // скопируй Application ID сюда, а в разделе Rich Presence → Art Assets
   // загрузи логотип с именем "logo". Пусто — статус в Discord выключен.
   DISCORD_CLIENT_ID: '1568615771163201756', // добавлено: ID приложения Discord
-  DISCORD_LARGE_IMAGE: 'logo',
+  // ИЗМЕНЕНО В 1.9.5: крупный залитый ромб; ?v=5 сбрасывает кэш Discord.
+  DISCORD_LARGE_IMAGE: 'https://svinota2.github.io/Tsuzuki/icon.png?v=6',
 };

@@ -32,8 +32,8 @@ android {
         applicationId 'local.anidesk.tv'
         minSdk 23          // Android 6.0 — подходит почти всем ТВ и приставкам
         targetSdk 35
-        versionCode 13  // ИЗМЕНЕНО В 1.6.2
-        versionName '1.6.5'
+        versionCode 39  // ИЗМЕНЕНО В 1.9.11
+        versionName '2.0.0'
     }
 
     // ИЗМЕНЕНО В 1.6.1: ключ подписи и пароли больше НЕ лежат в коде.
@@ -49,7 +49,8 @@ android {
     signingConfigs {
         release {
             if (keystoreFile.exists()) {
-                storeFile file(keystoreProps['storeFile'])
+                def keyPath = keystoreProps['storeFile'] as String
+                storeFile(keyPath.startsWith('~/') ? new File(System.getProperty('user.home'), keyPath.substring(2)) : file(keyPath))
                 storePassword keystoreProps['storePassword']
                 keyAlias keystoreProps['keyAlias']
                 keyPassword keystoreProps['keyPassword']
@@ -76,4 +77,7 @@ dependencies {
     // ДОБАВЛЕНО В 1.5: фоновая проверка серий и FileProvider для обновлений
     implementation 'androidx.work:work-runtime:2.9.1'
     implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
 }

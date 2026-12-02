@@ -1,75 +1,109 @@
 package local.tsuzuki.tv;
 
 // ============================================================
-//  ПОЛНОЭКРАННЫЙ ПЛЕЕР KODIK (ДОБАВЛЕНО В 1.6.5).
-//  Открывает embed-ссылку Kodik отдельной страницей (не в iframe внутри
-//  WebView приложения). Так плеер получает свой origin, свои cookie и
-//  обычный браузерный User-Agent — поэтому видео запускается там, где
-//  iframe внутри приложения мог ругаться «Сервер с видео не отвечает».
-//
-//  Кнопка «Назад» — вернуться в приложение; если внутри плеера был переход,
-//  сначала шаг назад по страницам плеера.
+//  ПОЛНОЭКРАННЫЙ ПЛЕЕР (ДОБАВЛЕНО В 1.6.5, ИСПРАВЛЕНО В 1.8.3).
+//  Раньше сюда грузилась прямая ссылка Kodik — их плеер отдавал
+//  «страницы не существует». Теперь грузим локальную обёртку
+//  player-embed.html, которая вставляет iframe (как в ПК-версии).
+//  Плюс блокируем рекламу/попандеры и поддерживаем кнопку «✕».
 // ============================================================
 
 import android.app.Activity;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import androidx.webkit.WebViewAssetLoader;
+
+import java.io.ByteArrayInputStream;
 
 public class PlayerActivity extends Activity {
 
     static final String EXTRA_URL = "playerUrl";
     static final String EXTRA_TITLE = "playerTitle";
-
-    // Обычный десктопный UA: Kodik-плеер отдаёт видео без «мобильных» ограничений
-    private static final String DESKTOP_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    private static final String HOST = "appassets.androidplatform.net";
 
     private WebView web;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        String url = getIntent().getStringExtra(EXTRA_URL);
+        String title = getIntent().getStringExtra(EXTRA_TITLE);
+        if (url == null || !url.startsWith("https://")) {
+            finish();
+            return;
+        }
 
         web = new WebView(this);
-        web.setBackgroundColor(0xFF0F1115);
+        web.setBackgroundColor(0xFF000000);
         setContentView(web);
         hideSystemBars();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setSupportZoom(false);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(DESKTOP_UA);
+        s.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
         if (Build.VERSION.SDK_INT >= 21) {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
-
-        // Cookie нужны плееру для выбора озвучки/серии и для CDN
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(web, true);
+        AdBlocker.load(this);
 
-        web.setWebViewClient(new WebViewClient());
-        web.setWebChromeClient(new WebChromeClient());
+        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                .setDomain(HOST)
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
 
-        String url = getIntent().getStringExtra(EXTRA_URL);
-        String title = getIntent().getStringExtra(EXTRA_TITLE);
-        if (title != null && !title.isEmpty()) setTitle(title);
-        if (url != null && url.startsWith("https://")) web.loadUrl(url);
-        else finish();
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (AdBlocker.isBlocked(request.getUrl().toString())) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                WebResourceResponse local = loader.shouldInterceptRequest(request.getUrl());
+                if (local != null) return local;
+                // чужие страницы внутри плеера не открываем — остаёмся в iframe
+                return null;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !HOST.equals(request.getUrl().getHost());
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                return false;
+            }
+        });
+
+        String wrapper = "https://" + HOST + "/assets/www/player-embed.html?url="
+                + android.net.Uri.encode(url) + "&title=" + android.net.Uri.encode(title == null ? "" : title);
+        web.loadUrl(wrapper);
     }
 
     private void hideSystemBars() {
@@ -88,8 +122,8 @@ public class PlayerActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && web != null && web.canGoBack()) {
-            web.goBack();
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            finish();
             return true;
         }
         return super.onKeyDown(keyCode, event);

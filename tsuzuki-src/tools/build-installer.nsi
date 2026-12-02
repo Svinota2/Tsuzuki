@@ -1,4 +1,4 @@
-﻿; ============================================================
+; ============================================================
 ;  Установщик Tsuzuki для Windows (NSIS 3) — в тёмной теме приложения.
 ;  ВАЖНО: файл в UTF-8 С BOM, иначе русский текст = «кракозябры».
 ;
@@ -21,7 +21,7 @@ SetDatablockOptimize on
 
 !define APPNAME "Tsuzuki"
 !define APPOLD "AniDesk"
-!define APPVERSION "1.6.5"
+!define APPVERSION "2.0.0"
 !define APPDIR "${__FILEDIR__}\..\dist\win-unpacked"
 !define OUTFILE "${__FILEDIR__}\..\dist\Tsuzuki-Setup-${APPVERSION}.exe"
 !define ASSETS "${__FILEDIR__}\..\build\installer"
@@ -44,7 +44,7 @@ InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel user
 BrandingText "Tsuzuki — каталог, трекер и онлайн-просмотр аниме"
 
-VIProductVersion "1.6.5.0"
+VIProductVersion "2.0.0.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup"
 VIAddVersionKey "FileVersion" "${APPVERSION}.0"

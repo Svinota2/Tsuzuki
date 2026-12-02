@@ -93,7 +93,7 @@ export function normalize(results) {
     let added = 0;
 
     for (const [seasonKey, season] of Object.entries(seasons)) {
-      const seasonNum = Number(seasonKey) || 1;
+      const seasonNum = /^\d+$/.test(seasonKey) ? Number(seasonKey) : 1;
       const eps = season?.episodes && typeof season.episodes === 'object' ? season.episodes : {};
 
       for (const [epKey, ep] of Object.entries(eps)) {

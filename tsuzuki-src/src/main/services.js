@@ -401,7 +401,14 @@ async function checkUpdates(manual = false) {
       return updateState;
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const info = await res.json();
+    let info = await res.json();
+    if (Array.isArray(info.assets)) {
+      const manifest = info.assets.find(asset => asset.name === 'version.json');
+      if (!manifest || !urlAllowed(manifest.browser_download_url)) throw new Error('В релизе отсутствует version.json');
+      const response = await net.fetch(manifest.browser_download_url, {headers:{'User-Agent':settings.USER_AGENT}});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      info = await response.json();
+    }
     if (compareVersions(info.version, app.getVersion()) <= 0) {
       setUpdaterState({ status: 'none', version: app.getVersion() });
       return updateState;

@@ -6,7 +6,7 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - CARD_FIELDS: + english, rating, franchise, genres, scoresStats
 //  - FULL_FIELDS: + scoresStats, statusesStats (статистика Shikimori)
 //  - cleanList — убираем клипы, рекламу, промо, тайтлы без постера
@@ -41,7 +41,7 @@ const FULL_FIELDS = `
   ${CARD_FIELDS}
   scoresStats { score count }
   statusesStats { status count }
-  english japanese duration rating nextEpisodeAt
+  english japanese duration rating nextEpisodeAt origin
   releasedOn { date }
   airedOn { date year }
   genres { id russian kind }
@@ -50,7 +50,8 @@ const FULL_FIELDS = `
   videos { url name kind }
   externalLinks { kind url }
   related {
-    relationText
+    relationText relationKind
+    manga { id name russian kind }
     anime { id name russian kind airedOn { year } poster { previewUrl } }
   }
 `;
@@ -155,7 +156,7 @@ export async function getFranchise(franchise) {
   if (franchiseCache.has(franchise)) return franchiseCache.get(franchise);
   const data = await gql(`{ animes(franchise: ${JSON.stringify(franchise)}, limit: 50, order: aired_on,
     kind: "tv,movie,ova,ona,special,tv_special"${hideAdult() ? ', censored: true' : ''}) { ${CARD_FIELDS} } }`);
-  const list = (data.animes || [])
+  const list = (data.animes || []).filter(a => a.franchise === franchise)
     .sort((x, y) => String(x.airedOn?.date || x.airedOn?.year || '9999').localeCompare(String(y.airedOn?.date || y.airedOn?.year || '9999')));
   franchiseCache.set(franchise, list);
   return list;

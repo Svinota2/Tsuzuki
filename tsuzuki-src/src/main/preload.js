@@ -6,13 +6,14 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - window.api.openTextFile и window.api.anilist (импорт из других программ)
 // ------------------------------------------------------------
 
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  getBlocklist: () => ipcRenderer.invoke('blocklist:get'),
   // Данные (твой список)
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),
@@ -21,16 +22,29 @@ contextBridge.exposeInMainWorld('api', {
   importData: () => ipcRenderer.invoke('data:import'),
 
   // Импорт списков из других программ
+  downloadManga: volume => ipcRenderer.invoke('manga:download', volume),
   openTextFile: (opts) => ipcRenderer.invoke('file:openText', opts),
   anilist: (query, variables) => ipcRenderer.invoke('anilist:graphql', query, variables),
 
   // Shikimori
   graphql: (query, variables) => ipcRenderer.invoke('shiki:graphql', query, variables),
+  // ДОБАВЛЕНО В 1.9.0: Kodik без рекламы + скачивание HLS
+  kodikVideo: (link) => ipcRenderer.invoke('kodik:video', link),
+  downloadHls: (options) => ipcRenderer.invoke('download:hls', options),
+  onDownloadProgress: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('download:progress', handler);
+    return () => ipcRenderer.removeListener('download:progress', handler);
+  },
   shikiGet: (path) => ipcRenderer.invoke('shiki:get', path),
 
   // Kodik (онлайн-просмотр с озвучками)
   kodikSearch: (params) => ipcRenderer.invoke('kodik:search', params),
   kodikCheck: (token) => ipcRenderer.invoke('kodik:check', token),
+  // ДОБАВЛЕНО В 1.8.3: AniLibria — каталог и HLS-серии
+  anilibriaRequest: (path) => ipcRenderer.invoke('anilibria:request', path),
+  // ДОБАВЛЕНО В 1.8.0: онлайн-каталог и читалка манги (MangaDex)
+  mangaRequest: (path) => ipcRenderer.invoke('manga:request', path),
 
   // Папки с сериями
   pickFolder: () => ipcRenderer.invoke('folder:pick'),

@@ -88,7 +88,12 @@ if (missing.length) {
 }
 
 // ---------- 3. Репозиторий и адреса ----------
-const repo = arg('repo', process.env.GITHUB_REPO || 'Svinota2/Tsuzuki');
+let repo = arg('repo', process.env.GITHUB_REPO || process.env.GITHUB_REPOSITORY || '');
+if (!repo) {
+  const response = await fetch('https://api.github.com/repositories/1449356634', {headers:{'User-Agent':'Tsuzuki'}});
+  if (!response.ok) fail('Не удалось найти репозиторий. Укажи --repo владелец/репозиторий.');
+  repo = (await response.json()).full_name;
+}
 const base = 'https://github.com/' + repo + '/releases/latest/download/';
 const page = 'https://github.com/' + repo + '/releases/latest';
 if (/НИК/i.test(repo)) {

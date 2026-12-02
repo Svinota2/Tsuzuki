@@ -23,6 +23,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.database.Cursor;
+import android.util.Base64;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -61,7 +64,7 @@ public class NativeBridge {
 
     // Shikimori просит указывать название приложения в User-Agent
     // ИЗМЕНЕНО В 1.3: версия в User-Agent, перенос старого файла данных AniDesk
-    static final String USER_AGENT = "Tsuzuki/1.6.5 (anime tracker)"; // ИЗМЕНЕНО В 1.6.5
+    static final String USER_AGENT = "Tsuzuki/1.9.1 (anime tracker)"; // ИЗМЕНЕНО В 1.9.1
     static final String DATA_FILE = "tsuzuki-data.json";
     static final String OLD_DATA_FILE = "anidesk-data.json"; // файл старого названия (переносим один раз)
     static final List<String> VIDEO_EXT = Arrays.asList(".mp4", ".mkv", ".webm", ".m4v", ".mov", ".avi", ".ts");
@@ -317,6 +320,44 @@ public class NativeBridge {
                 toast("Нет видеоплеера. Установи VLC или MX Player из Google Play.");
             }
         });
+    }
+
+    @JavascriptInterface
+    public void openDirectVideo(String url) {
+        if (url == null || !url.startsWith("https://")) return;
+        main.post(() -> {
+            Intent intent = new Intent(activity, DirectVideoActivity.class);
+            intent.putExtra("url", url);
+            activity.startActivity(intent);
+        });
+    }
+
+    // ДОБАВЛЕНО В 1.8.3: прямой плеер с таймингами опенинга и качествами AniLibria
+    @JavascriptInterface
+    public void openDirectVideoEx(String url, String title, int openingStart, int openingStop, String qualitiesJson) {
+        if (url == null || !url.startsWith("https://")) return;
+        main.post(() -> {
+            Intent intent = new Intent(activity, DirectVideoActivity.class);
+            intent.putExtra("url", url);
+            intent.putExtra("title", title == null ? "" : title);
+            intent.putExtra("openingStart", openingStart);
+            intent.putExtra("openingStop", openingStop);
+            intent.putExtra("qualities", qualitiesJson == null ? "" : qualitiesJson);
+            activity.startActivity(intent);
+        });
+    }
+
+    // ДОБАВЛЕНО В 1.8.3: закрыть полноэкранный плеер (кнопка «✕» в обёртке)
+    @JavascriptInterface
+    public void closePlayer() {
+        main.post(() -> {
+            if (activity instanceof PlayerActivity) activity.finish();
+        });
+    }
+
+    @JavascriptInterface
+    public void openMangaLib() {
+        main.post(() -> activity.startActivity(new Intent(activity, MangaLibActivity.class)));
     }
 
     @JavascriptInterface
@@ -576,6 +617,157 @@ public class NativeBridge {
         }
     }
 
+    // ---------- ДОБАВЛЕНО В 1.8.0: картинки манги (обложки и страницы) ----------
+    // MangaDex-CDN отдаёт 404 при прямой загрузке картинки из WebView,
+    // поэтому качаем здесь (Java, https, свой UA) и отдаём как data-URL.
+    @JavascriptInterface
+    public void imageDataUrl(String id, String url) {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                String link = String.valueOf(url == null ? "" : url).trim();
+                URI uri = URI.create(link);
+                if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IllegalArgumentException("только https");
+                c = (HttpURLConnection) new URL(link).openConnection();
+                c.setRequestProperty("User-Agent", USER_AGENT);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(25000);
+                int code = c.getResponseCode();
+                if (code != 200) throw new java.io.IOException("HTTP " + code);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] chunk = new byte[16384];
+                    int n;
+                    int total = 0;
+                    while ((n = in.read(chunk)) > 0) {
+                        out.write(chunk, 0, n);
+                        total += n;
+                        if (total > 8 * 1024 * 1024) throw new java.io.IOException("картинка слишком большая");
+                    }
+                }
+                String type = c.getContentType();
+                if (type == null || !type.startsWith("image/")) type = "image/jpeg";
+                String dataUrl = "data:" + type + ";base64,"
+                        + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                ok(id, "{\"data\":" + JSONObject.quote(dataUrl) + "}");
+            } catch (Exception e) {
+                fail(id, "Не удалось загрузить картинку: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    // ---------- ДОБАВЛЕНО В 1.8.2: безопасный отступ сверху ----------
+    // На телефоне интерфейс не должен залезать под фронтальную камеру/статус-бар.
+    // Возвращает высоту выреза (или статус-бара) в dp.
+    @JavascriptInterface
+    public void hideKeyboard() {
+        activity.runOnUiThread(() -> {
+            try {
+                View focus = activity.getCurrentFocus();
+                if (focus == null) focus = new View(activity);
+                InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+            } catch (Exception ignored) {
+                // клавиатура могла быть уже закрыта
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public int safeTopDp() {
+        try {
+            float density = activity.getResources().getDisplayMetrics().density;
+            int top = 0;
+            android.view.WindowInsets insets = web.getRootWindowInsets();
+            if (insets != null) {
+                if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                    top = insets.getDisplayCutout().getSafeInsetTop();
+                }
+                if (top <= 0 && Build.VERSION.SDK_INT >= 30) {
+                    top = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
+                }
+                if (top <= 0 && Build.VERSION.SDK_INT >= 23) {
+                    top = insets.getSystemWindowInsetTop();
+                }
+            }
+            if (top <= 0) top = Math.round(24 * density);
+            return Math.max(12, Math.round(top / density));
+        } catch (Exception e) {
+            return 24;
+        }
+    }
+
+    // ---------- ДОБАВЛЕНО В 1.8.2: кэш картинок манги ----------
+    // Android-WebView не даёт надёжно грузить страницы MangaDex напрямую
+    // (hotlink/404), а data-URL получаются слишком большими. Поэтому качаем
+    // страницу в кэш приложения и отдаём её через WebViewAssetLoader
+    // по своему origin: /manga/<sha256>.jpg (см. MainActivity).
+    @JavascriptInterface
+    public void cacheImage(String id, String url) {
+        new Thread(() -> {
+            HttpURLConnection c = null;
+            try {
+                String link = String.valueOf(url == null ? "" : url).trim();
+                URI uri = URI.create(link);
+                if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IllegalArgumentException("только https");
+                String ext = link.toLowerCase(Locale.ROOT).contains(".png") ? ".png" : ".jpg";
+                String name = sha256Hex(link) + ext;
+                File dir = new File(activity.getCacheDir(), "manga");
+                if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("не удалось создать кэш");
+                File target = new File(dir, name);
+                if (!target.exists() || target.length() == 0) {
+                    c = (HttpURLConnection) new URL(link).openConnection();
+                    c.setRequestProperty("User-Agent", USER_AGENT);
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(30000);
+                    int code = c.getResponseCode();
+                    if (code != 200) throw new java.io.IOException("HTTP " + code);
+                    File part = new File(dir, name + ".part");
+                    try (InputStream in = c.getInputStream();
+                         OutputStream out = new FileOutputStream(part)) {
+                        byte[] chunk = new byte[32768];
+                        int n;
+                        int total = 0;
+                        while ((n = in.read(chunk)) > 0) {
+                            out.write(chunk, 0, n);
+                            total += n;
+                            if (total > 12 * 1024 * 1024) throw new java.io.IOException("картинка слишком большая");
+                        }
+                    }
+                    if (part.length() == 0) throw new java.io.IOException("пустой файл");
+                    if (target.exists()) target.delete();
+                    if (!part.renameTo(target)) throw new java.io.IOException("не удалось сохранить");
+                    pruneMangaCache(dir);
+                }
+                ok(id, "{\"path\":" + JSONObject.quote("/manga/" + name) + "}");
+            } catch (Exception e) {
+                fail(id, "Не удалось загрузить страницу: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    // Держим в кэше не больше ~900 картинок: старые удаляем пачкой до 600.
+    private void pruneMangaCache(File dir) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null || files.length <= 900) return;
+            Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (int i = 0; i < files.length - 600; i++) files[i].delete();
+        } catch (Exception ignored) { }
+    }
+
+    private String sha256Hex(String text) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] digest = md.digest(text.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        for (byte b : digest) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
     // ---------- Обновление приложения: скачать APK и открыть установку ----------
     // ИЗМЕНЕНО В 1.6: принимаем sha256 из version.json и сверяем его с
     // контрольной суммой скачанного файла. Не совпало — файл удаляем,
@@ -654,6 +846,213 @@ public class NativeBridge {
         return sb.toString();
     }
 
+    // ============================================================
+    //  ДОБАВЛЕНО В 1.9.0: Kodik без рекламы и скачивание серий
+    // ============================================================
+    @JavascriptInterface
+    public void kodikVideo(String id, String link) {
+        pool.execute(() -> {
+            try {
+                String pageUrl = normalizeKodikLink(link);
+                String html = httpGetWithHeaders(pageUrl, "https://kodik.info/");
+                java.util.regex.Matcher matcher = java.util.regex.Pattern
+                        .compile("var\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*\"([^\"]*)\"").matcher(html);
+                JSONObject vars = new JSONObject();
+                while (matcher.find()) vars.put(matcher.group(1), matcher.group(2));
+                java.net.URI uri = new java.net.URI(pageUrl);
+                java.util.List<String> parts = new ArrayList<>();
+                for (String part : uri.getPath().split("/")) if (!part.isEmpty()) parts.add(part);
+                String type = vars.optString("type", "seria");
+                String videoId = vars.optString("videoId", parts.size() > 1 ? parts.get(1) : "");
+                String hash = parts.size() > 2 ? parts.get(2) : "";
+                if (videoId.isEmpty() || hash.isEmpty()) throw new Exception("нет параметров серии");
+                StringBuilder form = new StringBuilder();
+                appendForm(form, "d", vars.optString("domain", "kodik.info"));
+                appendForm(form, "d_sign", vars.optString("d_sign", ""));
+                appendForm(form, "pd", vars.optString("pd", "kodikplayer.com"));
+                appendForm(form, "pd_sign", vars.optString("pd_sign", ""));
+                appendForm(form, "ref", vars.optString("ref", "https://kodik.info/"));
+                appendForm(form, "ref_sign", vars.optString("ref_sign", ""));
+                appendForm(form, "bad_user", "false");
+                appendForm(form, "cdn_is_working", "true");
+                appendForm(form, "type", type);
+                appendForm(form, "id", videoId);
+                appendForm(form, "hash", hash);
+                String json = httpPostForm("https://kodikplayer.com/ftor", pageUrl, form.toString());
+                JSONObject data = new JSONObject(json);
+                JSONObject links = data.optJSONObject("links");
+                if (links == null) throw new Exception("нет ссылок на видео");
+                JSONArray qualities = new JSONArray();
+                for (Iterator<String> it = links.keys(); it.hasNext(); ) {
+                    String label = it.next();
+                    JSONArray rows = links.optJSONArray(label);
+                    if (rows == null || rows.length() == 0) continue;
+                    String src = rows.getJSONObject(0).optString("src", "");
+                    if (src.isEmpty()) continue;
+                    JSONObject quality = new JSONObject();
+                    quality.put("label", label + "p");
+                    quality.put("url", kodikDecode(src));
+                    qualities.put(quality);
+                }
+                if (qualities.length() == 0) throw new Exception("не удалось расшифровать ссылки");
+                JSONObject result = new JSONObject();
+                result.put("qualities", qualities);
+                result.put("title", vars.optString("translationTitle", ""));
+                ok(id, result.toString());
+            } catch (Exception e) {
+                fail(id, "Kodik: " + e.getMessage());
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void downloadHls(String id, String url, String name) {
+        pool.execute(() -> {
+            try {
+                if (!url.startsWith("https://")) throw new Exception("Разрешены только https-ссылки");
+                String playlist = httpGetWithHeaders(url, "https://kodikplayer.com/");
+                java.util.List<String> segments = new ArrayList<>();
+                String base = url.substring(0, url.lastIndexOf('/') + 1);
+                for (String line : playlist.split("\\r?\\n")) {
+                    String value = line.trim();
+                    if (value.isEmpty() || value.startsWith("#")) continue;
+                    segments.add(resolveUrl(base, value));
+                }
+                if (segments.isEmpty()) throw new Exception("в плейлисте нет сегментов");
+                File dir = new File(activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES), "Tsuzuki");
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("не удалось создать папку");
+                String safe = safeFileName(name == null || name.isEmpty() ? "Серия" : name);
+                File out = new File(dir, safe + ".ts");
+                long bytes = 0;
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    for (int i = 0; i < segments.size(); i++) {
+                        byte[] chunk = httpGetBytes(segments.get(i), "https://kodikplayer.com/");
+                        fos.write(chunk);
+                        bytes += chunk.length;
+                        if (i % 5 == 0 || i + 1 == segments.size()) {
+                            final int done = i + 1;
+                            final int total = segments.size();
+                            main.post(() -> {
+                                try {
+                                    web.evaluateJavascript("window.__tsuzukiDownloadProgress&&window.__tsuzukiDownloadProgress(" + done + "," + total + ")", null);
+                                } catch (Exception ignored) { }
+                            });
+                        }
+                    }
+                }
+                android.media.MediaScannerConnection.scanFile(activity, new String[]{out.getAbsolutePath()}, new String[]{"video/mp2t"}, null);
+                JSONObject result = new JSONObject();
+                result.put("path", out.getAbsolutePath());
+                result.put("bytes", bytes);
+                result.put("segments", segments.size());
+                ok(id, result.toString());
+            } catch (Exception e) {
+                fail(id, "Скачивание: " + e.getMessage());
+            }
+        });
+    }
+
+    private String normalizeKodikLink(String link) throws Exception {
+        String value = String.valueOf(link == null ? "" : link).trim();
+        if (value.startsWith("//")) value = "https:" + value;
+        value = value.replaceFirst("^http:", "https:");
+        java.net.URI uri = new java.net.URI(value);
+        String host = uri.getHost();
+        if (host == null || !(host.endsWith("kodikplayer.com") || host.endsWith("kodik.info") || host.endsWith("kodik.biz"))) {
+            throw new Exception("недопустимая ссылка");
+        }
+        return value;
+    }
+
+    private String httpGetWithHeaders(String url, String referer) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml,*/*;q=0.8");
+            c.setRequestProperty("Referer", referer);
+            int status = c.getResponseCode();
+            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            String text = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+            if (status >= 400) throw new Exception("HTTP " + status);
+            return text;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private String httpPostForm(String url, String referer, String body) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            c.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01");
+            c.setRequestProperty("Referer", referer);
+            c.setRequestProperty("Origin", "https://kodikplayer.com");
+            c.setDoOutput(true);
+            try (OutputStream out = c.getOutputStream()) {
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int status = c.getResponseCode();
+            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            String text = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+            if (status >= 400) throw new Exception("HTTP " + status);
+            return text;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private byte[] httpGetBytes(String url, String referer) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(60000);
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("Referer", referer);
+            if (c.getResponseCode() >= 400) throw new Exception("HTTP " + c.getResponseCode());
+            return readAll(c.getInputStream());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private String resolveUrl(String base, String value) {
+        try {
+            return new URL(new URL(base), value).toString();
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
+    private String kodikDecode(String value) throws Exception {
+        StringBuilder rotated = new StringBuilder();
+        for (char ch : value.toCharArray()) {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+                int code = ch + 18;
+                int limit = ch <= 'Z' ? 90 : 122;
+                if (code > limit) code -= 26;
+                rotated.append((char) code);
+            } else {
+                rotated.append(ch);
+            }
+        }
+        return new String(Base64.decode(rotated.toString(), Base64.DEFAULT), StandardCharsets.UTF_8);
+    }
+
+    private void appendForm(StringBuilder builder, String key, String value) {
+        if (builder.length() > 0) builder.append('&');
+        builder.append(key).append('=').append(value == null ? "" : value);
+    }
+
+    private String safeFileName(String value) {
+        return value.replaceAll("[\\\\/:*?\"<>|]+", " ").replaceAll("\\s+", " ").trim();
+    }
     private void toast(String text) {
         main.post(() -> Toast.makeText(activity, text, Toast.LENGTH_LONG).show());
     }

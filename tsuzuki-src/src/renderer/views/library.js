@@ -3,7 +3,7 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - склейка сезонов (stack)
 //  ДОБАВЛЕНО В 1.4:
 //  - вкладка «Подборки» (создать/переименовать/удалить, содержимое)
@@ -12,6 +12,7 @@
 // ------------------------------------------------------------
 
 import { CONFIG } from '../config.js';
+import { isBlocked } from '../api/blocklist.js';
 import * as store from '../store.js';
 import { cardHtml } from '../components/card.js';
 import { openRoulette } from '../components/roulette.js';
@@ -34,14 +35,15 @@ export function render(root, [status = 'watching', cid]) {
     const q = filterText.toLowerCase();
     const items = isCollections
       ? []
-      : store.listEntries(status).filter((e) => !q
+      : store.listEntries(status).filter((e) => !isBlocked(e.id)).filter((e) => !q
         || e.title.toLowerCase().includes(q)
         || (e.name || '').toLowerCase().includes(q)
         || (e.note || '').toLowerCase().includes(q));
 
     let body = '';
     if (isCollections && collectionData) {
-      const { collection, entries } = collectionData;
+      const { collection } = collectionData;
+      const entries = collectionData.entries.filter(e => !isBlocked(e.id));
       body = `
         <div class="row" style="margin-bottom:14px">
           <a class="btn btn-sm btn-ghost" href="#/library/collections">← Все подборки</a>
@@ -90,7 +92,7 @@ export function render(root, [status = 'watching', cid]) {
 
     root.innerHTML = `
       <div class="page">
-        <h1 class="page-title">Моя библиотека</h1>
+        <div class="page-head"><h1 class="page-title">Моя библиотека</h1><a class="btn btn-sm" href="#/account">Облачная библиотека</a></div>
         <div class="tabs">
           <a class="tab ${status === 'all' ? 'active' : ''}" href="#/library/all">
             <span class="dot" style="background:var(--text-2)"></span>Все
@@ -108,7 +110,7 @@ export function render(root, [status = 'watching', cid]) {
         </div>
         ${isCollections ? '' : `
         <div class="toolbar">
-          <input class="input search" id="filter" placeholder="Найти в библиотеке (название или заметка)…" value="${esc(filterText)}">
+          <input class="input search" id="filter" aria-label="Поиск в библиотеке" placeholder="Найти в библиотеке (название или заметка)…" value="${esc(filterText)}">
           <button class="btn" data-act="roulette" title="Случайный тайтл из списка">🎲 Случайное</button>
           <a class="btn btn-accent" href="#/add">＋ Своя запись</a>
         </div>`}
@@ -119,11 +121,12 @@ export function render(root, [status = 'watching', cid]) {
     const input = page.querySelector('#filter');
     if (input) {
       input.addEventListener('input', (e) => {
+        const { selectionStart, selectionEnd } = e.target;
         filterText = e.target.value;
         draw();
         const again = root.querySelector('#filter');
         again.focus();
-        again.setSelectionRange(filterText.length, filterText.length);
+        again.setSelectionRange(selectionStart, selectionEnd);
       });
     }
 
@@ -140,8 +143,8 @@ export function render(root, [status = 'watching', cid]) {
       }
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'roulette') {
-        const candidates = status === 'all' ? all : store.listEntries(status);
-        if (!candidates.length) return toast('Список пуст — добавь тайтлы в библиотеку');
+        const candidates = items;
+        if (!candidates.length) return toast('В этом списке нет подходящих тайтлов');
         openRoulette(candidates, { title: 'Что посмотреть сейчас' });
         return;
       }

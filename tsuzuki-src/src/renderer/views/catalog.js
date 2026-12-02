@@ -3,12 +3,13 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - склейка сезонов (stackItems)
 //  - крестик и «Очистить» в «Продолжить просмотр»
 //  - догрузка, если после чистки страница почти пустая
 // ------------------------------------------------------------
 
+import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
 import { searchAnimes, getGenres } from '../api/shikimori.js';
 import { cardHtml } from '../components/card.js';
@@ -53,16 +54,16 @@ const yearOptions = (selected) => {
 export async function render(root) {
   if (!state.order) state.order = CONFIG.DEFAULT_ORDER;
   root.innerHTML = `
-    <div class="page">
+    <div class="page catalog-page">
       <h1 class="page-title">Каталог</h1>
       <div id="news-slot"></div>
       <div id="continue-slot"></div>
       <div class="toolbar">
-        <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}" autofocus>
+        <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
         <select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select>
         <select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select>
         <select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select>
-        <select class="select" id="genre"><option value="">Все жанры</option></select>
+        <details class="genre-filter"><summary class="btn" id="genre-label">Жанры${state.genre ? " · " + state.genre.split(",").length : ""}</summary><div id="genre" class="genre-options"></div></details>
         <select class="select" id="year">${yearOptions(state.year)}</select>
         <select class="select" id="season">${options(CONFIG.SEASONS, state.season, 'Любой сезон')}</select>
         <select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select>
@@ -80,7 +81,7 @@ export async function render(root) {
 
   // ---------- Новые серии ----------
   function drawNews() {
-    const news = CONFIG.SHOW_NEWS ? getNews() : [];
+    const news = CONFIG.SHOW_NEWS ? getNews().filter(a => !isBlocked(a.id)) : [];
     if (!news.length) {
       newsSlot.innerHTML = '';
       return;
@@ -103,7 +104,7 @@ export async function render(root) {
 
   // ---------- Продолжить просмотр ----------
   function drawContinue() {
-    const items = CONFIG.SHOW_CONTINUE ? getContinueWatching() : [];
+    const items = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter(a => !isBlocked(a.id)) : [];
     if (!items.length) {
       continueSlot.innerHTML = '';
       return;
@@ -142,6 +143,8 @@ export async function render(root) {
   drawNews();
   drawContinue();
 
+  const reload = () => load(true);
+  window.addEventListener('tsuzuki:catalog-reload', reload);
   const onNews = () => drawNews();
   window.addEventListener('tsuzuki:news', onNews);
 
@@ -155,8 +158,8 @@ export async function render(root) {
       const list = hideAdultGenres
         ? genres.filter((g) => !['Хентай', 'Эротика'].includes(g.russian))
         : genres;
-      sel.innerHTML += list
-        .map((g) => `<option value="${esc(g.id)}" ${String(g.id) === String(state.genre) ? 'selected' : ''}>${esc(g.russian)}</option>`)
+      sel.innerHTML = list
+        .map((g) => `<label><input type="checkbox" value="${esc(g.id)}" ${state.genre.split(',').includes(String(g.id)) ? 'checked' : ''}> ${esc(g.russian)}</label>`)
         .join('');
     })
     .catch(() => {});
@@ -179,6 +182,7 @@ export async function render(root) {
   }
 
   function drawItems(items, append) {
+    items = items.filter(a => !isBlocked(a.id));
     const recs = append ? stackItems(items) : rebuildStacks(items);
     const html = recs.map((r) => cardHtml(r.anime, { stack: r.stack })).join('');
     if (append) {
@@ -205,7 +209,7 @@ export async function render(root) {
 
   let autoLoads = 0;
   async function load(reset) {
-    if (state.loading) return;
+    if (state.loading) { if (reset) state.reload = true; return; }
     if (reset) autoLoads = 0;
     if (reset) {
       state.page = 1;
@@ -243,6 +247,7 @@ export async function render(root) {
     } finally {
       state.loading = false;
       drawBelow();
+      if (state.reload) { state.reload = false; if (root.isConnected) load(true); else window.dispatchEvent(new Event('tsuzuki:catalog-reload')); }
     }
   }
 
@@ -254,7 +259,10 @@ export async function render(root) {
   });
   for (const id of ['order', 'kind', 'status', 'genre', 'year', 'season', 'rating']) {
     root.querySelector('#' + id).addEventListener('change', (e) => {
-      state[id] = e.target.value;
+      state[id] = id === 'genre'
+        ? [...e.currentTarget.querySelectorAll('input:checked')].map(input => input.value).join(',')
+        : e.target.value;
+      if (id === 'genre') root.querySelector('#genre-label').textContent = state.genre ? 'Жанры · ' + state.genre.split(',').length : 'Жанры';
       // Сезон без года ищем в текущем году — и показываем это в фильтре
       if (id === 'season' && e.target.value && !state.year) {
         state.year = String(new Date().getFullYear());
@@ -319,6 +327,7 @@ export async function render(root) {
 
   // Вызовется при уходе со страницы
   return () => {
+    window.removeEventListener('tsuzuki:catalog-reload', reload);
     root.removeEventListener('scroll', onScroll);
     window.removeEventListener('tsuzuki:news', onNews);
   };

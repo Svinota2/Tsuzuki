@@ -23,7 +23,8 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:screenOrientation="landscape"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -39,6 +40,14 @@
             android:screenOrientation="fullSensor"
             android:theme="@style/AppTheme" />
         <!-- ДОБАВЛЕНО В 1.5: отдаём скачанный APK установщику Android -->
+        <activity
+            android:name=".DirectVideoActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/AppTheme" />
+        <activity android:name=".MangaLibActivity" android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

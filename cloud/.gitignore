@@ -1,0 +1,12 @@
+# generated site bundles
+build/
+
+# Telegram Serverless project local state / generated output
+telegram/.tgcloud/
+telegram/node_modules/
+telegram/dist/
+
+# local secrets
+.env
+.env.*
+!.env.example

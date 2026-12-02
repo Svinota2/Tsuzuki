@@ -6,7 +6,7 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - applyCustom() при запуске
 //  - backfillMeta — дозаполняет франшизу и оценку Shikimori у старых записей
 // ------------------------------------------------------------
@@ -16,7 +16,11 @@ import { checkAchievements } from './achievements.js';
 import { applyCustom } from './custom.js';
 import { getAnimesByIds } from './api/shikimori.js';
 import { applyAccent } from './theme.js';
-import { toast } from './utils.js';
+import { esc, toast } from './utils.js';
+import * as streams from './views/streams.js';
+import * as manga from './views/manga.js';
+import * as reader from './views/reader.js'; // ДОБАВЛЕНО В 1.8.0: читалка манги
+import { installCardMenu } from './components/card-menu.js';
 import * as catalog from './views/catalog.js';
 import * as anime from './views/anime.js';
 import * as library from './views/library.js';
@@ -28,6 +32,9 @@ import * as player from './views/player.js';
 import * as watch from './views/watch.js';
 import * as services from './views/services.js';
 import * as settings from './views/settings.js';
+import * as terms from './views/terms.js';
+import { isBlocked, refreshBlocklist } from './api/blocklist.js';
+import * as rights from './views/rights.js';
 import * as privacy from './views/privacy.js';
 import * as discover from './views/discover.js';
 import * as people from './views/people.js';
@@ -35,11 +42,17 @@ import * as recap from './views/recap.js'; // ДОБАВЛЕНО В 1.5
 import * as autoscan from './views/autoscan.js'; // ДОБАВЛЕНО В 1.5
 import { checkNewEpisodes } from './api/notifications.js';
 import { startAutoSync } from './api/shikimori-sync.js';
+import { startCloudSync } from './api/cloud-sync.js'; // ИЗМЕНЕНО В 1.9.5: общая библиотека ПК/ТВ/телефон
 import { initUpdater } from './api/updater.js';
 import { onRoute as presenceOnRoute } from './api/presence.js'; // ДОБАВЛЕНО В 1.6.2: статус в Discord во всём приложении
 import { startTelemetry, showConsent, needsConsent } from './api/telemetry.js';
 
+import * as account from './views/account.js';
+
 const ROUTES = {
+  account,
+  manga, streams, terms, rights,
+  reader,    // #/reader/<mangaDexId>/<chapterId> — читалка манги (1.8.0)
   catalog,   // #/catalog
   anime,     // #/anime/<id>
   library,   // #/library/<статус>
@@ -58,7 +71,7 @@ const ROUTES = {
   autoscan,  // #/autoscan — автораскладка папки с аниме (1.5)
 };
 
-const root = document.getElementById('view');
+let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
 let navToken = 0;   // защита от гонки: медленный раздел не должен рисоваться поверх нового
 
@@ -67,16 +80,25 @@ async function navigate() {
   const [name = 'catalog', ...params] = location.hash.replace(/^#\/?/, '').split('/');
   const view = ROUTES[name] || catalog;
 
+  // ДОБАВЛЕНО В 1.8.4: при переходе убираем фокус с поля — иначе на телефоне
+  // остаётся открытая клавиатура поверх раздела.
+  try { document.activeElement && document.activeElement.blur && document.activeElement.blur(); } catch (e) { /* ignore */ }
+  // ИЗМЕНЕНО В 1.9.12: на Android WebView одного blur мало — прячем системную клавиатуру.
+  try { window.api && window.api.hideKeyboard && window.api.hideKeyboard(); } catch (e) { /* ignore */ }
   if (typeof cleanup === 'function') cleanup();
   cleanup = null;
+  const nextRoot = root.cloneNode(false);
+  root.replaceWith(nextRoot);
+  root = nextRoot;
 
   document.querySelectorAll('.nav a').forEach((a) => {
     // ИЗМЕНЕНО В 1.5: подразделы подсвечивают «родителя» в меню
-    const parent = { anime: 'catalog', recap: 'stats', autoscan: 'settings', privacy: 'settings' }[name];
+    const parent = { anime: 'catalog', reader: 'manga', recap: 'stats', autoscan: 'settings', privacy: 'settings' }[name];
     a.classList.toggle('active', a.dataset.route === name || a.dataset.route === parent);
   });
 
   try {
+    if (['anime', 'watch', 'player', 'streams'].includes(name) && isBlocked(params[0])) { root.innerHTML = '<div class="empty">Доступ к тайтлу ограничен. <a href="#/rights">Подробнее</a></div>'; return; }
     const result = await view.render(root, params.map(decodeURIComponent));
     if (token !== navToken) {
       // Пока грузился этот раздел, пользователь ушёл в другой — убираем за собой
@@ -91,7 +113,7 @@ async function navigate() {
   } catch (err) {
     if (token !== navToken) return;
     console.error(err);
-    root.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>Что-то пошло не так:<br><span class="faint">${err.message}</span></div>`;
+    root.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>Что-то пошло не так:<br><span class="faint">${esc(err.message)}</span></div>`;
   }
 }
 
@@ -128,13 +150,19 @@ function runAchievements() {
 // Счётчики внизу бокового меню
 function renderSidebarStats() {
   const counts = countByStatus();
-  const episodes = listEntries('all').reduce((sum, e) => sum + (e.watched?.length || 0), 0);
+  const all = listEntries('all');
+  const episodes = all.reduce((sum, e) => sum + (e.watched?.length || 0), 0);
+  const minutes = all.reduce((sum, e) => sum + (e.watched?.length || 0) * (Number(e.duration) || 24), 0);
+  const hours = minutes / 60;
+  const hoursLabel = hours >= 1 ? (hours >= 10 ? Math.round(hours) : Math.round(hours * 10) / 10) : (hours > 0 ? '<1' : '0');
   document.getElementById('sidebar-stats').innerHTML =
-    `Смотрю: <b>${counts.watching}</b><br>Просмотрено: <b>${counts.completed}</b><br>Серий всего: <b>${episodes}</b>`;
+    `Смотрю: <b>${counts.watching}</b><br>Просмотрено: <b>${counts.completed}</b><br>Серий всего: <b>${episodes}</b><br><span title="Оценка по длительности просмотренных серий">Часов: <b>${hoursLabel}</b></span>`;
 }
 
 async function start() {
   await initStore();
+  refreshBlocklist().then(() => { if (location.hash) navigate(); }).catch(() => {});
+  installCardMenu();
   // Блокировка рекламы включена по умолчанию (можно выключить в «Настройках»)
   window.api.setAdblock(getPrefs().adblock !== false).catch(() => {});
   applyAccent();
@@ -157,6 +185,12 @@ async function start() {
   // ---------- НОВОЕ В 1.3 ----------
   // Синхронизация с Shikimori: вход уже сохранён — синхронизируем при запуске и по изменениям
   startAutoSync();
+  // ИЗМЕНЕНО В 1.9.5: статусы и серии синхронизируются между устройствами через аккаунт.
+  startCloudSync();
+  window.addEventListener('tsuzuki:cloud-sync', () => {
+    if (document.hidden) return;
+    if (/^#\/library(\/|$)/.test(location.hash) || /^#\/catalog(\/|$)/.test(location.hash)) navigate();
+  });
   // Автообновление: слушаем статус и показываем плашку
   initUpdater();
   // Анонимная статистика: экран согласия при первом запуске, иначе одно событие в сутки

@@ -117,6 +117,10 @@ function Escape-Prop([string]$v) {
   return $sb.ToString()
 }
 $storePath = $jks -replace '\\', '/'
+$profilePrefix = $env:USERPROFILE.Replace('\', '/').TrimEnd('/') + '/'
+if ($storePath.StartsWith($profilePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+  $storePath = '~/' + $storePath.Substring($profilePrefix.Length)
+}
 $content = @(
   '# Created by tsuzuki-src/tools/make-keystore.ps1 - DO NOT COMMIT OR PUBLISH',
   "storeFile=$(Escape-Prop $storePath)",

@@ -45,6 +45,10 @@
         frame.title = 'Kodik';
         frame.src = parsed.toString();
         document.body.appendChild(frame);
+        const channel = new BroadcastChannel('tsuzuki-player-ended');
+        window.addEventListener('message', e => {
+          if (e.source === frame.contentWindow && e.origin === parsed.origin && e.data?.key === 'kodik_player_video_ended') channel.postMessage(frame.src);
+        });
       } catch (e) {
         fail('Не удалось открыть плеер: неподдерживаемая ссылка.');
       }

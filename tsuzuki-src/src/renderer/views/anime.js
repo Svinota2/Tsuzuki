@@ -3,11 +3,12 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - блок «Сезоны и части» с переключателем OVA/спешлов
 //  - блок «Статистика Shikimori»
 // ------------------------------------------------------------
 
+import { titleExtras, sourceHtml } from '../components/title-extras.js';
 import { CONFIG } from '../config.js';
 import { getAnime, getFranchise, votesOf } from '../api/shikimori.js';
 import { shortNumber } from '../components/card.js';
@@ -32,10 +33,12 @@ export async function render(root, [id]) {
 
   let anime = manual ? animeFromEntry(manual) : (cache.get(String(id)) || null);
   let full = !!manual;
+  let extra = '';
   let files = [];            // видео в привязанной папке
   let fileByEp = new Map();  // номер серии → индекс файла
   let seasons = [];          // все сезоны этой франшизы (Shikimori)
   let showExtras = false;    // показывать ли OVA, спешлы и рекапы в «Сезонах»
+  const touchLayout = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 760;
   let disposed = false;      // страницу уже закрыли — отложенные ответы игнорируем
 
   root.scrollTop = 0;
@@ -60,6 +63,14 @@ export async function render(root, [id]) {
   await scanFolder();
   draw();
 
+  if (!manual && anime.malId) {
+    titleExtras(anime.malId).then(html => {
+      extra = html;
+      const slot = root.querySelector('[data-title-extras]');
+      if (slot) slot.innerHTML = html;
+    });
+  }
+
   // Сезоны франшизы подгружаем отдельно — страница уже на экране
   if (anime.franchise) {
     getFranchise(anime.franchise)
@@ -83,6 +94,11 @@ export async function render(root, [id]) {
 
   // Перерисовка при любом изменении списка (например, отметил серию)
   const unsubscribe = store.onChange(() => draw());
+
+  // ИЗМЕНЕНО В 1.9.8: анонсы и тайтлы без вышедших серий нельзя смотреть онлайн.
+  function isUnreleased() {
+    return anime.status === 'anons' || (airedEpisodes(anime) === 0 && anime.status !== 'released');
+  }
 
   function draw() {
     const scroll = root.scrollTop;
@@ -131,16 +147,20 @@ export async function render(root, [id]) {
               ${anime.nextEpisodeAt ? `<div class="muted" style="margin-top:6px">Следующая серия: <b>${esc(formatDate(anime.nextEpisodeAt))}</b></div>` : ''}
 
               <div class="actions">
-                <select class="select status-select" data-act="status">
-                  <option value="">${entry?.status ? 'Убрать из списка' : '＋ Добавить в список'}</option>
-                  ${CONFIG.STATUSES.map((s) => `<option value="${s.id}" ${entry?.status === s.id ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
-                </select>
+                ${(() => {
+                  const st = CONFIG.STATUSES.find((s) => s.id === entry?.status);
+                  return `<button class="btn status-btn" data-act="status-menu"${st ? ` style="--status-color:${st.color}"` : ''}>
+                    <span class="status-dot"${st ? ` style="background:${st.color}"` : ''}></span>${st ? esc(st.label) : '＋ В список'}<span class="status-arrow">▾</span>
+                  </button>`;
+                })()}
                 <select class="select" data-act="score" title="Твоя оценка">
                   <option value="0">Оценка</option>
                   ${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${entry?.score === n ? 'selected' : ''}>★ ${n}</option>`).join('')}
                 </select>
                 ${files.length ? `<button class="btn btn-accent" data-act="play">▶ Смотреть ${store.nextEpisode(id)} серию</button>` : ''}
-                <button class="btn btn-online" data-act="online">🌐 Онлайн с озвучками</button>
+                ${isUnreleased()
+                  ? '<button class="btn" disabled>⏳ Ещё не вышло</button>'
+                  : '<button class="btn btn-online" data-act="online">▶ Смотреть</button>'}
                 ${manual ? `<button class="btn btn-sm btn-ghost" data-act="edit">✎ Редактировать</button>
                             <button class="btn btn-sm btn-danger" data-act="delete">Удалить</button>` : ''}
                 ${watched ? `<span class="muted">Просмотрено ${watched}${total ? ' из ' + total : ''}</span>` : ''}
@@ -156,6 +176,8 @@ export async function render(root, [id]) {
           ${shikiStatsHtml()}
           ${trailersHtml()}
           ${anime.description ? `<h2>Описание</h2><div class="description">${esc(cleanDescription(anime.description))}</div>` : ''}
+          ${sourceHtml(anime)}
+          <section data-title-extras>${extra}</section>
           ${noteHtml()}
           ${relatedHtml()}
           ${!full ? '<div class="spinner"></div>' : ''}
@@ -174,16 +196,18 @@ export async function render(root, [id]) {
     }
     let buttons = '';
     for (let n = 1; n <= count; n++) {
+      const unavailable = n > aired;
       const cls = [
         'ep',
         entry?.watched.includes(n) && 'watched',
-        n > aired && aired > 0 && 'unaired',
+        unavailable && 'unaired',
         fileByEp.has(n) && 'has-file',
       ].filter(Boolean).join(' ');
-      buttons += `<button class="${cls}" data-ep="${n}">${n}</button>`;
+      buttons += `<button class="${cls}" data-ep="${n}"${unavailable && !fileByEp.has(n) ? ' disabled' : ''}>${n}</button>`;
     }
     return `
-      <h2>Серии <span class="muted">клик — смотреть серию, Alt+клик — отметить/снять, правый клик — отметить все до этой${fileByEp.size ? ', двойной клик — свой файл' : ''}</span></h2>
+      <h2>Серии <span class="muted">${touchLayout ? 'тап — смотреть, долгое нажатие — отметить до этой' : `клик — смотреть, Alt+клик — отметить/снять, правый клик — отметить все до этой${fileByEp.size ? ', двойной клик — свой файл' : ''}`}</span></h2>
+      ${isUnreleased() ? '<p class="muted" style="margin:-4px 0 12px">Тайтл ещё не вышел — серии появятся после премьеры.</p>' : ''}
       <div class="episodes">${buttons}</div>
       <div class="legend">
         <span><span class="dot" style="background:var(--accent)"></span> просмотрена</span>
@@ -193,8 +217,18 @@ export async function render(root, [id]) {
   }
 
   function watchHtml(entry) {
+    if (isUnreleased()) {
+      return `
+        <h2>Где смотреть</h2>
+        <div class="watch-box">
+          <div class="box">
+            <h3>Онлайн с озвучками</h3>
+            <p>Тайтл ещё не вышел: онлайн-просмотр и остальные плееры появятся после премьеры.</p>
+            <div class="row"><button class="btn" disabled>Ещё не вышло</button></div>
+          </div>
+        </div>`;
+    }
     const folder = entry?.folder;
-    const ext = Object.fromEntries((anime.externalLinks || []).map((l) => [l.kind, l.url]));
     return `
       <h2>Где смотреть</h2>
       <div class="watch-box">
@@ -202,7 +236,8 @@ export async function render(root, [id]) {
           <h3>Онлайн с озвучками</h3>
           <p>Kodik: авторские озвучки и субтитры. Плеер открывается прямо в приложении, без перехода в браузер.</p>
           <div class="row">
-            <button class="btn btn-online" data-act="online">▶ Смотреть онлайн</button>
+            <button class="btn btn-online" data-act="online">▶ Смотреть</button>
+            <a class="btn" href="#/streams/${esc(id)}">Другие плееры</a>
           </div>
         </div>
         <div class="box">
@@ -217,16 +252,7 @@ export async function render(root, [id]) {
                         <button class="btn btn-sm btn-ghost" data-act="rescan">Обновить</button>` : ''}
           </div>
         </div>
-        <div class="box">
-          <h3>Официальные сервисы</h3>
-          <p>Откроется окно сервиса — войди в свой аккаунт и смотри по подписке. Серии отмечай здесь.</p>
-          <div class="row">
-            ${ext.kinopoisk ? `<button class="btn btn-sm" data-web="${esc(ext.kinopoisk)}">Кинопоиск: страница тайтла</button>` : ''}
-            ${CONFIG.SERVICES.filter((s) => !(ext.kinopoisk && s.name === 'Кинопоиск'))
-              .map((s, i) => `<button class="btn btn-sm btn-ghost" data-service="${CONFIG.SERVICES.indexOf(s)}">${esc(s.name)}</button>`).join('')}
-            ${ext.official_site ? `<button class="btn btn-sm btn-ghost" data-external="${esc(ext.official_site)}">Официальный сайт ↗</button>` : ''}
-          </div>
-        </div>
+
       </div>`;
   }
 
@@ -239,8 +265,13 @@ export async function render(root, [id]) {
     const extras = seasons.length - main.length;
     const list = showExtras ? seasons : main;
     if (list.length < 2 && !extras) return '';
-    return `<h2>Сезоны и части <span class="muted">по порядку выхода</span>
-        ${extras ? `<button class="btn btn-sm btn-ghost" data-act="extras">${showExtras ? 'Только основное' : `+ OVA и спешлы (${extras})`}</button>` : ''}</h2>
+    return `<div class="season-head">
+      <h2>Сезоны и части <span class="muted">по порядку выхода</span></h2>
+      ${extras ? `<div class="season-filter" role="group" aria-label="Что показывать">
+        <button type="button" class="season-filter-btn ${showExtras ? '' : 'on'}" data-extras="0">Только основное</button>
+        <button type="button" class="season-filter-btn ${showExtras ? 'on' : ''}" data-extras="1">Со спешлами (${extras})</button>
+      </div>` : ''}
+    </div>
       <div class="seasons">
         ${list.map((a, i) => {
           const e = store.getEntry(a.id);
@@ -316,7 +347,13 @@ export async function render(root, [id]) {
   }
 
   function relatedHtml() {
-    const rel = (anime.related || []).filter((r) => r.anime).slice(0, 12);
+    const direct = new Set(['Prequel','Sequel','SideStory','ParentStory','SpinOff','AlternativeVersion','AlternativeSetting','Summary','FullStory']);
+    const seen = new Set([String(anime.id)]);
+    const rel = (anime.related || []).filter(r => {
+      if (!r.anime || ![...direct].some(k => k.toLowerCase() === String(r.relationKind).toLowerCase().replace(/_/g, '')) || seen.has(String(r.anime.id))) return false;
+      seen.add(String(r.anime.id));
+      return true;
+    }).slice(0, 12);
     if (!rel.length) return '';
     return `<h2>Связанное</h2><div class="related">
       ${rel.map((r) => `
@@ -336,12 +373,86 @@ export async function render(root, [id]) {
     location.hash = `#/player/${id}/${index}`;
   }
 
-  // Один клик по номеру серии: открыть эту серию в Kodik-плеере.
+  // Один клик по номеру серии: сначала выбор плеера, затем запуск.
   // 'auto' — плеер сам сопоставит плоский номер Shikimori с сезоном/серией
   // Kodik (у озвучек бывает разбивка на сезоны с нумерацией серий заново с 1).
   // Отметку ставит плеер после того, как реально найдёт серию.
   function openEpisodeOnline(n) {
-    location.hash = `#/watch/${id}//auto/${n}`;
+    if (isUnreleased() || Number(n) > airedEpisodes(anime)) {
+      toast('Эта серия ещё не вышла', 'error');
+      return;
+    }
+    openWatchChooser(n);
+  }
+
+  // ДОБАВЛЕНО В 1.8.5: перед просмотром — выбор плеера (Kodik, AniLibria,
+  // свои файлы, своя ссылка). Кнопка «Смотреть» открывает этот выбор.
+  function openWatchChooser(episode) {
+    if (isUnreleased() || (episode && Number(episode) > airedEpisodes(anime))) {
+      toast('Тайтл или серия ещё не вышли', 'error');
+      return;
+    }
+    document.querySelector('.watch-chooser')?.remove();
+    const folder = store.getEntry(id)?.folder;
+    const hasFiles = !!folder && files.length > 0;
+    const el = document.createElement('div');
+    el.className = 'watch-chooser';
+    el.innerHTML = `
+      <div class="wc-backdrop" data-wc="close"></div>
+      <div class="wc-sheet" role="dialog" aria-modal="true" aria-label="Как смотреть">
+        <div class="wc-grip"></div>
+        <div class="wc-head"><h2>Как смотреть?</h2><button class="wc-close" data-wc="close" aria-label="Закрыть">✕</button></div>
+        <p class="wc-sub">Выбери плеер — поменять можно в любой момент.</p>
+        <div class="wc-options">
+          <button class="wc-option" data-wc-source="kodik">
+            <span class="wc-ico">🎙</span>
+            <span class="wc-body"><b>Kodik</b><span>онлайн с озвучками и субтитрами</span></span>
+            <span class="wc-go">›</span>
+          </button>
+          <button class="wc-option" data-wc-source="libria">
+            <span class="wc-ico">⚡</span>
+            <span class="wc-body"><b>AniLibria</b><span>без рекламы · ±10 с · скип опенинга</span></span>
+            <span class="wc-go">›</span>
+          </button>
+          <button class="wc-option" data-wc-source="files" ${hasFiles ? '' : 'disabled'}>
+            <span class="wc-ico">📁</span>
+            <span class="wc-body"><b>Свои файлы</b><span>${hasFiles ? 'локальные серии: ' + files.length : 'папка не выбрана'}</span></span>
+            <span class="wc-go">›</span>
+          </button>
+          <button class="wc-option" data-wc-source="direct">
+            <span class="wc-ico">🔗</span>
+            <span class="wc-body"><b>Своя ссылка</b><span>MP4/HLS по прямой ссылке</span></span>
+            <span class="wc-go">›</span>
+          </button>
+        </div>
+        <a class="btn btn-ghost wc-all" href="#/streams/${esc(id)}">Все плееры и ссылки</a>
+      </div>`;
+    document.body.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('open'));
+    const close = () => {
+      el.classList.remove('open');
+      setTimeout(() => el.remove(), 180);
+      document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', (event) => {
+      if (event.target.closest('[data-wc="close"]')) return close();
+      const button = event.target.closest('[data-wc-source]');
+      if (!button || button.disabled) return;
+      const source = button.dataset.wcSource;
+      close();
+      if (source === 'kodik') {
+        location.hash = episode ? `#/watch/${id}//auto/${episode}` : `#/watch/${id}`;
+        return;
+      }
+      if (source === 'libria' || source === 'direct') {
+        try { sessionStorage.setItem('tsuzuki.streams.focus', source === 'libria' ? 'libria' : 'direct'); } catch { /* ignore */ }
+        location.hash = `#/streams/${id}`;
+        return;
+      }
+      if (source === 'files') openPlayer(episode || store.nextEpisode(id));
+    });
   }
 
   // ДОБАВЛЕНО В 1.4: заметка к тайтлу и подборки
@@ -355,6 +466,54 @@ export async function render(root, [id]) {
       </div>`;
   }
 
+  // ДОБАВЛЕНО В 1.8.9: красивый выбор статуса вместо системного списка
+  function openStatusMenu() {
+    document.querySelector('.status-sheet')?.remove();
+    const entry = store.getEntry(id);
+    const current = entry?.status || '';
+    const el = document.createElement('div');
+    el.className = 'status-sheet';
+    el.innerHTML = `
+      <div class="ss-backdrop" data-ss="close"></div>
+      <div class="ss-panel" role="dialog" aria-modal="true" aria-label="Статус">
+        <div class="ss-grip"></div>
+        <div class="ss-head"><h2>Статус</h2><button class="ss-close" data-ss="close" aria-label="Закрыть">✕</button></div>
+        <div class="ss-options">
+          ${CONFIG.STATUSES.map((st) => `
+            <button class="ss-option ${current === st.id ? 'on' : ''}" data-status="${st.id}">
+              <span class="ss-dot" style="background:${st.color}"></span>
+              <span class="ss-label">${esc(st.label)}</span>
+              <span class="ss-check">${current === st.id ? '✓' : ''}</span>
+            </button>`).join('')}
+        </div>
+        ${current ? '<button class="btn btn-ghost ss-remove" data-status="">Убрать из списка</button>' : ''}
+      </div>`;
+    document.body.appendChild(el);
+    requestAnimationFrame(() => el.classList.add('open'));
+    const close = () => {
+      el.classList.remove('open');
+      setTimeout(() => el.remove(), 180);
+      document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', async (event) => {
+      if (event.target.closest('[data-ss="close"]')) return close();
+      const button = event.target.closest('[data-status]');
+      if (!button) return;
+      const value = button.dataset.status;
+      close();
+      if (!value) {
+        if (await confirmDialog('Убрать тайтл из списка? Отметки серий тоже удалятся.', { danger: true, ok: 'Убрать' })) {
+          store.removeEntry(id);
+          toast('Убрано из списка');
+        }
+        return;
+      }
+      store.setStatus(anime, value);
+      toast('Статус: ' + (CONFIG.STATUSES.find((s) => s.id === value)?.label || value), 'ok');
+    });
+  }
   function openCollectionsModal() {
     store.ensureEntry(anime); // чтобы запись была в библиотеке
     const list = store.getCollections();
@@ -430,13 +589,7 @@ export async function render(root, [id]) {
   }
 
   function bind(page) {
-    page.querySelector('[data-act="status"]').addEventListener('change', async (e) => {
-      const v = e.target.value;
-      if (!v) {
-        if (await confirmDialog('Убрать тайтл из списка? Отметки серий тоже удалятся.', { danger: true, ok: 'Убрать' })) store.removeEntry(id);
-        else draw();
-      } else store.setStatus(anime, v);
-    });
+
     page.querySelector('[data-act="score"]').addEventListener('change', (e) => store.setScore(anime, e.target.value));
 
     // ДОБАВЛЕНО В 1.4: заметка сохраняется сама (через 500 мс после ввода)
@@ -458,12 +611,19 @@ export async function render(root, [id]) {
     bindLongPress(page);
 
     page.addEventListener('click', async (e) => {
-      const t = e.target.closest('[data-act],[data-ep],[data-web],[data-service],[data-external],[data-goto]');
+      const t = e.target.closest('[data-act],[data-ep],[data-web],[data-service],[data-external],[data-goto],[data-extras]');
       if (!t) return;
       const d = t.dataset;
 
+      if (d.extras !== undefined) {
+        showExtras = d.extras === '1';
+        draw();
+        return;
+      }
+
       if (d.ep && e.detail === 1) {
         const n = Number(d.ep);
+        if (t.disabled) return;
         if (e.altKey) {
           // Alt+клик — отметить/снять отметку, не открывая плеер
           store.toggleEpisode(anime, n);
@@ -473,21 +633,16 @@ export async function render(root, [id]) {
         // Небольшая задержка — чтобы успеть отличить от двойного клика (свой файл).
         t._clickTimer = setTimeout(() => openEpisodeOnline(n), 320);
       }
-      if (d.web) window.api.openWeb(d.web, titleOf(anime));
       if (d.external) window.api.openExternal(d.external);
       if (d.goto) location.hash = `#/anime/${d.goto}`;
-      if (d.service) {
-        const s = CONFIG.SERVICES[d.service];
-        const q = s.lang === 'en' ? anime.english || anime.name : titleOf(anime);
-        window.api.openWeb(s.search.replace('{q}', encodeURIComponent(q)), s.name);
-      }
 
       switch (d.act) {
         case 'back': history.back(); break;
         case 'extras': showExtras = !showExtras; draw(); break;
         case 'collections': openCollectionsModal(); break;
         case 'play': openPlayer(store.nextEpisode(id)); break;
-        case 'online': location.hash = `#/watch/${id}`; break;
+        case 'online': openWatchChooser(); break;
+        case 'status-menu': openStatusMenu(); break;
         case 'edit': location.hash = `#/add/${id}`; break;
         case 'delete':
           if (await confirmDialog('Удалить эту запись вместе с отметками серий?', { danger: true, ok: 'Удалить' })) {
@@ -524,14 +679,30 @@ export async function render(root, [id]) {
       const t = e.target.closest('[data-ep]');
       if (!t) return;
       e.preventDefault();
+      if (t.disabled || Number(t.dataset.ep) > airedEpisodes(anime)) {
+        toast('Эта серия ещё не вышла', 'error');
+        return;
+      }
       store.markUpTo(anime, Number(t.dataset.ep));
       toast(`Отмечено серий: ${t.dataset.ep}`);
     });
   }
 
+  // ИЗМЕНЕНО В 1.9.11: Escape возвращает назад со страницы тайтла.
+  const onEscape = (event) => {
+    if (event.key !== 'Escape') return;
+    if (document.querySelector('.status-sheet, .watch-chooser, .modal-backdrop')) return;
+    if (event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) { event.target.blur(); return; }
+    event.preventDefault();
+    if (window.history.length > 1) history.back();
+    else location.hash = '#/catalog';
+  };
+  document.addEventListener('keydown', onEscape);
+
   return () => {
     disposed = true;
     unsubscribe();
+    document.removeEventListener('keydown', onEscape);
     // отменяем отложенные переходы по клику на серию
     root.querySelectorAll('[data-ep]').forEach((b) => clearTimeout(b._clickTimer));
   };

@@ -159,3 +159,84 @@ export function confirmDialog(text, { title = 'Tsuzuki', ok = 'OK', cancel = 'О
     requestAnimationFrame(() => okBtn.focus());
   });
 }
+
+
+// ИЗМЕНЕНО В 1.9.11: двойной клик/тап по видео — перемотка ±10 секунд.
+export function attachSeekGestures(target, options = {}) {
+  if (!target) return () => {};
+  const step = Number(options.step) || 10;
+  const getTime = options.getTime || (() => target.currentTime || 0);
+  const setTime = options.setTime || ((value) => { target.currentTime = value; });
+  const toggle = options.toggle || (() => {
+    if (target.paused) target.play().catch(() => {});
+    else target.pause();
+  });
+  const host = options.host || target.closest?.('.player-video, .online-player') || target.parentElement || document.body;
+  const durationOf = options.duration || (() => {
+    if (Number.isFinite(target.duration) && target.duration > 0) return target.duration;
+    const media = target.matches?.('video') ? target : target.querySelector?.('video');
+    return media && Number.isFinite(media.duration) && media.duration > 0 ? media.duration : Infinity;
+  });
+  let flashTimer = null;
+  let lastTap = 0;
+  let lastX = 0;
+  let lastY = 0;
+
+  function flash(text) {
+    let node = host.querySelector('.seek-flash');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'seek-flash';
+      host.appendChild(node);
+    }
+    node.textContent = text;
+    node.classList.add('show');
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => node.classList.remove('show'), 650);
+  }
+
+  function seek(delta) {
+    const now = Number(getTime()) || 0;
+    const duration = Number(durationOf()) || Infinity;
+    setTime(Math.max(0, Math.min(duration - 0.25, now + delta)));
+    flash((delta > 0 ? '+' : '−') + Math.abs(delta) + ' с');
+  }
+
+  function handleTap(clientX) {
+    const rect = target.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = (clientX - rect.left) / rect.width;
+    if (ratio < 0.35) seek(-step);
+    else if (ratio > 0.65) seek(step);
+    else toggle();
+  }
+
+  const onDoubleClick = (event) => {
+    if (event.target.closest('button, select, input, .vjs-control-bar, .tap-seek')) return;
+    event.preventDefault();
+    handleTap(event.clientX);
+  };
+  const onTouchEnd = (event) => {
+    if (!event.changedTouches || !event.changedTouches.length) return;
+    if (event.target.closest('button, select, input, .vjs-control-bar, .tap-seek')) return;
+    const touch = event.changedTouches[0];
+    const now = Date.now();
+    if (now - lastTap < 350 && Math.abs(touch.clientX - lastX) < 60 && Math.abs(touch.clientY - lastY) < 60) {
+      event.preventDefault();
+      event.stopPropagation();
+      handleTap(touch.clientX);
+    }
+    lastTap = now;
+    lastX = touch.clientX;
+    lastY = touch.clientY;
+  };
+
+  target.addEventListener('dblclick', onDoubleClick);
+  target.addEventListener('touchend', onTouchEnd, { passive: false });
+  return () => {
+    target.removeEventListener('dblclick', onDoubleClick);
+    target.removeEventListener('touchend', onTouchEnd);
+    clearTimeout(flashTimer);
+    host.querySelector('.seek-flash')?.remove();
+  };
+}

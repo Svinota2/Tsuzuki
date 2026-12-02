@@ -3,13 +3,14 @@
 // ============================================================
 
 // ------------------------------------------------------------
-//  ИЗМЕНЕНО В 1.1 (Claude, 02.11.2026):
+//  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - shortNumber, число оценок на карточке
 //  - значок «+N частей» и вид «стопки» для склеенных сезонов
 // ------------------------------------------------------------
 
 import { esc, titleOf, kindLabel, statusInfo, plural } from '../utils.js';
 import { getEntry } from '../store.js';
+import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
 
 // 12345 → «12 тыс.», 1500 → «1,5 тыс.», 1500000 → «1,5 млн»
@@ -24,6 +25,7 @@ export function shortNumber(n) {
 // options.showPlus — показывать кнопку «+1 серия» (в библиотеке)
 // options.stack — сколько ещё сезонов этой франшизы спрятано под карточкой
 export function cardHtml(anime, { showPlus = false, stack = 0 } = {}) {
+  if (isBlocked(anime.id)) return '';
   const entry = getEntry(anime.id);
   const poster = anime.poster?.mainUrl || anime.poster || '';
   const title = anime.title || titleOf(anime);

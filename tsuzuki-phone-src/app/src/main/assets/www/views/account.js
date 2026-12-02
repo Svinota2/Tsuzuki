@@ -1,0 +1,361 @@
+import * as store from '../store.js';
+import { CONFIG } from '../config.js';
+import { api as request } from './cloud-api.js';
+import { mountAuth } from './auth-form.js';
+import { syncNow } from '../api/cloud-sync.js';
+import { ACHIEVEMENTS } from '../achievements.js'; // ИЗМЕНЕНО В 1.9.5: общая синхронизация
+
+function element(tag, text, cls) {
+  const node=document.createElement(tag);
+  if(text) node.textContent=text;
+  if(cls) node.className=cls;
+  return node;
+}
+
+async function pickAvatar(done){
+  const input=document.createElement('input');
+  input.type='file'; input.accept='image/png,image/jpeg,image/webp';
+  input.addEventListener('change',async()=>{
+    const file=input.files && input.files[0];
+    if(!file) return;
+    try{
+      const data=await resizeAvatar(file);
+      store.setPref('avatar',data);
+      request('friends','POST',{p_action:'avatar',p_avatar:data}).catch(()=>{});
+      done();
+    }catch(e){ console.warn('avatar',e); }
+  },{once:true});
+  input.click();
+}
+
+async function resizeAvatar(file){
+  let bitmap;
+  if(window.createImageBitmap) bitmap=await createImageBitmap(file);
+  else bitmap=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=URL.createObjectURL(file);});
+  const size=256;
+  const canvas=document.createElement('canvas'); canvas.width=size; canvas.height=size;
+  const ctx=canvas.getContext('2d');
+  const scale=Math.max(size/bitmap.width,size/bitmap.height);
+  const w=bitmap.width*scale, h=bitmap.height*scale;
+  ctx.drawImage(bitmap,(size-w)/2,(size-h)/2,w,h);
+  if(bitmap.close) bitmap.close();
+  return canvas.toDataURL('image/jpeg',0.86);
+}
+
+export async function render(root) {
+  let login;
+  const page=element('div',null,'page account-page');
+  const head=element('div',null,'page-head account-page-head');
+  const headText=element('div',null,'account-page-title');
+  headText.append(
+    element('h1','Аккаунт Tsuzuki','page-title'),
+    element('p','Один вход для ПК, телефона и ТВ. Статусы и серии синхронизируются автоматически.','muted')
+  );
+  const syncBadge=element('span','Автосинхронизация','account-sync-badge');
+  headText.append(syncBadge);
+  head.append(headText);
+  const feedback=element('p',null,'muted account-feedback');
+  feedback.setAttribute('role','status');
+  const box=element('div',null,'box account-box');
+  root.replaceChildren(page);
+  page.append(head,feedback,box);
+
+  function button(text,action,cls='btn') {
+    const b=element('button',text,cls);
+    b.type='button';
+    b.onclick=async()=>{
+      b.disabled=true;feedback.textContent='';
+      try { await action(); } catch(e) { feedback.textContent=e.message; }
+      finally { b.disabled=false; }
+    };
+    return b;
+  }
+
+  function form() {
+    box.className='box account-auth-box';
+    const intro=element('div',null,'account-auth-intro');
+    intro.append(
+      element('span','ВХОД','account-overline'),
+      element('h3','Войди в Tsuzuki'),
+      element('p','Аккаунт по логину и паролю — без почты. Один вход на всех устройствах.','muted')
+    );
+    const host=element('div',null,'account-auth-host');
+    box.replaceChildren(intro,host);
+    mountAuth(host,{
+      notify:text=>{feedback.textContent=text;},
+      inputClass:'input',
+      buttonClass:'btn',
+      async onLogin(email){ login=email; await library(); syncNow(); }
+    });
+  }
+
+  function stat(value,label) {
+    const node=element('div',null,'account-stat');
+    node.append(element('strong',String(value)),element('span',label));
+    return node;
+  }
+
+
+  function friendAvatar(person){
+    const node=element('span',null,'friend-avatar');
+    if(person?.avatar){
+      const img=element('img',null,'friend-avatar-img'); img.src=person.avatar; img.alt=''; node.append(img);
+    } else {
+      node.textContent=String(person?.login||'?').slice(0,1).toUpperCase();
+    }
+    return node;
+  }
+
+  function friendRow(person,actions){
+    const row=element('div',null,'friend-row');
+    const body=element('div',null,'friend-body');
+    body.append(friendAvatar(person),element('div',null,'friend-name'));
+    body.lastChild.append(element('b',person.login),element('span','друг в Tsuzuki','faint'));
+    row.append(body,actions);
+    return row;
+  }
+
+  function friendsPanel(){
+    const panel=element('section',null,'account-friends');
+    panel.append(element('h3','Друзья'),element('p','Найди друга по логину — библиотека и история останутся личными.','muted'));
+    const form=element('form',null,'friend-search');
+    const input=element('input',null,'input');input.placeholder='Логин друга';input.autocomplete='off';input.name='login';
+    const submit=element('button','Найти','btn btn-sm');submit.type='submit';
+    form.append(input,submit);
+    const settings=element('div',null,'friend-settings');
+    const visLabel=element('label',null,'friend-setting-label');
+    visLabel.append(element('span','Библиотека для друзей'));
+    const vis=element('select',null,'input friend-visibility');
+    vis.append(new Option('Показывать всем друзьям','friends'),new Option('Не показывать никому','nobody'));
+    visLabel.append(vis);
+    vis.onchange=async()=>{try{await request('profile-settings','POST',{p_visibility:vis.value});result.textContent='Настройки библиотеки сохранены';}catch(e){result.textContent=e.message;}};
+    settings.append(visLabel);
+    const result=element('div',null,'friend-search-result');
+    const lists=element('div',null,'friend-lists');
+    const profileHost=element('div',null,'friend-profile');
+    panel.append(settings,form,result,lists,profileHost);
+
+    const showProfile=async(loginValue)=>{
+      profileHost.replaceChildren(element('p','Загружаем профиль…','muted'));
+      try{
+        const data=await request('profile','POST',{p_login:loginValue});
+        profileHost.replaceChildren();
+        if(!data?.ok || !data.found){ profileHost.append(element('p',data?.error==='not_friends'?'Библиотека доступна только друзьям':'Профиль не найден','muted')); return; }
+        const head=element('div',null,'friend-profile-head');
+        head.append(friendAvatar(data),element('h4',data.login),button('Закрыть',()=>profileHost.replaceChildren(),'btn btn-sm btn-ghost'));
+        profileHost.append(head);
+        if(data.achievements?.length){
+          const badges=element('div',null,'friend-badges');
+          for(const a of data.achievements) badges.append(element('span',`${a.icon||'★'} ${a.title||a.id}`,'friend-badge'));
+          profileHost.append(element('h5','Достижения'),badges);
+        }
+        if(!data.library_visible){ profileHost.append(element('p','Пользователь скрыл библиотеку.','muted')); return; }
+        profileHost.append(element('h5','Библиотека'));
+        if(!data.library?.length){ profileHost.append(element('p','Библиотека пуста.','muted')); return; }
+        const lib=element('div',null,'friend-library');
+        for(const item of data.library){
+          const card=element('article',null,'friend-library-card');
+          if(item.poster){const img=element('img');img.src=item.poster;img.alt='';img.loading='lazy';card.append(img);}
+          else card.append(element('div','','friend-library-ph'));
+          const info=element('div',null,'friend-library-info');
+          const status=(CONFIG.STATUSES.find(s=>s.id===item.status)||{}).label||item.status||'';
+          info.append(element('b',item.title),element('span',`${status} · серий: ${item.watched||0}`,'faint'));
+          card.append(info); lib.append(card);
+        }
+        profileHost.append(lib);
+      }catch(e){ profileHost.replaceChildren(element('p','Профиль недоступен: '+e.message,'muted')); }
+    };
+
+
+    const refresh=async()=>{
+      try{
+        const data=await request('friends','POST',{p_action:'list'});
+        if(!data || !data.ok) return;
+        request('profile','POST',{p_login:login}).then(self=>{ if(self?.found) vis.value=self.library_visibility; }).catch(()=>{});
+        const earned=store.getState().achievements || {};
+        const shown=Object.keys(earned).map(id=>{const a=ACHIEVEMENTS.find(x=>x.id===id);return a?{id,icon:a.icon,title:a.title,desc:a.desc}:null;}).filter(Boolean).slice(0,20);
+        request('profile-settings','POST',{p_achievements:shown}).catch(()=>{});
+        const local=store.getPrefs().avatar || '';
+        const remote=data.me?.avatar || '';
+        if(!local && remote){ store.setPref('avatar',remote); setTimeout(()=>library(),0); }
+        else if(local && local!==remote){ request('friends','POST',{p_action:'avatar',p_avatar:local}).catch(()=>{}); }
+        lists.replaceChildren();
+        if(data.incoming?.length){
+          lists.append(element('h4','Заявки в друзья'));
+          for(const p of data.incoming){
+            const actions=element('div',null,'friend-actions');
+            actions.append(button('Принять',async()=>{const r=await request('friends','POST',{p_action:'respond',p_id:p.id,p_login:p.login,p_accept:true});if(r?.ok){result.textContent='Теперь вы друзья';refresh();}},'btn btn-sm btn-accent'));
+            actions.append(button('Отклонить',async()=>{const r=await request('friends','POST',{p_action:'respond',p_id:p.id,p_login:p.login,p_accept:false});if(r?.ok){result.textContent='Заявка отклонена';refresh();}},'btn btn-sm btn-ghost'));
+            lists.append(friendRow(p,actions));
+          }
+        }
+        if(data.friends?.length){
+          lists.append(element('h4','Мои друзья'));
+          for(const p of data.friends){
+            const actions=element('div',null,'friend-actions');
+            actions.append(button('Библиотека',()=>showProfile(p.login),'btn btn-sm btn-ghost'));
+            let allowedForFriend=true;
+            const accessBtn=button('Скрыть библиотеку',async()=>{allowedForFriend=!allowedForFriend;const r=await request('friend-access','POST',{p_login:p.login,p_allowed:allowedForFriend});if(r?.ok)accessBtn.textContent=allowedForFriend?'Скрыть библиотеку':'Разрешить библиотеку';},'btn btn-sm btn-ghost');
+            actions.append(accessBtn);
+            actions.append(button('Удалить',async()=>{const r=await request('friends','POST',{p_action:'remove',p_login:p.login});if(r?.ok){result.textContent='Удалён из друзей';refresh();}},'btn btn-sm btn-ghost'));
+            lists.append(friendRow(p,actions));
+          }
+        }
+        if(data.outgoing?.length){
+          lists.append(element('h4','Отправленные заявки'));
+          for(const p of data.outgoing){
+            lists.append(friendRow(p,element('span','ждём ответа','faint')));
+          }
+        }
+        if(!data.friends?.length && !data.incoming?.length && !data.outgoing?.length){
+          lists.append(element('p','Пока никого нет. Найди друга по логину.','account-empty muted'));
+        }
+      }catch(e){
+        lists.replaceChildren(element('p','Друзья временно недоступны: '+e.message,'account-empty muted'));
+      }
+    };
+
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const loginValue=input.value.trim().toLowerCase();
+      if(!loginValue) return;
+      result.textContent='Ищем…';
+      try{
+        const data=await request('friends','POST',{p_action:'find',p_login:loginValue});
+        result.replaceChildren();
+        if(!data?.found){ result.textContent=data?.self?'Это ты':'Пользователь с таким логином не найден'; return; }
+        const actions=element('div',null,'friend-actions');
+        if(data.relation==='friend'){
+          actions.append(button('Удалить',async()=>{const r=await request('friends','POST',{p_action:'remove',p_login:data.login});if(r?.ok){result.textContent='Удалён из друзей';refresh();}},'btn btn-sm btn-ghost'));
+        } else if(data.relation==='outgoing'){
+          actions.append(element('span','Заявка уже отправлена','faint'));
+        } else if(data.relation==='incoming'){
+          actions.append(button('Принять',async()=>{const r=await request('friends','POST',{p_action:'respond',p_id:data.request_id,p_login:data.login,p_accept:true});if(r?.ok){result.textContent='Теперь вы друзья';refresh();}},'btn btn-sm btn-accent'));
+        } else {
+          actions.append(button('Добавить',async()=>{const r=await request('friends','POST',{p_action:'request',p_login:data.login});if(r?.ok){result.textContent=r.accepted?'Теперь вы друзья':'Заявка отправлена';refresh();}else result.textContent=r?.error==='already_friends'?'Уже в друзьях':'Не удалось отправить заявку';},'btn btn-sm btn-accent'));
+        }
+        result.append(friendRow({login:data.login,avatar:data.avatar},actions));
+      }catch(e){ result.textContent='Поиск недоступен: '+e.message; }
+    };
+    setTimeout(refresh,0);
+    return panel;
+  }
+
+  async function library() {
+    box.className='box account-box';
+    box.replaceChildren();
+    const profile=element('div',null,'account-profile');
+    const avatar=element('button',null,'account-avatar');
+    avatar.type='button';
+    avatar.title='Сменить аватар';
+    avatar.setAttribute('aria-label','Сменить аватар');
+    const paintAvatar=()=>{
+      avatar.replaceChildren();
+      const url=store.getPrefs().avatar;
+      if(url){
+        const img=element('img',null,'account-avatar-img');
+        img.src=url; img.alt='';
+        avatar.append(img);
+      } else {
+        avatar.append(element('span',String(login||'?').slice(0,1).toUpperCase(),'account-initial'));
+      }
+    };
+    paintAvatar();
+    avatar.addEventListener('click',()=>pickAvatar(paintAvatar));
+    const who=element('div',null,'account-who');
+    who.append(element('span','ВЫ ВОШЛИ КАК','account-overline'),element('h3',login));
+    profile.append(avatar,who,button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
+    if(store.getPrefs().avatar){
+      profile.append(button('Сбросить фото',()=>{store.setPref('avatar',null);request('friends','POST',{p_action:'avatar',p_avatar:''}).catch(()=>{});paintAvatar();},'btn btn-sm btn-ghost'));
+    }
+    box.append(profile);
+
+    const rows=await request('library');
+    const stats=element('div',null,'account-stats');
+    stats.append(
+      stat(rows.length,'в облаке'),
+      stat(rows.filter(a=>a.status==='watching').length,'смотрю'),
+      stat(rows.filter(a=>a.status==='completed').length,'просмотрено')
+    );
+    box.append(stats);
+
+    const toolbar=element('div',null,'account-toolbar');
+    toolbar.append(
+      button('Обновить',library,'btn btn-sm'),
+      button('Мои тайтлы в аккаунт',async()=>{
+        const existing=new Set(rows.map(a=>a.id));
+        const entries=store.listEntries().filter(e=>e.id>0 && !existing.has(e.id))
+          .map(entry=>({id:entry.id,title:entry.title,poster:entry.poster,status:entry.status,watched:entry.watched.length}));
+        for(let offset=0;offset<entries.length;offset+=100){
+          await request('library','POST',entries.slice(offset,offset+100));
+        }
+        await library();
+        feedback.textContent=entries.length ? 'Отправлено тайтлов: '+entries.length : 'Все местные тайтлы уже в аккаунте.';
+      },'btn btn-sm'),
+      button('Недостающие на устройство',async()=>{
+        const missing=rows.filter(a=>!store.getEntry(a.id));
+        const result=store.importRates(missing.map(a=>({anime:{id:a.id,russian:a.title,poster:{mainUrl:a.poster}},status:a.status,episodes:a.watched})),'skip');
+        feedback.textContent='Добавлено на устройство: '+result.added;
+      },'btn btn-sm btn-ghost')
+    );
+    box.append(toolbar);
+
+    box.append(friendsPanel());
+
+    if(!rows.length){
+      box.append(element('p','В облаке пока пусто. Добавь тайтлы из каталога или перенеси локальную библиотеку.','account-empty muted'));
+      return;
+    }
+
+    const list=element('div',null,'account-cloud-list');
+    for(const a of rows){
+      const card=element('article',null,'account-cloud-card');
+      const poster=element(a.poster?'img':'div',null,'account-cloud-poster');
+      if(a.poster){ poster.src=a.poster; poster.alt=''; poster.loading='lazy'; }
+      const content=element('div',null,'account-cloud-content');
+      content.append(element('h3',a.title));
+
+      const meta=element('div',null,'account-cloud-meta');
+      const select=element('select',null,'input');
+      select.setAttribute('aria-label','Статус '+a.title);
+      for(const s of CONFIG.STATUSES) select.add(new Option(s.label,s.id,false,s.id===a.status));
+      select.onchange=async()=>{
+        select.disabled=true;
+        try{await request('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
+        catch(e){select.value=a.status;feedback.textContent=e.message;}finally{select.disabled=false;}
+      };
+      const counter=element('span','Серий: '+a.watched,'account-count');
+      const actions=element('div',null,'account-cloud-actions');
+      const adjust=async delta=>{await request('library','PATCH',{id:a.id,delta});await library();};
+      actions.append(button('−',()=>adjust(-1),'btn btn-sm'),counter,button('+',()=>adjust(1),'btn btn-sm'));
+      meta.append(select,actions);
+      content.append(meta);
+      card.append(poster,content);
+      list.append(card);
+    }
+    box.append(list);
+  }
+
+  // Форму показываем сразу — страница не должна зависать без ответа Supabase.
+  form();
+  try {
+    const me=await request('me');
+    if(me.login){ login=me.login; await library(); }
+  } catch(e) {
+    form();
+    feedback.textContent=e.message;
+  }
+
+  // ИЗМЕНЕНО В 1.9.9: не перерисовываем облачный список, пока пользователь
+  // открыл выпадающий список/кнопку — иначе сбивается выбор.
+  const refreshFromCloud=()=>{
+    const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('.account-box');
+    if(login && !document.hidden && !focused) library().catch(()=>{});
+  };
+  const syncTimer=setInterval(refreshFromCloud,3000);
+  window.addEventListener('tsuzuki:cloud-sync',refreshFromCloud);
+  return ()=>{
+    clearInterval(syncTimer);
+    window.removeEventListener('tsuzuki:cloud-sync',refreshFromCloud);
+  };
+}

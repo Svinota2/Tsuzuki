@@ -16,13 +16,14 @@ const settings = require('./settings');
 // ---------- Картинки для canvas ----------
 // Постеры с чужого сайта «портят» canvas (CORS), и сохранить PNG нельзя.
 // Поэтому качаем их здесь и отдаём интерфейсу как data-URL.
-const IMAGE_HOSTS = ['shikimori.io', 'shikimori.one', 'shikimori.me'];
+// ДОБАВЛЕНО В 1.8.0: картинки манги (обложки и страницы) тоже идут через прокси.
+const IMAGE_HOSTS = ['shikimori.io', 'shikimori.one', 'shikimori.me', 'mangadex.org', 'mangadex.network', 'mangadex.com'];
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
 async function imageDataUrl(url) {
   const u = new URL(String(url));
   if (u.protocol !== 'https:' || !IMAGE_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith('.' + h))) {
-    throw new Error('Картинки загружаются только с Shikimori');
+    throw new Error('Картинки загружаются только с разрешённых сайтов');
   }
   const res = await electronNet.fetch(u.href, { headers: { 'User-Agent': settings.USER_AGENT } });
   if (!res.ok) throw new Error(`Картинка не загрузилась (${res.status})`);
@@ -147,7 +148,11 @@ async function setPresence(data) {
     sendActivity(null);
     return { ok: true };
   }
-  const assets = { large_image: settings.DISCORD_LARGE_IMAGE || 'logo', large_text: 'Tsuzuki' };
+  // ИЗМЕНЕНО В 1.9.5: крупный залитый ромб; ?v=5 сбрасывает кэш Discord.
+  const assets = {
+    large_image: settings.DISCORD_LARGE_IMAGE || 'https://svinota2.github.io/Tsuzuki/icon.png?v=6',
+    large_text: 'Tsuzuki — аниме-трекер',
+  };
   const timestamps = data.startedAt ? { start: Math.floor(Number(data.startedAt) / 1000) } : undefined;
   if (data.kind === 'browse') {
     discord.activity = {

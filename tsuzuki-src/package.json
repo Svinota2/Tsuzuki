@@ -1,11 +1,11 @@
 {
   "name": "tsuzuki",
   "productName": "Tsuzuki",
-  "version": "1.6.5",
+  "version": "2.0.0",
   "description": "Каталог и трекер аниме: Shikimori, онлайн-просмотр Kodik, свои файлы, блокировка рекламы",
   "main": "src/main/main.js",
   "author": {
-    "name": "Dmitrij Kofanov",
+    "name": "Tsuzuki",
     "email": "tsuzuki@localhost"
   },
   "license": "MIT",
@@ -14,7 +14,10 @@
     "dev": "electron . --dev",
     "build:linux": "electron-builder --linux",
     "build:win": "electron-builder --win",
-    "release": "node tools/make-release.mjs"
+    "release": "node tools/make-release.mjs",
+    "readme:update": "node tools/update-readme.mjs",
+    "test:store": "node tools/test-store-regressions.mjs",
+    "test:cloud": "node --test ../cloud/cloud.test.mjs"
   },
   "devDependencies": {
     "electron": "45.2.1",
@@ -49,7 +52,7 @@
       "icon": "build/icon.png",
       "category": "AudioVideo",
       "synopsis": "Каталог и трекер аниме",
-      "maintainer": "Dmitrij Kofanov",
+      "maintainer": "Tsuzuki",
       "artifactName": "Tsuzuki-${version}-${arch}.${ext}"
     },
     "deb": {
@@ -74,7 +77,7 @@
           ]
         }
       ],
-      "signAndEditExecutable": false
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,
@@ -85,5 +88,8 @@
     },
     "publish": null
   },
-  "homepage": "http://localhost/tsuzuki"
+  "homepage": "http://localhost/tsuzuki",
+  "dependencies": {
+    "video.js": "^8.23.4"
+  }
 }
