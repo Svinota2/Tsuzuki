@@ -10,11 +10,178 @@ function note(text) {
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>$('message').textContent='',4500);
 }
+const AVATAR_KEY='tsuzuki.avatar.v1';
+function getAvatar(){try{return localStorage.getItem(AVATAR_KEY)||'';}catch{return '';}}
+function paintAvatar(){
+  const avatar=document.querySelector('#logged .avatar');
+  if(!avatar)return;
+  avatar.replaceChildren();
+  const data=getAvatar();
+  if(data){
+    const img=el('img');img.src=data;img.alt='';avatar.append(img);
+  } else {
+    avatar.textContent=login ? login.slice(0,1).toUpperCase() : '';
+  }
+  avatar.title=login?'Сменить аватар':'';
+}
+function pickAvatar(){
+  if(!login)return;
+  const input=el('input');input.type='file';input.accept='image/png,image/jpeg,image/webp';
+  input.addEventListener('change',async()=>{
+    const file=input.files && input.files[0];
+    if(!file)return;
+    try{
+      let bitmap=window.createImageBitmap?await createImageBitmap(file):await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(file);});
+      const size=256, canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;
+      const ctx=canvas.getContext('2d');
+      const scale=Math.max(size/bitmap.width,size/bitmap.height), w=bitmap.width*scale, h=bitmap.height*scale;
+      ctx.drawImage(bitmap,(size-w)/2,(size-h)/2,w,h);
+      if(bitmap.close)bitmap.close();
+      const dataUrl=canvas.toDataURL('image/jpeg',0.86);
+      localStorage.setItem(AVATAR_KEY,dataUrl);
+      api('friends','POST',{p_action:'avatar',p_avatar:dataUrl}).catch(()=>{});
+      paintAvatar();
+      note('Аватар обновлён');
+    }catch(e){note('Не удалось прочитать изображение');}
+  },{once:true});
+  input.click();
+}
+
+function friendAvatar(person){
+  const node=el('span','','friend-avatar');
+  if(person && person.avatar){
+    const img=el('img');img.src=person.avatar;img.alt='';node.append(img);
+  } else node.textContent=String(person && person.login || '?').slice(0,1).toUpperCase();
+  return node;
+}
+function friendRow(person,actions){
+  const row=el('div','','friend-row');
+  const body=el('div','','friend-body');
+  const name=el('div','','friend-name');
+  name.append(el('b',person.login),el('span','друг в Tsuzuki','faint'));
+  body.append(friendAvatar(person),name);
+  row.append(body,actions);
+  return row;
+}
+function friendActions(){ return el('div','','friend-actions'); }
+function friendAction(label,act,cls){
+  const b=el('button',label,cls||'btn btn-sm');
+  b.type='button';
+  b.onclick=async()=>{b.disabled=true;try{await act();}catch(e){note(e.message);}finally{b.disabled=false;}};
+  return b;
+}
+async function loadFriends(){
+  if(!login)return;
+  const lists=$('friend-lists'); if(!lists)return;
+  try{
+    const data=await api('friends','POST',{p_action:'list'});
+    if(!data || !data.ok)return;
+    api('profile','POST',{p_login:login}).then(self=>{const v=$('friend-visibility');if(self&&self.found&&v)v.value=self.library_visibility;}).catch(()=>{});
+    const local=getAvatar(), remote=data.me && data.me.avatar || '';
+    if(!local && remote){ localStorage.setItem(AVATAR_KEY,remote); paintAvatar(); }
+    else if(local && local!==remote){ api('friends','POST',{p_action:'avatar',p_avatar:local}).catch(()=>{}); }
+    lists.replaceChildren();
+    if(data.incoming && data.incoming.length){
+      lists.append(el('h4','Заявки в друзья'));
+      for(const person of data.incoming){
+        const acts=friendActions();
+        acts.append(friendAction('Принять',async()=>{const r=await api('friends','POST',{p_action:'respond',p_id:person.id,p_login:person.login,p_accept:true});if(r&&r.ok){note('Теперь вы друзья');loadFriends();}},'btn btn-sm accent'));
+        acts.append(friendAction('Отклонить',async()=>{const r=await api('friends','POST',{p_action:'respond',p_id:person.id,p_login:person.login,p_accept:false});if(r&&r.ok){note('Заявка отклонена');loadFriends();}},'btn btn-sm ghost'));
+        lists.append(friendRow(person,acts));
+      }
+    }
+    if(data.friends && data.friends.length){
+      lists.append(el('h4','Мои друзья'));
+      for(const person of data.friends){
+        const acts=friendActions();
+        acts.append(friendAction('Библиотека',()=>showFriendProfile(person.login),'btn btn-sm ghost'));
+        let allowedHere=true;
+        const accessBtn=friendAction('Скрыть библиотеку',async()=>{allowedHere=!allowedHere;const r=await api('friend-access','POST',{p_login:person.login,p_allowed:allowedHere});if(r&&r.ok)accessBtn.textContent=allowedHere?'Скрыть библиотеку':'Разрешить библиотеку';},'btn btn-sm ghost');
+        acts.append(accessBtn);
+        acts.append(friendAction('Удалить',async()=>{const r=await api('friends','POST',{p_action:'remove',p_login:person.login});if(r&&r.ok){note('Удалён из друзей');loadFriends();}},'btn btn-sm ghost'));
+        lists.append(friendRow(person,acts));
+      }
+    }
+    if(data.outgoing && data.outgoing.length){
+      lists.append(el('h4','Отправленные заявки'));
+      for(const person of data.outgoing) lists.append(friendRow(person,el('span','ждём ответа','faint')));
+    }
+    if(!data.friends?.length && !data.incoming?.length && !data.outgoing?.length){
+      lists.append(el('p','Пока никого нет. Найди друга по логину.','muted'));
+    }
+  }catch(e){ lists.replaceChildren(el('p','Друзья временно недоступны: '+e.message,'muted')); }
+}
+function bindFriends(){
+  const visibility=$('friend-visibility');
+  if(visibility){
+    visibility.onchange=async()=>{try{await api('profile-settings','POST',{p_visibility:visibility.value});note('Настройки библиотеки сохранены');}catch(e){note(e.message);}};
+  }
+  const form=$('friend-search'); if(!form)return;
+  form.onsubmit=async(e)=>{
+    e.preventDefault();
+    if(!login){note('Войдите в аккаунт');return;}
+    const loginValue=$('friend-login').value.trim().toLowerCase();
+    if(!loginValue)return;
+    const result=$('friend-search-result');
+    result.replaceChildren(el('p','Ищем…','muted'));
+    try{
+      const data=await api('friends','POST',{p_action:'find',p_login:loginValue});
+      result.replaceChildren();
+      if(!data || !data.found){ result.append(el('p',data&&data.self?'Это ты':'Пользователь с таким логином не найден','muted')); return; }
+      const acts=friendActions();
+      if(data.relation==='friend'){
+        acts.append(friendAction('Удалить',async()=>{const r=await api('friends','POST',{p_action:'remove',p_login:data.login});if(r&&r.ok){note('Удалён из друзей');result.replaceChildren();loadFriends();}},'btn btn-sm ghost'));
+      } else if(data.relation==='outgoing'){
+        acts.append(el('span','Заявка уже отправлена','faint'));
+      } else if(data.relation==='incoming'){
+        acts.append(friendAction('Принять',async()=>{const r=await api('friends','POST',{p_action:'respond',p_id:data.request_id,p_login:data.login,p_accept:true});if(r&&r.ok){note('Теперь вы друзья');result.replaceChildren();loadFriends();}},'btn btn-sm accent'));
+      } else {
+        acts.append(friendAction('Добавить',async()=>{const r=await api('friends','POST',{p_action:'request',p_login:data.login});if(r&&r.ok){note(r.accepted?'Теперь вы друзья':'Заявка отправлена');result.replaceChildren();loadFriends();}else note(r&&r.error==='already_friends'?'Уже в друзьях':'Не удалось отправить заявку');},'btn btn-sm accent'));
+      }
+      result.append(friendRow({login:data.login,avatar:data.avatar},acts));
+    }catch(err){ result.replaceChildren(el('p','Поиск недоступен: '+err.message,'muted')); }
+  };
+}
+
+
+async function showFriendProfile(loginValue){
+  const host=$('friend-profile'); if(!host)return;
+  host.replaceChildren(el('p','Загружаем профиль…','muted'));
+  try{
+    const data=await api('profile','POST',{p_login:loginValue});
+    host.replaceChildren();
+    if(!data || !data.ok || !data.found){ host.append(el('p',data&&data.error==='not_friends'?'Библиотека доступна только друзьям':'Профиль не найден','muted')); return; }
+    const head=el('div','','friend-profile-head');
+    head.append(friendAvatar(data),el('h4',data.login),friendAction('Закрыть',async()=>host.replaceChildren(),'btn btn-sm ghost'));
+    host.append(head);
+    if(data.achievements && data.achievements.length){
+      const badges=el('div','','friend-badges');
+      for(const a of data.achievements) badges.append(el('span',`${a.icon||'★'} ${a.title||a.id}`,'friend-badge'));
+      host.append(el('h5','Достижения'),badges);
+    }
+    if(!data.library_visible){ host.append(el('p','Пользователь скрыл библиотеку.','muted')); return; }
+    host.append(el('h5','Библиотека'));
+    if(!data.library || !data.library.length){ host.append(el('p','Библиотека пуста.','muted')); return; }
+    const lib=el('div','','friend-library');
+    for(const item of data.library){
+      const card=el('article','','friend-library-card');
+      if(item.poster){const img=el('img');img.src=item.poster;img.alt='';img.loading='lazy';card.append(img);} else card.append(el('div','','friend-library-ph'));
+      const info=el('div','','friend-library-info');
+      const status=(labels[item.status]||item.status||'');
+      info.append(el('b',item.title),el('span',`${status} · серий: ${item.watched||0}`,'faint'));
+      card.append(info);lib.append(card);
+    }
+    host.append(lib);
+  }catch(e){ host.replaceChildren(el('p','Профиль недоступен: '+e.message,'muted')); }
+}
+
 function setUser(value){
   login=value;
   $('profile').textContent=login ? '@'+login : 'Войти';
   $('logged').hidden=!login; $('auth').hidden=!!login;
   $('who').textContent=login||'';
+  paintAvatar();
+  if(login){ setTimeout(loadFriends,0); } else { const fl=$('friend-lists'); if(fl) fl.replaceChildren(); }
   if(!login){$('account-count').textContent='—';$('account-watching').textContent='—';$('account-completed').textContent='—';}
 }
 async function accountStats(){
@@ -93,6 +260,11 @@ async function library(){
 async function render(){
   const section=location.hash.slice(1);
   const current=['library','player','account'].includes(section)?section:'catalog';
+  try {
+    document.activeElement?.blur?.();
+    window.Telegram?.WebApp?.hideKeyboard?.();
+  } catch { /* ignore */ }
+  document.body.classList.toggle('player-route', current==='player');
   version++;
   document.querySelectorAll('main section').forEach(n=>n.hidden=n.id!==current);
   document.querySelectorAll('nav a').forEach(a=>a.setAttribute('aria-current',a.hash==='#'+current?'page':'false'));
@@ -100,6 +272,14 @@ async function render(){
   try{if(current==='catalog')await catalog();if(current==='library')await library();if(current==='account')await accountStats();}catch(e){note(e.message);}
 }
 $('logout').onclick=async()=>{try{await api('logout','POST',{});pending=null;setUser(null);$('entries').replaceChildren();note('Вы вышли из аккаунта');}catch(e){note(e.message);}};
+const avatarEl=document.querySelector('#logged .avatar');
+if(avatarEl){
+  avatarEl.tabIndex=0;avatarEl.setAttribute('role','button');avatarEl.setAttribute('aria-label','Сменить аватар');
+  avatarEl.addEventListener('click',pickAvatar);
+  avatarEl.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pickAvatar();}});
+}
+
+bindFriends();
 $('search').onsubmit=e=>{e.preventDefault();catalog();};
 function accountHint(text) {
   const hint=$('auth-hint');

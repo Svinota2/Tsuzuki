@@ -26,6 +26,10 @@ let currentShikimoriId = 0;
 let expectedEpisodes = 0;
 let fallbackVisible = false;
 let qualitySwitching = false;
+let playerToolsTimer = null;
+let lastVideoTap = 0;
+let lastVideoTapX = 0;
+let lastVideoTapY = 0;
 let kodikTokenCandidates = null;
 let kodikTokenAt = 0;
 let kodikWorkingToken = '';
@@ -50,6 +54,7 @@ function setStatus(text) {
 }
 
 function destroyPlayer() {
+  hidePlayerTools();
   if (hls) { try { hls.destroy(); } catch { /* ignore */ } hls = null; }
   if (player) { try { player.destroy(false); } catch { /* ignore */ } player = null; }
   const holder = $('video');
@@ -78,6 +83,64 @@ function attachHls(video, src, art) {
   } else {
     setStatus('Браузер не поддерживает HLS.');
   }
+}
+
+function showPlayerTools() {
+  const tools = $('player-tools');
+  if (!tools) return;
+  tools.classList.add('show');
+  clearTimeout(playerToolsTimer);
+  playerToolsTimer = setTimeout(() => tools.classList.remove('show'), 2600);
+}
+
+function hidePlayerTools() {
+  const tools = $('player-tools');
+  if (tools) tools.classList.remove('show');
+  clearTimeout(playerToolsTimer);
+}
+
+function seekPlayerBy(delta) {
+  if (!player) return;
+  const duration = Number(player.duration) || 0;
+  const max = duration > 0 ? duration - 0.25 : Number.POSITIVE_INFINITY;
+  player.currentTime = Math.max(0, Math.min(max, (Number(player.currentTime) || 0) + delta));
+  showPlayerTools();
+}
+
+function bindPlayerGestures() {
+  const stage = $('player-stage');
+  if (!stage || stage.dataset.tapBound) return;
+  stage.dataset.tapBound = '1';
+  stage.addEventListener('pointermove', showPlayerTools, { passive: true });
+  stage.addEventListener('touchstart', showPlayerTools, { passive: true });
+  stage.addEventListener('dblclick', (event) => {
+    if (event.target.closest('.art-control, .site-player-tools, button, select, input')) return;
+    const rect = stage.getBoundingClientRect();
+    const ratio = (event.clientX - rect.left) / Math.max(1, rect.width);
+    if (ratio < 0.35) seekPlayerBy(-10);
+    else if (ratio > 0.65) seekPlayerBy(10);
+    else if (player) { if (player.paused) player.play()?.catch(() => {}); else player.pause(); }
+  });
+  stage.addEventListener('touchend', (event) => {
+    if (!event.changedTouches?.length) return;
+    if (event.target.closest('.art-control, .site-player-tools, button, select, input')) return;
+    const touch = event.changedTouches[0];
+    const now = Date.now();
+    if (now - lastVideoTap < 360 &&
+        Math.abs(touch.clientX - lastVideoTapX) < 64 &&
+        Math.abs(touch.clientY - lastVideoTapY) < 64) {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = stage.getBoundingClientRect();
+      const ratio = (touch.clientX - rect.left) / Math.max(1, rect.width);
+      if (ratio < 0.35) seekPlayerBy(-10);
+      else if (ratio > 0.65) seekPlayerBy(10);
+      else if (player) { if (player.paused) player.play()?.catch(() => {}); else player.pause(); }
+    }
+    lastVideoTap = now;
+    lastVideoTapX = touch.clientX;
+    lastVideoTapY = touch.clientY;
+  }, { passive: false });
 }
 
 function playUrl(url, type) {
@@ -119,6 +182,8 @@ function playUrl(url, type) {
     player.on('video:error', () => {
       if (activeSource === 'anilibria' && !qualitySwitching) handlePlaybackError();
     });
+    bindPlayerGestures();
+    showPlayerTools();
   } catch (error) {
     setStatus('Не удалось открыть плеер: ' + (error?.message || error));
   }
@@ -152,6 +217,7 @@ function setSource(name) {
   if (name !== 'anilibria') {
     const tools = $('player-tools');
     if (tools) tools.hidden = true;
+    hidePlayerTools();
   }
 }
 

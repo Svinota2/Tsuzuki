@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#0e1015">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" href="./icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./vendor/artplayer.css">
@@ -27,6 +28,7 @@
       <a href="#player">Плеер</a>
       <a href="#account">Аккаунт</a>
     </nav>
+    <a class="profile-chip telegram-chip" href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener noreferrer">✈ Telegram <span class="new-badge">NEW</span></a>
     <a href="#account" id="profile" class="profile-chip">Войти</a>
   </header>
 
@@ -39,6 +41,7 @@
           <p class="hero-lead">Каталог Shikimori, AniLibria, Kodik и свои файлы — в одном тихом плеере. Библиотека синхронизируется между ПК, телефоном и ТВ.</p>
           <div class="hero-actions">
             <a class="hero-cta" href="#player">Открыть плеер</a>
+            <a class="hero-cta telegram-cta" href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener noreferrer">✈ Открыть в Telegram <span class="new-badge">NEW</span></a>
             <a class="hero-link" href="#library">Моя библиотека <span>→</span></a>
           </div>
           <div class="hero-tags">
@@ -110,15 +113,15 @@
             <button type="button" id="player-idle-search">Найти тайтл</button>
           </div>
         </div>
+        <div id="player-tools" class="site-player-tools" hidden>
+          <button type="button" data-seek="-10" title="Назад на 10 секунд">−10 с</button>
+          <button type="button" id="player-skip" data-skip hidden>⏭ Пропустить опенинг</button>
+          <button type="button" data-seek="10" title="Вперёд на 10 секунд">+10 с</button>
+        </div>
         <div id="kodik-host" hidden></div>
       </div>
       <p id="player-status" class="status" role="status"></p>
-      <div id="player-tools" class="player-tools" hidden>
-        <button type="button" data-seek="-10" title="Назад на 10 секунд">⏪ 10</button>
-        <button type="button" data-seek="10" title="Вперёд на 10 секунд">10 ⏩</button>
-        <button type="button" id="player-skip" data-skip hidden>⏭ Пропустить опенинг</button>
-        <span class="hint">Качество, скорость и полный экран — в плеере.</span>
-      </div>
+      <p class="gesture-hint">Двойной тап по видео: слева −10 с, справа +10 с, по центру — пауза</p>
 
       <div class="source-panel" id="panel-anilibria">
         <form id="anilibria-search" class="searchbar compact">
@@ -181,7 +184,7 @@
       <p id="auth-hint" class="auth-hint" role="status" hidden></p>
       <div id="logged" class="account-panel" hidden>
         <div class="account-head">
-          <div class="avatar" aria-hidden="true"><img src="./icon.png" alt=""></div>
+          <div class="avatar" aria-hidden="true"></div>
           <div class="account-who">
             <span class="eyebrow">Вы вошли как</span>
             <p id="who"></p>
@@ -194,6 +197,25 @@
           <div><b id="account-completed">—</b><span>просмотрено</span></div>
         </div>
         <a class="account-open" href="#library">Открыть библиотеку <span>→</span></a>
+        <section class="account-friends" id="account-friends">
+          <div class="account-friends-head">
+            <h2>Друзья</h2>
+            <p>Найди друга по логину — библиотека и история останутся личными.</p>
+          </div>
+          <label class="friend-visibility-label">Библиотека для друзей
+            <select id="friend-visibility" class="input">
+              <option value="friends">Показывать всем друзьям</option>
+              <option value="nobody">Не показывать никому</option>
+            </select>
+          </label>
+          <form class="friend-search" id="friend-search">
+            <input class="input" id="friend-login" placeholder="Логин друга" autocomplete="off" required>
+            <button class="btn accent" type="submit">Найти</button>
+          </form>
+          <div id="friend-search-result" class="friend-search-result"></div>
+          <div id="friend-lists" class="friend-lists"></div>
+          <div id="friend-profile" class="friend-profile"></div>
+        </section>
       </div>
       <div id="auth" class="panel auth-panel"></div>
       <div class="account-benefits">

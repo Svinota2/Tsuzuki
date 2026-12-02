@@ -92,9 +92,13 @@ export async function api(path, method = 'GET', body) {
     });
     const list = (await response.json()).data?.animes;
     if (!response.ok || !Array.isArray(list)) throw Error('Каталог временно недоступен.');
-    return list.map(a => ({ id: Number(a.id), title: a.russian || a.name, original: a.name,
+    const result = list.map(a => ({ id: Number(a.id), title: a.russian || a.name, original: a.name,
       poster: a.poster?.mainUrl || a.poster?.previewUrl || '', year: a.airedOn?.year,
       score: a.score, episodes: a.episodes, genres: a.genres?.map(g => g.russian) || [] }));
+    // ИЗМЕНЕНО: при поиске первым всегда идёт самый популярный/рейтинговый тайтл,
+    // а не случайный результат Shikimori. Пустой каталог оставляем в порядке popularity.
+    if (term) result.sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+    return result;
   }
   if (path === 'register' || path === 'login') {
     const endpoint = path === 'register' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password';
@@ -116,6 +120,12 @@ export async function api(path, method = 'GET', body) {
     clearSession(); return;
   }
   if (!session) throw Object.assign(Error('Войдите в аккаунт.'), { status: 401 });
+  if (path === 'friends') {
+    return call('/rest/v1/rpc/tsuzuki_friends', { method: 'POST', session, body: body || {} });
+  }
+  if (path === 'profile') return call('/rest/v1/rpc/tsuzuki_public_profile', { method: 'POST', session, body: body || {} });
+  if (path === 'profile-settings') return call('/rest/v1/rpc/tsuzuki_profile_settings', { method: 'POST', session, body: body || {} });
+  if (path === 'friend-access') return call('/rest/v1/rpc/tsuzuki_friend_access', { method: 'POST', session, body: body || {} });
   const table = '/rest/v1/tsuzuki_library';
   if (method === 'GET') {
     const entries = [];
