@@ -173,7 +173,9 @@ export async function render(root) {
         if(!data || !data.ok) return;
         request('profile','POST',{p_login:login}).then(self=>{ if(self?.found) vis.value=self.library_visibility; }).catch(()=>{});
         const earned=store.getState().achievements || {};
-        const shown=Object.keys(earned).map(id=>{const a=ACHIEVEMENTS.find(x=>x.id===id);return a?{id,icon:a.icon,title:a.title,desc:a.desc}:null;}).filter(Boolean).slice(0,20);
+        const selected=store.getPrefs().profileAchievements;
+        const ids=Array.isArray(selected)?selected:Object.keys(earned).slice(0,20);
+        const shown=ids.map(id=>{const a=ACHIEVEMENTS.find(x=>x.id===id);return a?{id,icon:a.icon,title:a.title,desc:a.desc}:null;}).filter(Boolean).slice(0,20);
         request('profile-settings','POST',{p_achievements:shown}).catch(()=>{});
         const local=store.getPrefs().avatar || '';
         const remote=data.me?.avatar || '';

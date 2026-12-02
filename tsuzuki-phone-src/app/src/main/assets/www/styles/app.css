@@ -1139,3 +1139,8 @@ body {
 .friend-library-info b { font-size: 12px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .friend-library-info .faint { font-size: 10.5px; }
 @media (max-width: 560px) { .friend-setting-label { align-items: flex-start; flex-direction: column; } .friend-visibility { width: 100%; } }
+/* 2.0.1: выбор достижений для профиля */
+.ach-profile-hint { margin: -4px 0 12px; font-size: 12.5px; }
+.ach-profile-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--text-2); font-size: 11.5px; cursor: pointer; user-select: none; }
+.ach-profile-pick input { accent-color: var(--accent); width: 15px; height: 15px; }
+.ach-card.done { position: relative; }

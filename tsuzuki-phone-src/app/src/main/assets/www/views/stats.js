@@ -10,7 +10,8 @@
 
 import { CONFIG } from '../config.js';
 import * as store from '../store.js';
-import { esc } from '../utils.js';
+import { api as request } from './cloud-api.js';
+import { esc, toast } from '../utils.js';
 // ДОБАВЛЕНО В 1.4: достижения
 import { ACHIEVEMENTS, progressOf, earned } from '../achievements.js';
 
@@ -19,6 +20,8 @@ function achievementsHtml() {
   const state = store.getState();
   const got = earned(state);
   const done = Object.keys(got).length;
+  const pref = store.getPrefs().profileAchievements;
+  const selected = Array.isArray(pref) ? pref : Object.keys(got).slice(0, 20);
   const cards = ACHIEVEMENTS.map((a) => {
     const p = progressOf(a, state);
     const percent = Math.round((p.current / p.target) * 100);
@@ -28,7 +31,8 @@ function achievementsHtml() {
         <div class="ach-title">${esc(a.title)}</div>
         <div class="ach-desc">${esc(a.desc)}</div>
         ${p.done
-          ? `<div class="ach-date">Получено ${new Date(p.date).toLocaleDateString('ru-RU')}</div>`
+          ? `<div class="ach-date">Получено ${new Date(p.date).toLocaleDateString('ru-RU')}</div>
+             <label class="ach-profile-pick"><input type="checkbox" data-ach="${esc(a.id)}" ${selected.includes(a.id) ? 'checked' : ''}> В профиле</label>`
           : `<div class="ach-progress"><div style="width:${percent}%"></div></div>
              <div class="ach-date" style="color:var(--text-3)">${p.current} / ${p.target}</div>`}
       </div>`;
@@ -36,9 +40,11 @@ function achievementsHtml() {
   return `
     <div class="section">
       <h2>Достижения <span class="muted">${done} из ${ACHIEVEMENTS.length}</span></h2>
+      <p class="muted ach-profile-hint">Отметь до 20 полученных достижений — только они будут видны в профиле друзьям.</p>
       <div class="ach-grid">${cards}</div>
     </div>`;
 }
+
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const pad = (n) => String(n).padStart(2, '0');
@@ -240,7 +246,30 @@ export function render(root) {
         ${achievementsHtml()}
       </div>`;
 
-    root.querySelector('.page').addEventListener('click', (e) => {
+    root.querySelector('.ach-grid')?.addEventListener('change', (event) => {
+  const box = event.target.closest('[data-ach]');
+  if (!box) return;
+  const gotMap = earned(store.getState());
+  let selected = store.getPrefs().profileAchievements;
+  if (!Array.isArray(selected)) selected = Object.keys(gotMap);
+  selected = [...new Set(selected)];
+  const id = box.dataset.ach;
+  if (box.checked) {
+    if (!selected.includes(id)) selected.push(id);
+    if (selected.length > 20) {
+      selected = selected.slice(0, 20);
+      box.checked = false;
+      toast('В профиль можно выбрать до 20 достижений', 'error');
+    }
+  } else {
+    selected = selected.filter((item) => item !== id);
+  }
+  store.setPref('profileAchievements', selected);
+  const shown = selected.map((id) => { const a = ACHIEVEMENTS.find((x) => x.id === id); return a ? { id, icon: a.icon, title: a.title, desc: a.desc } : null; }).filter(Boolean).slice(0, 20);
+  request('profile-settings', 'POST', { p_achievements: shown }).catch(() => {});
+  if (box.checked) toast('Достижение появится в профиле', 'ok');
+});
+root.querySelector('.page').addEventListener('click', (e) => {
       const row = e.target.closest('[data-open]');
       if (row) location.hash = `#/anime/${row.dataset.open}`;
     });
