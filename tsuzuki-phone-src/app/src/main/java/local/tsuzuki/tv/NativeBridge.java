@@ -666,6 +666,8 @@ public class NativeBridge {
         activity.runOnUiThread(() -> {
             try {
                 View focus = activity.getCurrentFocus();
+                if (focus != null) focus.clearFocus();
+                web.clearFocus();
                 if (focus == null) focus = new View(activity);
                 InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);

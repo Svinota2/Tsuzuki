@@ -494,3 +494,37 @@
 .tap-seek { padding: 0 14px !important; }
 .tap-seek button { min-width: 70px !important; min-height: 46px !important; font-size: 14px !important; }
 .player-bar { flex: 0 0 auto; }
+/* 2.0.3: компактная закреплённая кнопка «Назад» на странице тайтла */
+.mobile-back-bar {
+  position: sticky; top: var(--safe-top, 24px); z-index: 35;
+  display: flex; align-items: center; gap: 10px;
+  min-height: 48px; padding: 6px 14px;
+  background: linear-gradient(to bottom, rgba(13,14,19,.98) 70%, rgba(13,14,19,.88));
+  backdrop-filter: blur(16px); border-bottom: 1px solid var(--line);
+}
+.mobile-back {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 13px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel-2); color: var(--text); font-size: 14px; font-weight: 650;
+}
+.mobile-back:active { background: var(--accent); color: var(--accent-text, #25140e); }
+.mobile-back-bar > span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-2); font-size: 13px; font-weight: 600;
+}
+.anime-page .hero .back { display: none; }
+/* 2.0.3: нативная горизонтальная прокрутка вкладок библиотеки */
+.tabs { touch-action: pan-x; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+.tabs a { -webkit-tap-highlight-color: transparent; }
+
+/* 2.0.3: размер обложек зависит от ширины и настройки размера карточек */
+.grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(84px, calc(var(--card-width, 172px) * 0.64), 140px), 1fr)) !important;
+  gap: 15px 9px;
+}
+.card-title { min-height: 2.55em; font-size: 13px; }
+.card-meta { min-height: 1.4em; }
+.anime-description { margin-top: 16px; }
+.manga-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.manga-search .input { grid-column: 1 / -1; height: 46px; }
+.manga-search .btn { min-height: 42px; }

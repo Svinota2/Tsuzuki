@@ -129,6 +129,31 @@ export async function api(path, method = 'GET', body) {
   if (path === 'friend-access') return call('/rest/v1/rpc/tsuzuki_friend_access', { method: 'POST', session, body: body || {} });
   // ИЗМЕНЕНО В 1.9.7: «Продолжить просмотр» хранится в user_metadata Supabase Auth —
   // это работает без изменения схемы БД и синхронизирует карточки между устройствами.
+  if (path === 'progress') {
+    const user = await call('/auth/v1/user', { session });
+    if (method === 'GET') {
+      return Array.isArray(user.user_metadata?.tsuzuki_progress_v1) ? user.user_metadata.tsuzuki_progress_v1 : [];
+    }
+    const source = Array.isArray(body) ? body : [];
+    const rows = source.slice(0, 30).map((row) => ({
+      id: String(row?.id || '').slice(0, 40),
+      title: String(row?.title || '').slice(0, 300),
+      tr: String(row?.tr || '').slice(0, 160),
+      trTitle: String(row?.trTitle || '').slice(0, 200),
+      season: Math.max(0, Number(row?.season) || 0),
+      episode: Math.max(0, Number(row?.episode) || 0),
+      episodeKey: String(row?.episodeKey || '').slice(0, 220),
+      sourceKey: String(row?.sourceKey || '').slice(0, 220),
+      sourceKind: String(row?.sourceKind || '').slice(0, 32),
+      positionMs: Number.isFinite(Number(row?.positionMs)) ? Math.max(0, Math.round(Number(row.positionMs))) : null,
+      durationMs: Number.isFinite(Number(row?.durationMs)) ? Math.max(0, Math.round(Number(row.durationMs))) : null,
+      progressAt: String(row?.progressAt || row?.at || '').slice(0, 40),
+      hidden: !!row?.hidden,
+    })).filter((row) => row.id && row.title && row.episode);
+    const metadata = { ...(user.user_metadata || {}), tsuzuki_progress_v1: rows };
+    await call('/auth/v1/user', { method: 'PUT', session, body: { data: metadata } });
+    return { ok: true };
+  }
   if (path === 'continue') {
     if (method === 'PUT') {
       const user = await call('/auth/v1/user', { session });

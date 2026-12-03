@@ -36,7 +36,7 @@ export async function searchReleases(query, { limit = 12 } = {}) {
 // Автоподбор релиза по названиям Shikimori. Запросы идут параллельно,
 // точное совпадение названия важнее частичного (чтобы «Врата Штейна»
 // не превращались в «Врата Штейна 0»).
-export async function findRelease(names) {
+export async function findRelease(names, shikimoriId) {
   const unique = [...new Set(names.map((name) => String(name || '').trim()).filter(Boolean))];
   if (!unique.length) return null;
   const wanted = unique.map(normalize).filter(Boolean);
@@ -45,6 +45,14 @@ export async function findRelease(names) {
   for (const result of settled) {
     if (result.status !== 'fulfilled') continue;
     for (const release of result.value) byId.set(String(release.id), release);
+  }
+
+  // ДОБАВЛЕНО В 1.8.7: сначала ищем точное совпадение по id Shikimori —
+  // это надёжнее названий (у озвучек бывают другие варианты имён).
+  if (shikimoriId) {
+    for (const release of byId.values()) {
+      if (String(release.shikimori?.id) === String(shikimoriId)) return release;
+    }
   }
 
   let best = null;

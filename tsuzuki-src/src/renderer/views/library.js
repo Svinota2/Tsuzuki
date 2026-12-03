@@ -19,14 +19,74 @@ import { openRoulette } from '../components/roulette.js';
 import { esc, toast, confirmDialog } from '../utils.js';
 
 let filterText = ''; // поиск внутри библиотеки (запоминается между переходами)
+let savedLibraryState = null;
+let libraryTabsLeft = 0;
+let libraryAccountKey = 'guest';
+
+function currentLibraryAccount() {
+  try {
+    const session = JSON.parse(localStorage.getItem('tsuzuki.cloud.session.v1') || 'null');
+    if (!session?.access_token) return 'guest';
+    let payload = String(session.access_token).split('.')[1] || '';
+    payload = payload.replace(/-/g, '+').replace(/_/g, '/');
+    payload += '='.repeat((4 - (payload.length % 4)) % 4);
+    return JSON.parse(atob(payload)).sub || 'account';
+  } catch { return 'guest'; }
+}
 const COLLECTIONS = 'collections';
 const COLORS = ['#ff5d48', '#4ade80', '#60a5fa', '#a78bfa', '#fbbf24', '#f87171', '#22d3ee'];
 
 export function render(root, [status = 'watching', cid]) {
-  root.scrollTop = 0;
   let editingId = null; // какую подборку переименовываем
+  const account = currentLibraryAccount();
+  if (account !== libraryAccountKey) {
+    libraryAccountKey = account;
+    filterText = '';
+    libraryTabsLeft = 0;
+    savedLibraryState = null;
+  }
+  const libraryKey = `${status}/${cid || ''}/${account}`;
+  const restoreLibrary = savedLibraryState && savedLibraryState.key === libraryKey ? savedLibraryState : null;
+  let firstDraw = true;
+  let tabDragUntil = 0;
 
-  function draw() {
+  function currentLibraryState() {
+    const tabs = root.querySelector('.tabs');
+    if (tabs) libraryTabsLeft = tabs.scrollLeft;
+    const rootRect = root.getBoundingClientRect();
+    const cards = [...root.querySelectorAll('[data-open]')];
+    const first = cards.find((card) => card.getBoundingClientRect().bottom > rootRect.top + 8);
+    return {
+      key: libraryKey,
+      tabsLeft: libraryTabsLeft,
+      scrollTop: root.scrollTop,
+      anchorId: first ? String(first.dataset.open) : null,
+      anchorOffset: first ? first.getBoundingClientRect().top - rootRect.top : 0,
+    };
+  }
+
+  function applyLibraryState(state) {
+    if (!state) { root.scrollTop = 0; return; }
+    libraryTabsLeft = Number(state.tabsLeft) || libraryTabsLeft;
+    requestAnimationFrame(() => {
+      const tabs = root.querySelector('.tabs');
+      if (tabs) tabs.scrollLeft = libraryTabsLeft;
+      if (state.anchorId) {
+        const card = [...root.querySelectorAll('[data-open]')].find((n) => String(n.dataset.open) === String(state.anchorId));
+        if (card) {
+          const rootRect = root.getBoundingClientRect();
+          root.scrollTop += (card.getBoundingClientRect().top - rootRect.top) - (Number(state.anchorOffset) || 0);
+          return;
+        }
+      }
+      root.scrollTop = Math.max(0, Number(state.scrollTop) || 0);
+    });
+  }
+
+  function draw(preserve = true) {
+    const previous = preserve && root.querySelector('.page') ? currentLibraryState() : null;
+    const tabsNow = root.querySelector('.tabs');
+    if (tabsNow) libraryTabsLeft = tabsNow.scrollLeft;
     const counts = store.countByStatus();
     const all = store.listEntries('all');
     const collections = store.getCollections();
@@ -177,10 +237,49 @@ export function render(root, [status = 'watching', cid]) {
       const card = e.target.closest('[data-open]');
       if (card) location.hash = `#/anime/${card.dataset.open}`;
     });
+
+    const tabs = page.querySelector('.tabs');
+    if (tabs) {
+      tabs.scrollLeft = libraryTabsLeft;
+      let sx = 0, sy = 0, moved = false;
+      tabs.addEventListener('touchstart', (event) => {
+        const touch = event.touches && event.touches[0];
+        if (!touch) return;
+        sx = touch.clientX; sy = touch.clientY; moved = false;
+      }, { passive: true });
+      tabs.addEventListener('touchmove', (event) => {
+        const touch = event.touches && event.touches[0];
+        if (!touch) return;
+        if (Math.abs(touch.clientX - sx) > 7 || Math.abs(touch.clientY - sy) > 7) { moved = true; tabDragUntil = Date.now() + 600; }
+        libraryTabsLeft = tabs.scrollLeft;
+      }, { passive: true });
+      tabs.addEventListener('touchend', () => {
+        libraryTabsLeft = tabs.scrollLeft;
+        if (moved) tabDragUntil = Date.now() + 420;
+      }, { passive: true });
+      tabs.addEventListener('scroll', () => { libraryTabsLeft = tabs.scrollLeft; }, { passive: true });
+      tabs.addEventListener('click', (event) => {
+        if (Date.now() < tabDragUntil) {
+          event.preventDefault();
+          event.stopPropagation();
+          tabDragUntil = 0;
+        }
+      }, true);
+    }
+    if (firstDraw) {
+      firstDraw = false;
+      applyLibraryState(restoreLibrary);
+    } else {
+      applyLibraryState(previous || savedLibraryState);
+    }
   }
 
   draw();
-  return store.onChange(draw);
+  const off = store.onChange(() => draw(true));
+  return () => {
+    savedLibraryState = currentLibraryState();
+    off();
+  };
 }
 
 // Склейка сезонов: из записей одной франшизы показываем самую свежую,

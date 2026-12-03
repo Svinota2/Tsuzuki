@@ -245,6 +245,89 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   onlinePlayer?.addEventListener('pointermove', showTapSeek, { passive: true });
   onlinePlayer?.addEventListener('touchstart', showTapSeek, { passive: true });
   setTimeout(showTapSeek, 900);
+  // 2.0.3: кросс-девайс тайм-код. Позиция живёт в отдельном metadata-ключе,
+  // старые клиенты не знают её и не затирают карточку continue.
+  let watchProgressKey = '';
+  let watchSourceKey = '';
+  let pendingSeekMs = null;
+  let userSeeked = false;
+  let progressStarted = false;
+  let progressLoaded = false;
+  let progressEventsBound = false;
+  let lastProgressSave = 0;
+
+  const makeProgressKey = (tr, ep) => `${id}:${trKey(tr)}:${Number(ep?.season) || 0}:${Number(ep?.episode) || 0}`;
+  const makeSourceKey = (tr) => `kodik:${trKey(tr)}`;
+
+  function currentPlayback() {
+    try {
+      if (!iframe.hidden) return null;
+      if (kodikPlayer) {
+        const time = Number(kodikPlayer.currentTime()) * 1000;
+        const duration = Number(kodikPlayer.duration()) * 1000;
+        return Number.isFinite(time) && Number.isFinite(duration) ? { time, duration } : null;
+      }
+      const v = kodikVideoEl;
+      if (!v || !Number.isFinite(Number(v.currentTime)) || !Number.isFinite(Number(v.duration))) return null;
+      return { time: Number(v.currentTime) * 1000, duration: Number(v.duration) * 1000 };
+    } catch { return null; }
+  }
+
+  function saveWatchProgress(force = false) {
+    if (!currentTr || !currentEp) return;
+    if (!progressLoaded && !userSeeked) return;
+    if (iframe && !iframe.hidden) return; // iframe ничего не отдаёт — оставляем ручное продолжение
+    const playback = currentPlayback();
+    if (!playback) return;
+    if (playback.time > 500) progressStarted = true;
+    if (!force && playback.time < 500 && !userSeeked && !progressStarted) return;
+    if (!progressStarted && !userSeeked) return;
+    const now = new Date().toISOString();
+    store.setOnlineState(id, {
+      tr: trKey(currentTr), trTitle: currentTr.title,
+      season: currentEp.season, episode: currentEp.episode,
+      title: titleOf(anime), poster: anime.poster?.mainUrl || '',
+      kind: anime.kind, animeStatus: anime.status,
+      episodeKey: watchProgressKey, sourceKey: watchSourceKey, sourceKind: 'kodik',
+      positionMs: Math.max(0, Math.round(playback.time)),
+      durationMs: Math.max(0, Math.round(playback.duration)),
+      progressAt: now,
+    });
+    lastProgressSave = Date.now();
+  }
+
+  function applyPendingSeek() {
+    if (!Number.isFinite(pendingSeekMs) || pendingSeekMs < 1000) return;
+    const seconds = pendingSeekMs / 1000;
+    try {
+      if (kodikPlayer) kodikPlayer.currentTime(seconds);
+      else kodikVideoEl.currentTime = seconds;
+      progressStarted = true;
+    } catch { /* источник может быть ещё не готов */ }
+    pendingSeekMs = null;
+  }
+
+  function bindProgressEvents() {
+    if (progressEventsBound) return;
+    progressEventsBound = true;
+    const media = kodikPlayer || kodikVideoEl;
+    if (!media) return;
+    const on = (name, fn) => media.on ? media.on(name, fn) : media.addEventListener(name, fn);
+    on('loadedmetadata', () => {
+      progressLoaded = true;
+      setTimeout(applyPendingSeek, 0);
+      setTimeout(applyPendingSeek, 250);
+    });
+    on('timeupdate', () => {
+      if (Date.now() - lastProgressSave >= 3000) saveWatchProgress();
+    });
+    on('pause', () => saveWatchProgress(true));
+    on('seeked', () => { userSeeked = true; saveWatchProgress(true); });
+    on('ended', () => saveWatchProgress(true));
+  }
+  const saveOnLeave = () => saveWatchProgress(true);
+  window.addEventListener('beforeunload', saveOnLeave);
+
 
   // ДОБАВЛЕНО В 1.8.0: шторка «Озвучки/Серии» на телефоне
   const phoneMode = (mode) => {
@@ -361,6 +444,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       kodikVideoEl.play().catch(() => {});
     }
     kodikFillQualities();
+    bindProgressEvents();
+    setTimeout(applyPendingSeek, 100);
     showTapSeek();
   }
 
@@ -371,6 +456,16 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (kodikVideoEl) kodikVideoEl.style.display = 'none';
     iframe.hidden = false;
     iframe.src = link;
+    // iframe не умеет отдавать позицию — карточка остаётся ручным продолжением.
+    if (currentTr && currentEp) {
+      store.setOnlineState(id, {
+        tr: trKey(currentTr), trTitle: currentTr.title,
+        season: currentEp.season, episode: currentEp.episode,
+        title: titleOf(anime), poster: anime.poster?.mainUrl || '',
+        kind: anime.kind, animeStatus: anime.status,
+        episodeKey: watchProgressKey, sourceKey: watchSourceKey, sourceKind: 'kodik-iframe',
+      });
+    }
   }
 
   async function loadKodikAdFree(link) {
@@ -432,6 +527,15 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   function select(tr, index) {
     currentTr = tr;
     currentEp = tr.episodes[Math.max(0, Math.min(index, tr.episodes.length - 1))];
+    watchProgressKey = makeProgressKey(tr, currentEp);
+    watchSourceKey = makeSourceKey(tr);
+    const saved = store.getOnlineState(id);
+    const sameEpisode = saved && saved.episodeKey === watchProgressKey && saved.sourceKey === watchSourceKey;
+    pendingSeekMs = sameEpisode && Number.isFinite(Number(saved.positionMs)) && Number(saved.positionMs) > 1000
+      ? Number(saved.positionMs) : null;
+    userSeeked = false;
+    progressStarted = false;
+    progressLoaded = false;
 
     // Запоминаем выбор: при следующем входе откроется эта же озвучка и серия
     store.setOnlineState(id, {
@@ -443,6 +547,12 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       poster: anime.poster?.mainUrl || '',
       kind: anime.kind,
       animeStatus: anime.status,
+      episodeKey: watchProgressKey,
+      sourceKey: watchSourceKey,
+      sourceKind: 'kodik',
+      positionMs: sameEpisode ? saved.positionMs : null,
+      durationMs: sameEpisode ? saved.durationMs : null,
+      progressAt: sameEpisode ? saved.progressAt : new Date().toISOString(),
     });
 
     loading.style.display = 'flex';
@@ -549,6 +659,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   select(currentTr, startIndex);
 
   return () => {
+    saveWatchProgress(true);
+    window.removeEventListener('beforeunload', saveOnLeave);
     detachSeekGestures();
     clearTimeout(tapSeekTimer);
     channel?.close();

@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -156,9 +157,20 @@ public class MainActivity extends Activity {
     // Кнопка «Назад» на пульте: назад по разделам приложения, на первом экране — выход
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && web.canGoBack()) {
-            web.goBack();
-            return true;
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            try {
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                boolean keyboardOpen = imm != null && imm.isAcceptingText();
+                if (keyboardOpen) {
+                    web.clearFocus();
+                    if (imm != null) imm.hideSoftInputFromWindow(web.getWindowToken(), 0);
+                    return true;
+                }
+            } catch (Exception ignored) { }
+            if (web.canGoBack()) {
+                web.goBack();
+                return true;
+            }
         }
         // Кнопка «Меню» на пульте = правый клик (например, «отметить все серии до этой»)
         if (keyCode == KeyEvent.KEYCODE_MENU) {

@@ -12,15 +12,9 @@ import { getProgress, setReaderQueue, setLastRead, getLastRead } from './reader.
 // Публичные PDF «Манга Хокусая» — без копирайта.
 const hokusaiVolumes = ['02kats', '03kats', '04kats', '05kats', '06kats1912', '07kats', '09kats1912', '10kats1912', '11kats', '12kats'];
 
-const publisherEditions = new Map([
-  [2, [
-    { title: 'XL Media · том 1 (рус.)', url: 'https://xlm.ru/manga/berserk-tom-1' },
-    { title: 'Dark Horse Manga · том 1 (англ.)', url: 'https://www.penguinrandomhouse.com/books/244496/berserk-volume-1-by-kentaro-miura/' },
-  ]],
-]);
-
 const LINK_KEY = 'tsuzuki.manga.links';       // { [shikiId]: mdId }
 const QUERY_KEY = 'tsuzuki.manga.query';
+const PAGE_SIZE = 24;
 
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -82,6 +76,7 @@ export function render(root) {
     <section id="manga-online" hidden></section>
     <section id="manga-detail" hidden></section>
     <div class="grid" id="manga-results"></div>
+    <div class="load-more" id="manga-more" hidden><button class="btn" data-more>Показать ещё</button></div>
     <section class="manga-public">
       <h2>Публичные издания (без копирайта)</h2>
       <p class="faint">«Манга Хокусая», Кацусика Хокусай. Оригинальные японские издания в PDF из Wikimedia Commons / archive.org.</p>
@@ -92,25 +87,34 @@ export function render(root) {
   const results = root.querySelector('#manga-results');
   const online = root.querySelector('#manga-online');
   const detail = root.querySelector('#manga-detail');
+  const moreBox = root.querySelector('#manga-more');
   const form = root.querySelector('form');
+  let page = 1;
 
   // ---------- Каталог Shikimori ----------
-  async function loadCatalog() {
+  async function loadCatalog({ append = false } = {}) {
     const current = ++request;
     const search = form.elements.query.value.trim();
     writeJson(QUERY_KEY, search);
-    results.textContent = 'Загружаем мангу…';
+    if (!append) {
+      page = 1;
+      results.textContent = 'Загружаем мангу…';
+    }
     try {
       const response = await window.api.graphql(
-        `{ mangas(limit:24, order:popularity${adult() ? '' : ', censored:true'}${search ? ', search:' + JSON.stringify(search) : ''}) { id malId name russian poster { previewUrl } } }`
+        `{ mangas(limit:${PAGE_SIZE}, page:${page}, order:popularity${adult() ? '' : ', censored:true'}${search ? ', search:' + JSON.stringify(search) : ''}) { id malId name russian poster { previewUrl } } }`
       );
       if (current !== request) return;
       if (response.errors?.length) throw new Error();
-      results.innerHTML = response.data.mangas.map((m) => `<button class="card manga-card" type="button" data-manga="${Number(m.id)}" data-mal="${Number(m.malId) || 0}" data-name="${esc(m.name || m.russian || '')}">
+      const list = response.data.mangas || [];
+      const html = list.map((m) => `<button class="card manga-card" type="button" data-manga="${Number(m.id)}" data-mal="${Number(m.malId) || 0}" data-name="${esc(m.name || m.russian || '')}">
         <span class="card-poster">${m.poster?.previewUrl ? `<img loading="lazy" src="${esc(m.poster.previewUrl)}" alt="">` : ''}</span>
-        <span class="card-title">${esc(titleOf(m))}</span></button>`).join('') || 'Манга не найдена.';
+        <span class="card-title">${esc(titleOf(m))}</span></button>`).join('');
+      if (append) results.insertAdjacentHTML('beforeend', html);
+      else results.innerHTML = html || 'Манга не найдена.';
+      moreBox.hidden = list.length < PAGE_SIZE;
     } catch {
-      if (current === request) results.textContent = 'Каталог недоступен. Повтори поиск.';
+      if (current === request && !append) results.textContent = 'Каталог недоступен. Повтори поиск.';
     }
   }
 
@@ -133,7 +137,12 @@ export function render(root) {
           </span></button>`).join('')}</div>`;
       hydrateCovers(online);
     } catch (err) {
-      online.innerHTML = `<div class="empty">Онлайн-каталог недоступен:<br><span class="faint">${esc(err.message)}</span></div>`;
+      online.innerHTML = `<div class="empty">Онлайн-каталог недоступен:<br><span class="faint">${esc(err.message)}</span>
+        <br><span class="faint">Возможно, MangaDex заблокирован в вашей сети.</span>
+        <div class="row" style="justify-content:center;margin-top:14px">
+          <button class="btn" data-online-retry>Повторить</button>
+          <button class="btn btn-ghost" data-mangalib>Открыть MangaLib ↗</button>
+        </div></div>`;
     }
   }
 
@@ -161,13 +170,11 @@ export function render(root) {
     };
     online.hidden = true;
     detail.hidden = false;
-    const editions = publisherEditions.get(manga.shikiId) || [];
     const last = getLastRead(manga.shikiId);
 
     detail.innerHTML = detailHead(
       { title: manga.name, cover: manga.cover, year: null, status: '', description: '', availableLanguages: [] },
       `<button class="btn" data-about="${manga.shikiId}">О тайтле на Shikimori ↗</button>
-       ${editions.map((e) => `<button class="btn" data-read-url="${esc(e.url)}">${esc(e.title)} ↗</button>`).join('')}
        <button class="btn btn-accent" data-find-online>Читать онлайн</button>`
     ) + `<div id="md-chapters" class="md-chapters"></div>
          ${last ? `<div class="row" style="margin:14px 0"><button class="btn btn-accent" data-continue="${esc(last.mdId)}/${esc(last.chapterId)}">▶ Продолжить: ${esc(last.label || 'глава')}</button></div>` : ''}`;
@@ -262,6 +269,12 @@ export function render(root) {
   root.addEventListener('click', async (event) => {
     const button = event.target.closest('button');
     if (!button) return;
+    if (button.hasAttribute('data-more')) { page += 1; await loadCatalog({ append: true }); return; }
+    if (button.hasAttribute('data-online-retry')) { await loadOnline(form.elements.query.value.trim()); return; }
+    if (button.hasAttribute('data-mangalib')) {
+      window.api.openWeb('https://mangalib.me/ru/manga/list?q=' + encodeURIComponent(form.elements.query.value.trim() || ''), 'MangaLib');
+      return;
+    }
     if (button.hasAttribute('data-online-search')) { await loadOnline(form.elements.query.value.trim()); return; }
     if (button.dataset.manga) { openShikimoriDetail(button); return; }
     if (button.dataset.about) { window.api.openExternal('https://shikimori.io/mangas/' + button.dataset.about); return; }

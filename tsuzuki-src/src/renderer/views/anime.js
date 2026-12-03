@@ -129,9 +129,18 @@ export async function render(root, [id]) {
     const genres = (anime.genres || []).map((g) => `<span class="chip">${esc(g.russian)}</span>`).join('')
       + (manual ? '<span class="chip">Своя запись</span>' : '');
     const studios = (anime.studios || []).map((s) => s.name).join(', ');
+    const onlineInfo = store.getOnlineState(id);
+    const onlinePosition = Number(onlineInfo?.positionMs);
+    const onlineResume = onlineInfo && onlineInfo.episode && Number.isFinite(onlinePosition) && onlinePosition > 1000;
+    const fmtClock = (ms) => {
+      const total = Math.max(0, Math.round(Number(ms) / 1000));
+      const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+      return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+    };
 
     return `
       <div class="anime-page">
+        ${window.__deviceType === 'phone' ? `<div class="mobile-back-bar"><button class="mobile-back" data-act="back" aria-label="Назад">← Назад</button><span>${esc(title)}</span></div>` : ''}
         <div class="hero">
           <div class="hero-bg" style="background-image:url('${esc(poster)}')"></div>
           <div class="hero-fade"></div>
@@ -160,7 +169,7 @@ export async function render(root, [id]) {
                 ${files.length ? `<button class="btn btn-accent" data-act="play">▶ Смотреть ${store.nextEpisode(id)} серию</button>` : ''}
                 ${isUnreleased()
                   ? '<button class="btn" disabled>⏳ Ещё не вышло</button>'
-                  : '<button class="btn btn-online" data-act="online">▶ Смотреть</button>'}
+                  : `<button class="btn btn-online" data-act="${onlineResume ? 'continue' : 'online'}" ${onlineResume ? `data-continue-tr="${esc(onlineInfo.tr || '')}" data-continue-season="${Number(onlineInfo.season) || 0}" data-continue-ep="${Number(onlineInfo.episode) || 1}"` : ''}>${onlineResume ? `▶ Продолжить с ${fmtClock(onlinePosition)}` : '▶ Смотреть'}</button>`}
                 ${manual ? `<button class="btn btn-sm btn-ghost" data-act="edit">✎ Редактировать</button>
                             <button class="btn btn-sm btn-danger" data-act="delete">Удалить</button>` : ''}
                 ${watched ? `<span class="muted">Просмотрено ${watched}${total ? ' из ' + total : ''}</span>` : ''}
@@ -175,7 +184,7 @@ export async function render(root, [id]) {
           ${watchHtml(entry)}
           ${shikiStatsHtml()}
           ${trailersHtml()}
-          ${anime.description ? `<h2>Описание</h2><div class="description">${esc(cleanDescription(anime.description))}</div>` : ''}
+          ${anime.description ? `<details class="anime-description" ${window.__deviceType === 'phone' ? '' : 'open'}><summary>Описание</summary><div class="description">${esc(cleanDescription(anime.description))}</div></details>` : ''}
           ${sourceHtml(anime)}
           <section data-title-extras>${extra}</section>
           ${noteHtml()}
@@ -638,6 +647,13 @@ export async function render(root, [id]) {
 
       switch (d.act) {
         case 'back': history.back(); break;
+        case 'continue': {
+          const tr = t.dataset.continueTr || '';
+          const season = Number(t.dataset.continueSeason) || 0;
+          const ep = Number(t.dataset.continueEp) || 1;
+          location.hash = `#/watch/${encodeURIComponent(id)}/${encodeURIComponent(tr)}/${season}/${ep}`;
+          break;
+        }
         case 'extras': showExtras = !showExtras; draw(); break;
         case 'collections': openCollectionsModal(); break;
         case 'play': openPlayer(store.nextEpisode(id)); break;

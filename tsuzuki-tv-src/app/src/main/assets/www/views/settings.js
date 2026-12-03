@@ -11,7 +11,7 @@
 import * as store from '../store.js';
 import { refreshBlocklist } from '../api/blocklist.js';
 import { fetchUserList, clearFranchiseCache } from '../api/shikimori.js';
-import { parseMalXml, fetchAniList, applyImport } from '../api/importers.js';
+import { parseMalXml, fetchAniList, applyImport, parseAnixartBookmarks, importAnixart } from '../api/importers.js';
 import { OPTIONS, GROUPS, valueOf, setOption, resetCustom, applyCustom } from '../custom.js';
 import { kodikError } from '../api/kodik.js';
 import { ACCENTS, applyAccent } from '../theme.js';
@@ -27,6 +27,8 @@ import { trackDailyOpen, resetInstallId } from '../api/telemetry.js';
 let liveUpdateListener = null;
 
 export async function render(root) {
+  // ДОБАВЛЕНО В 1.8.6: на телефоне прячем настройки, которые относятся к ПК/раскладке
+  const isPhone = window.__deviceType === 'phone';
   root.scrollTop = 0;
   const [dataPath, appInfo] = await Promise.all([
     window.api.dataPath(),
@@ -109,7 +111,6 @@ export async function render(root) {
                  : 'Проверка идёт автоматически, если включено «Проверять обновления автоматически». На Linux вместо установщика откроется страница релиза.'}</p>
             <div class="row">
               <button class="btn" data-act="check-updates">Проверить обновления</button>
-              <a class="btn btn-ghost" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener">Страница релизов</a>
               ${canInstallReady ? '<button class="btn btn-accent" data-act="update-install">Перезапустить и обновить</button>' : ''}
               ${canInstallAvailable ? `<button class="btn btn-accent" data-act="update-install">${esc(installLabel)}</button>` : ''}
             </div>
@@ -129,8 +130,7 @@ export async function render(root) {
       <div class="page">
         <h1 class="page-title">Настройки</h1>
         <div class="settings">
-          <!-- ВЕРХНЯЯ_ПЛАШКА_ОБНОВЛЕНИЙ -->
-          ${updateBox}
+          <div class="box"><h3>Аккаунт Tsuzuki</h3><a class="btn" href="#/account">Общая библиотека и вход</a></div>
           <div class="box">
             <h3>Акцентный цвет</h3>
             <p>Цвет кнопок и отметок. Остальные цвета — в файле src/renderer/styles/theme.css.</p>
@@ -145,6 +145,26 @@ export async function render(root) {
             <h3>Каталог</h3>
             <p>Shikimori по умолчанию скрывает тайтлы с рейтингом 18+ (R+ и выше). Включи, если хочешь видеть их в поиске и каталоге.</p>
             <label class="check-row"><input type="checkbox" id="show-adult" ${showAdult ? 'checked' : ''}> <span>${showAdult ? 'Показывать 18+' : '18+ скрыты'}</span></label>
+          </div>
+
+          <div class="box">
+            <h3>Перенос из Anixart</h3>
+            <p>В Anixart: <b>Профиль → Настройки → Управление данными → Экспорт закладок</b>. Сохрани файл
+               <b>Anixart_Bookmarks.txt</b> и выбери его здесь — статусы и оценки перенесутся сюда.</p>
+            <div class="row">
+              <button class="btn btn-accent" data-act="import-anixart">Выбрать файл Anixart…</button>
+              <label class="check-row" style="margin:0"><input type="checkbox" id="anixart-skip" checked> <span>Не трогать тайтлы, которые уже есть</span></label>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <label class="faint" style="flex:0 0 auto">В экспорте нет статусов — импортировать как:</label>
+              <select class="select" id="anixart-mode" style="flex:1 1 200px">
+                <option value="">из файла (без статуса → в планах)</option>
+                <option value="planned">В планах</option>
+                <option value="completed">Просмотрено</option>
+                <option value="watching">Смотрю</option>
+              </select>
+            </div>
+            <p id="anixart-status" style="margin:10px 0 0"></p>
           </div>
 
           <div class="box">
@@ -190,7 +210,7 @@ export async function render(root) {
           ${adblockBox}
 
           ${syncBox}
-          <!-- блок обновлений перенесён вверх -->
+          ${updateBox}
           ${privacyBox}
 
           <div class="box">
@@ -212,6 +232,7 @@ export async function render(root) {
               <a class="btn" href="#/terms">Пользовательское соглашение</a>
               <a class="btn" href="#/rights">Правообладателям</a>
               <button class="btn" data-act="refresh-blocklist">Обновить список ограничений</button>
+              <a class="btn" href="#/services">Сервисы</a>
               <a class="btn" href="#/manga">Манга</a>
               <a class="btn" href="#/people">Люди</a>
               <a class="btn" href="#/history">История</a>
@@ -275,6 +296,7 @@ export async function render(root) {
         }
         if (act === 'import-shiki') await importShiki(page);
         if (act === 'import-mal') await importOther(page, 'mal');
+    if (act === 'import-anixart') await importAnixartFile(page);
         if (act === 'refresh-blocklist') {
           try { await refreshBlocklist(); toast('Список ограничений обновлён', 'ok'); }
           catch { toast('Список ограничений недоступен', 'error'); }
@@ -390,11 +412,16 @@ export async function render(root) {
         <div class="block-head"><h3>Внешний вид и поведение</h3>
           <button class="btn btn-sm btn-ghost" data-act="reset-custom">Сбросить</button></div>
         <p>Меняется сразу. Свои пункты можно добавить в файле src/renderer/custom.js.</p>
-        ${Object.entries(GROUPS).map(([g, title]) => `
-          <div class="opt-group">
+        ${Object.entries(GROUPS).map(([g, title]) => {
+          // ДОБАВЛЕНО В 1.8.6: на телефоне убираем пункты про раскладку ПК/Discord/трей
+          const PHONE_HIDDEN = new Set(['uiScale', 'radius', 'sidebarWidth', 'SHOW_SIDEBAR_STATS', 'DISCORD_PRESENCE', 'DISCORD_PRESENCE_BROWSE', 'closeToTray', 'autostart']);
+          const options = OPTIONS.filter((o) => o.group === g && !(isPhone && (PHONE_HIDDEN.has(o.key) || (o.type === 'range' && o.key !== 'cardWidth'))));
+          if (!options.length) return '';
+          return `<div class="opt-group">
             <div class="opt-title">${esc(title)}</div>
-            ${OPTIONS.filter((o) => o.group === g).map(control).join('')}
-          </div>`).join('')}
+            ${options.map(control).join('')}
+          </div>`;
+        }).join('')}
       </div>`;
   }
 
@@ -462,6 +489,37 @@ export async function render(root) {
       (r.notFound ? `, не найдено на Shikimori ${r.notFound}` : '') +
       '.' + note;
     toast(`Импортировано ${r.added} тайтлов`, 'ok');
+  }
+
+  // ДОБАВЛЕНО В 1.8.8: перенос закладок из Anixart (экспорт .txt/.json)
+  async function importAnixartFile(page) {
+    const status = page.querySelector('#anixart-status');
+    const skip = page.querySelector('#anixart-skip')?.checked !== false;
+    const file = await window.api.openTextFile({ title: 'Файл закладок Anixart', extensions: ['txt', 'json', 'csv'] });
+    if (!file) return;
+    let entries;
+    try {
+      entries = parseAnixartBookmarks(file.text);
+    } catch (err) {
+      status.textContent = 'Ошибка: ' + err.message;
+      return;
+    }
+    if (!entries.length) { status.textContent = 'В файле не нашлось закладок.'; return; }
+    status.textContent = `${file.name}: найдено ${entries.length} закладок, ищу на Shikimori…`;
+    const defaultStatus = page.querySelector('#anixart-mode')?.value || '';
+    const r = await importAnixart(entries, {
+      mode: skip ? 'skip' : 'overwrite',
+      defaultStatus,
+      onProgress: (done, total) => { status.textContent = `Ищу на Shikimori: ${done} из ${total}…`; },
+    });
+    const summary = `Готово: добавлено ${r.added}` +
+      (r.skipped ? `, пропущено (уже есть) ${r.skipped}` : '') +
+      (r.notFound ? `, не найдено на Shikimori ${r.notFound}` : '') + '.' +
+      (r.failed?.length ? ' Не найдены: ' + r.failed.slice(0, 5).join(', ') + (r.notFound > 5 ? '…' : '') : '');
+    draw();
+    const freshStatus = document.querySelector('#anixart-status');
+    if (freshStatus) freshStatus.textContent = summary;
+    toast(r.added > 0 ? `Импортировано ${r.added} тайтлов` : 'Ничего не импортировано', r.added > 0 ? 'ok' : 'err');
   }
 
   async function importShiki(page) {

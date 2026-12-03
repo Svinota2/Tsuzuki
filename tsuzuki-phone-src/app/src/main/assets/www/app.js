@@ -30,6 +30,7 @@ import * as stats from './views/stats.js';
 import * as add from './views/add.js';
 import * as player from './views/player.js';
 import * as watch from './views/watch.js';
+import * as services from './views/services.js';
 import * as settings from './views/settings.js';
 import * as terms from './views/terms.js';
 import { isBlocked, refreshBlocklist } from './api/blocklist.js';
@@ -41,12 +42,15 @@ import * as recap from './views/recap.js'; // ДОБАВЛЕНО В 1.5
 import * as autoscan from './views/autoscan.js'; // ДОБАВЛЕНО В 1.5
 import { checkNewEpisodes } from './api/notifications.js';
 import { startAutoSync } from './api/shikimori-sync.js';
-import { startCloudSync } from './api/cloud-sync.js'; // 1.9.6: общая библиотека
+import { startCloudSync } from './api/cloud-sync.js'; // ИЗМЕНЕНО В 1.9.5: общая библиотека ПК/ТВ/телефон
 import { initUpdater } from './api/updater.js';
 import { onRoute as presenceOnRoute } from './api/presence.js'; // ДОБАВЛЕНО В 1.6.2: статус в Discord во всём приложении
 import { startTelemetry, showConsent, needsConsent } from './api/telemetry.js';
 
+import * as account from './views/account.js';
+
 const ROUTES = {
+  account,
   manga, streams, terms, rights,
   reader,    // #/reader/<mangaDexId>/<chapterId> — читалка манги (1.8.0)
   catalog,   // #/catalog
@@ -58,6 +62,7 @@ const ROUTES = {
   add,       // #/add/<id своей записи>
   player,    // #/player/<id>/<номер файла>
   watch,     // #/watch/<id>/<озвучка>/<сезон>/<серия>
+  services,  // #/services
   settings,  // #/settings
   privacy,   // #/privacy — политика конфиденциальности
   discover,  // #/discover — «Для тебя» (1.3)
@@ -68,7 +73,41 @@ const ROUTES = {
 
 let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
-let navToken = 0;   // защита от гонки: медленный раздел не должен рисоваться поверх нового
+let navToken = 0;
+
+// Android: не даём WebView самовольно открыть клавиатуру при смене раздела.
+let lastMobilePointerAt = 0;
+let lastMobilePointerTarget = null;
+if (window.__deviceType === 'phone') {
+  const rememberPointer = (event) => {
+    lastMobilePointerAt = Date.now();
+    lastMobilePointerTarget = event.target;
+  };
+  document.addEventListener('pointerdown', rememberPointer, true);
+  document.addEventListener('touchstart', rememberPointer, { capture: true, passive: true });
+}
+
+function suppressTransientKeyboard(token) {
+  if (window.__deviceType !== 'phone') return;
+  const hide = () => {
+    if (token !== navToken) return;
+    const active = document.activeElement;
+    const isField = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+    if (isField) {
+      const recent = Date.now() - lastMobilePointerAt < 800;
+      const target = lastMobilePointerTarget;
+      const sameField = target === active || (target && active.contains(target));
+      const sameForm = target && target.closest && active.closest && target.closest('form') === active.closest('form');
+      if (recent && (sameField || sameForm)) return; // пользователь сам нажал поле
+      try { active.blur(); } catch (e) { /* ignore */ }
+    }
+    try { window.api && window.api.hideKeyboard && window.api.hideKeyboard(); } catch (e) { /* ignore */ }
+  };
+  setTimeout(hide, 0);
+  setTimeout(hide, 120);
+  setTimeout(hide, 420);
+  setTimeout(hide, 1000);
+}   // защита от гонки: медленный раздел не должен рисоваться поверх нового
 
 async function navigate() {
   const token = ++navToken;
@@ -104,6 +143,7 @@ async function navigate() {
     // ДОБАВЛЕНО В 1.6.2: статус в Discord — что сейчас открыто (см. api/presence.js)
     presenceOnRoute(name, params.map(decodeURIComponent), root);
     // ДОБАВЛЕНО В 1.4: плавное появление раздела и карточек
+    suppressTransientKeyboard(token);
     animateEnter();
   } catch (err) {
     if (token !== navToken) return;
@@ -180,9 +220,11 @@ async function start() {
   // ---------- НОВОЕ В 1.3 ----------
   // Синхронизация с Shikimori: вход уже сохранён — синхронизируем при запуске и по изменениям
   startAutoSync();
-  startCloudSync(); // 1.9.6: общая библиотека ПК/ТВ/телефон
+  // ИЗМЕНЕНО В 1.9.5: статусы и серии синхронизируются между устройствами через аккаунт.
+  startCloudSync();
   window.addEventListener('tsuzuki:cloud-sync', () => {
-    if (!document.hidden && (/^#\/library(\/|$)/.test(location.hash) || /^#\/catalog(\/|$)/.test(location.hash))) navigate();
+    if (document.hidden) return;
+    if (/^#\/library(\/|$)/.test(location.hash) || /^#\/catalog(\/|$)/.test(location.hash)) navigate();
   });
   // Автообновление: слушаем статус и показываем плашку
   initUpdater();

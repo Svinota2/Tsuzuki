@@ -276,6 +276,70 @@ export function applyCloudContinue(rows) {
 
 // Последние открытые серии — для блока «Продолжить просмотр».
 // Что прятать, настраивается в CONFIG (и в «Настройках» → «Главная»).
+// 2.0.3: отдельное хранилище тайм-кода. Старые клиенты не знают этот ключ
+// и не могут стереть позицию, потому что она живёт отдельно от карточки continue.
+const PROGRESS_MAX_ROWS = 30;
+
+export function getCloudProgress() {
+  return Object.entries(state.online || {})
+    .map(([id, v]) => {
+      if (!v || !v.title || !v.episode) return null;
+      const row = {
+        id: String(id),
+        title: v.title,
+        tr: v.tr || '',
+        trTitle: v.trTitle || '',
+        season: Number(v.season) || 0,
+        episode: Number(v.episode) || 0,
+        episodeKey: v.episodeKey || '',
+        sourceKey: v.sourceKey || '',
+        sourceKind: v.sourceKind || '',
+        positionMs: Number.isFinite(Number(v.positionMs)) ? Math.max(0, Math.round(Number(v.positionMs))) : null,
+        durationMs: Number.isFinite(Number(v.durationMs)) ? Math.max(0, Math.round(Number(v.durationMs))) : null,
+        progressAt: v.progressAt || v.at || '',
+        hidden: !!v.hidden,
+      };
+      if (row.positionMs == null && row.durationMs == null && !row.episodeKey) return null;
+      return row;
+    })
+    .filter(Boolean)
+    .sort((a, b) => String(b.progressAt || '').localeCompare(String(a.progressAt || '')))
+    .slice(0, PROGRESS_MAX_ROWS);
+}
+
+export function applyCloudProgress(rows) {
+  if (!Array.isArray(rows) || !rows.length) return 0;
+  let changed = 0;
+  for (const row of rows) {
+    const id = String(row?.id || '');
+    if (!id || !row?.title || !row?.episode) continue;
+    const local = state.online[id];
+    const remoteAt = new Date(row.progressAt || row.at || 0).getTime();
+    const localAt = new Date(local?.progressAt || local?.at || 0).getTime();
+    if (local && remoteAt <= localAt) continue;
+    state.online[id] = {
+      ...(local || {}),
+      id: Number(id),
+      title: row.title,
+      tr: row.tr || local?.tr || '',
+      trTitle: row.trTitle || local?.trTitle || '',
+      season: Number(row.season) || 0,
+      episode: Number(row.episode) || 0,
+      episodeKey: row.episodeKey || '',
+      sourceKey: row.sourceKey || '',
+      sourceKind: row.sourceKind || '',
+      positionMs: Number.isFinite(Number(row.positionMs)) ? Math.max(0, Math.round(Number(row.positionMs))) : null,
+      durationMs: Number.isFinite(Number(row.durationMs)) ? Math.max(0, Math.round(Number(row.durationMs))) : null,
+      progressAt: row.progressAt || row.at || new Date().toISOString(),
+      at: row.progressAt || row.at || local?.at || new Date().toISOString(),
+      hidden: !!row.hidden,
+    };
+    changed++;
+  }
+  if (changed) persist();
+  return changed;
+}
+
 export function getContinueWatching(limit = CONFIG.CONTINUE_LIMIT) {
   const maxAge = CONFIG.CONTINUE_MAX_DAYS > 0 ? CONFIG.CONTINUE_MAX_DAYS * 86400000 : Infinity;
   const now = Date.now();

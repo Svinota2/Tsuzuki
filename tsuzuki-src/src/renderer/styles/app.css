@@ -1144,3 +1144,34 @@ body {
 .ach-profile-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--text-2); font-size: 11.5px; cursor: pointer; user-select: none; }
 .ach-profile-pick input { accent-color: var(--accent); width: 15px; height: 15px; }
 .ach-card.done { position: relative; }
+/* 2.0.3: «Продолжить просмотр» наверху «Для тебя» */
+.discover-continue { margin: 4px 0 24px; }
+.continue-main { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 18px; align-items: center; padding: 18px; border: 1px solid var(--line); border-radius: calc(var(--radius) + 6px); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--panel)), var(--panel)); }
+.continue-poster { width: 128px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: calc(var(--radius) + 2px); background: var(--panel-2); }
+.continue-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.continue-copy h2 { margin: 4px 0 4px; font-size: clamp(20px, 3vw, 28px); }
+.continue-copy p { margin: 0 0 9px; color: var(--text-2); font-size: 13px; }
+.continue-progress { height: 6px; max-width: 440px; overflow: hidden; border-radius: 99px; background: var(--panel-3, #292937); }
+.continue-progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.continue-copy small { display: block; margin-top: 5px; color: var(--text-3); font-size: 11px; }
+.continue-button { margin-top: 14px; min-width: 210px; }
+.continue-rest { margin-top: 14px; }
+.continue-row { display: flex; gap: 9px; overflow-x: auto; padding: 7px 1px 2px; scrollbar-width: none; }
+.continue-row::-webkit-scrollbar { display: none; }
+.continue-small { display: flex; align-items: center; gap: 8px; min-width: 190px; max-width: 250px; padding: 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); text-decoration: none; }
+.continue-small img, .continue-small-ph { width: 36px; height: 48px; flex: 0 0 auto; border-radius: 7px; object-fit: cover; background: var(--panel-2); }
+.continue-small span { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.continue-small b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.continue-small small { color: var(--text-3); font-size: 10.5px; }
+@media (max-width: 560px) { .continue-main { grid-template-columns: 86px minmax(0,1fr); gap: 12px; padding: 13px; } .continue-poster { width: 86px; } .continue-copy h2 { font-size: 20px; } .continue-button { width: 100%; min-width: 0; } }
+/* 2.0.3: карточки и карточка тайтла на телефоне */
+.card-title { min-height: 2.55em; }
+.anime-description { margin: 18px 0 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.anime-description summary { cursor: pointer; padding: 12px 14px; font-weight: 700; color: var(--text); list-style-position: inside; }
+.anime-description .description { padding: 0 14px 14px; }
+.manga-search .input { flex: 1; min-width: 0; }
+@media (max-width: 760px) {
+  .manga-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  .manga-search .input { grid-column: 1 / -1; height: 46px; }
+  .manga-search .btn { min-height: 42px; }
+}

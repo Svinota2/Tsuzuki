@@ -36,8 +36,8 @@
   // у каждого свой. Замени НИК на свой ник на GitHub (публичный репозиторий релизов).
   // Формат: { "versionCode": 8, "versionName": "1.6.0", "apk": "https://…apk",
   //           "sha256": "hex…", "page": "https://…/releases", "notes": "…" }
-  var UPDATE_URL_TV = 'https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-tv.json';
-  var UPDATE_URL_PHONE = 'https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-phone.json';
+  var UPDATE_URL_TV = 'https://api.github.com/repositories/1449356634/releases/latest';
+  var UPDATE_URL_PHONE = 'https://api.github.com/repositories/1449356634/releases/latest';
   // Старое имя оставлено запасным: используется, если адрес для этой платформы пуст.
   var UPDATE_URL = '';
   // Разрешённые хосты для скачивания APK (только https). Свой сайт добавь сюда.
@@ -611,9 +611,6 @@
       else B.openExternal(url);
     },
     openExternal: async function (url) { B.openExternal(url); },
-
-    // Скрыть системную клавиатуру при переходе между разделами.
-    hideKeyboard: function () { try { B.hideKeyboard(); } catch (e) { /* старый APK */ } },
 
     // ---------- Блокировка рекламы: на Android недоступна (WebView) ----------
     setAdblock: async function () { return { enabled: false }; },

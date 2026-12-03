@@ -15,6 +15,7 @@ const SESSION_KEY = 'tsuzuki.cloud.session.v1';
 const INTERVAL_MS = 1200;
 const PUSH_DEBOUNCE_MS = 120;
 const CONTINUE_EVERY_TICKS = 4;
+const PROGRESS_EVERY_TICKS = 4;
 
 let started = false;
 let timer = null;
@@ -29,6 +30,8 @@ let accountId = null;
 let lastRemote = new Map();
 let lastRemoteContinue = '';
 let continueReady = false;
+let progressReady = false;
+let lastRemoteProgress = '';
 
 function session() {
   try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
@@ -153,6 +156,15 @@ async function pushLocalChanges() {
       lastRemoteContinue = serialized;
     }
   }
+
+  if (progressReady) {
+    const localProgress = store.getCloudProgress ? store.getCloudProgress() : [];
+    const serialized = JSON.stringify(localProgress);
+    if (serialized !== lastRemoteProgress) {
+      await request('progress', 'PUT', localProgress);
+      lastRemoteProgress = serialized;
+    }
+  }
 }
 
 async function pullRemote() {
@@ -206,8 +218,18 @@ async function pullRemote() {
     lastRemoteContinue = JSON.stringify(store.getCloudContinue());
   }
 
+  let progressChanged = 0;
+  const shouldPullProgress = !progressReady || firstPull || tickCount % PROGRESS_EVERY_TICKS === 0;
+  if (shouldPullProgress && store.applyCloudProgress) {
+    const progressRows = await request('progress');
+    applyingRemote = true;
+    try { progressChanged = store.applyCloudProgress(progressRows); } finally { applyingRemote = false; }
+    progressReady = true;
+    lastRemoteProgress = JSON.stringify(store.getCloudProgress());
+  }
+
   firstPull = false;
-  if (changed || removedCount || continueChanged) dispatch();
+  if (changed || removedCount || continueChanged || progressChanged) dispatch();
 }
 
 async function tick() {
@@ -219,6 +241,8 @@ async function tick() {
     lastRemote = new Map();
     lastRemoteContinue = '';
     continueReady = false;
+    progressReady = false;
+    lastRemoteProgress = '';
     firstPull = true;
     loadSnapshot();
   }
@@ -279,6 +303,8 @@ export function stopCloudSync() {
   lastRemote = new Map();
   lastRemoteContinue = '';
   continueReady = false;
+  progressReady = false;
+  lastRemoteProgress = '';
   firstPull = true;
   tickCount = 0;
   inFlight = false;

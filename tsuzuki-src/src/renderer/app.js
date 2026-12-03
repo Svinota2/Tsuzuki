@@ -73,7 +73,41 @@ const ROUTES = {
 
 let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
-let navToken = 0;   // защита от гонки: медленный раздел не должен рисоваться поверх нового
+let navToken = 0;
+
+// Android: не даём WebView самовольно открыть клавиатуру при смене раздела.
+let lastMobilePointerAt = 0;
+let lastMobilePointerTarget = null;
+if (window.__deviceType === 'phone') {
+  const rememberPointer = (event) => {
+    lastMobilePointerAt = Date.now();
+    lastMobilePointerTarget = event.target;
+  };
+  document.addEventListener('pointerdown', rememberPointer, true);
+  document.addEventListener('touchstart', rememberPointer, { capture: true, passive: true });
+}
+
+function suppressTransientKeyboard(token) {
+  if (window.__deviceType !== 'phone') return;
+  const hide = () => {
+    if (token !== navToken) return;
+    const active = document.activeElement;
+    const isField = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+    if (isField) {
+      const recent = Date.now() - lastMobilePointerAt < 800;
+      const target = lastMobilePointerTarget;
+      const sameField = target === active || (target && active.contains(target));
+      const sameForm = target && target.closest && active.closest && target.closest('form') === active.closest('form');
+      if (recent && (sameField || sameForm)) return; // пользователь сам нажал поле
+      try { active.blur(); } catch (e) { /* ignore */ }
+    }
+    try { window.api && window.api.hideKeyboard && window.api.hideKeyboard(); } catch (e) { /* ignore */ }
+  };
+  setTimeout(hide, 0);
+  setTimeout(hide, 120);
+  setTimeout(hide, 420);
+  setTimeout(hide, 1000);
+}   // защита от гонки: медленный раздел не должен рисоваться поверх нового
 
 async function navigate() {
   const token = ++navToken;
@@ -109,6 +143,7 @@ async function navigate() {
     // ДОБАВЛЕНО В 1.6.2: статус в Discord — что сейчас открыто (см. api/presence.js)
     presenceOnRoute(name, params.map(decodeURIComponent), root);
     // ДОБАВЛЕНО В 1.4: плавное появление раздела и карточек
+    suppressTransientKeyboard(token);
     animateEnter();
   } catch (err) {
     if (token !== navToken) return;

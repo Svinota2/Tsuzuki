@@ -45,7 +45,7 @@ export function cardHtml(anime, { showPlus = false, stack = 0 } = {}) {
     year,
     CONFIG.SHOW_VOTES && votes ? `${shortNumber(votes)} ${plural(votes, ['оценка', 'оценки', 'оценок'])}` : '',
   ].filter(Boolean).join(' · ');
-  const epInfo = entry && watched ? ` · ${watched}${total ? '/' + total : ''} эп.` : '';
+  const epInfo = entry ? ` · ${watched}${total ? '/' + total : ''} эп.` : (anime.episodes ? ` · ${anime.episodes} эп.` : '');
 
   return `
     <div class="card ${stack ? 'stacked' : ''}" data-open="${anime.id}" title="${esc(title)}">

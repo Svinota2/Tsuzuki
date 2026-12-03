@@ -414,8 +414,8 @@ export async function render(root) {
         <p>Меняется сразу. Свои пункты можно добавить в файле src/renderer/custom.js.</p>
         ${Object.entries(GROUPS).map(([g, title]) => {
           // ДОБАВЛЕНО В 1.8.6: на телефоне убираем пункты про раскладку ПК/Discord/трей
-          const PHONE_HIDDEN = new Set(['uiScale', 'cardWidth', 'radius', 'sidebarWidth', 'SHOW_SIDEBAR_STATS', 'DISCORD_PRESENCE', 'DISCORD_PRESENCE_BROWSE', 'closeToTray', 'autostart']);
-          const options = OPTIONS.filter((o) => o.group === g && !(isPhone && (PHONE_HIDDEN.has(o.key) || o.type === 'range')));
+          const PHONE_HIDDEN = new Set(['uiScale', 'radius', 'sidebarWidth', 'SHOW_SIDEBAR_STATS', 'DISCORD_PRESENCE', 'DISCORD_PRESENCE_BROWSE', 'closeToTray', 'autostart']);
+          const options = OPTIONS.filter((o) => o.group === g && !(isPhone && (PHONE_HIDDEN.has(o.key) || (o.type === 'range' && o.key !== 'cardWidth'))));
           if (!options.length) return '';
           return `<div class="opt-group">
             <div class="opt-title">${esc(title)}</div>

@@ -163,6 +163,39 @@ async function buildRecommendations() {
   return { empty: false, items, taste };
 }
 
+function fmtTime(ms) {
+  const total = Math.max(0, Math.round(Number(ms) / 1000));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function continueCards(items) {
+  if (!items.length) return '';
+  const main = items[0];
+  const hasTime = Number.isFinite(Number(main.positionMs)) && Number.isFinite(Number(main.durationMs)) && Number(main.durationMs) > 0;
+  const percent = hasTime ? Math.max(0, Math.min(100, (Number(main.positionMs) / Number(main.durationMs)) * 100)) : 0;
+  const label = hasTime ? `Продолжить с ${fmtTime(main.positionMs)}` : (main.episode ? `Продолжить серию ${main.episode}` : 'Продолжить');
+  const href = `#/watch/${encodeURIComponent(main.id)}/${encodeURIComponent(main.tr || '')}/${Number(main.season) || 0}/${Number(main.episode) || 1}`;
+  const rest = items.slice(1);
+  return `
+    <section class="discover-continue">
+      <div class="continue-main">
+        <div class="continue-poster">${main.poster ? `<img src="${esc(main.poster)}" alt="">` : ''}</div>
+        <div class="continue-copy">
+          <span class="eyebrow">Продолжить просмотр</span>
+          <h2>${esc(main.title || 'Тайтл')}</h2>
+          <p>${main.episode ? `Серия ${esc(String(main.episode))}` : 'Следующая серия'}${main.durationMs ? ` · ${fmtTime(main.durationMs)}` : ''}</p>
+          ${hasTime ? `<div class="continue-progress"><span style="width:${percent}%"></span></div><small>${fmtTime(main.positionMs)} / ${fmtTime(main.durationMs)}</small>` : '<small class="faint">Позиция станет доступна после открытия встроенного плеера</small>'}
+          <a class="btn btn-accent continue-button" href="${href}" data-continue-watch>${label}</a>
+        </div>
+      </div>
+      ${rest.length ? `<div class="continue-rest"><span class="faint">Ещё начатое</span><div class="continue-row">${rest.map((v) => `
+        <a class="continue-small" href="#/watch/${encodeURIComponent(v.id)}/${encodeURIComponent(v.tr || '')}/${Number(v.season) || 0}/${Number(v.episode) || 1}" data-continue-watch>
+          ${v.poster ? `<img src="${esc(v.poster)}" alt="">` : '<span class="continue-small-ph"></span>'}
+          <span><b>${esc(v.title || 'Тайтл')}</b><small>Серия ${esc(String(v.episode || 1))}</small></span>
+        </a>`).join('')}</div></div>` : ''}
+    </section>`;
+}
+
 export function render(root) {
   root.scrollTop = 0;
   root.innerHTML = ''; // как и другие разделы: заменяем содержимое, а не дописываем
@@ -185,6 +218,7 @@ export function render(root) {
         </button>
         <span class="faint" data-status>${state.loading ? 'Смотрим любимые тайтлы и ищем похожие…' : esc(state.error) || (items.length ? `Найдено: ${items.length}` : '')}</span>
       </div>
+      ${CONFIG.SHOW_CONTINUE ? continueCards(store.getContinueWatching(6)) : ''}
       ${state.empty
         ? `<div class="empty"><div class="empty-big">✦</div>Пока не из чего собрать подборку.<br>
             <span class="faint">Поставь несколько оценок или отметь просмотренное — и здесь появятся рекомендации.</span></div>`
@@ -234,6 +268,7 @@ export function render(root) {
       draw();
       return;
     }
+    if (e.target.closest('[data-continue-watch]')) return;
     if (e.target.closest('[data-act="refresh"]')) { load(true); return; }
     if (e.target.closest('[data-act="roulette"]')) {
       const planned = store.listEntries('planned');
