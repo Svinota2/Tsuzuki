@@ -2,7 +2,7 @@ import { getAnime } from '../api/shikimori.js';
 import { getEntry } from '../store.js';
 import { animeFromEntry } from './anime.js';
 import { findRelease, searchReleases, releaseEpisodes, episodeQualities, episodeOpening, episodeLabel } from '../api/anilibria.js'; // ДОБАВЛЕНО В 1.8.3, доработано в 1.8.4
-import { esc, titleOf, toast, airedEpisodes } from '../utils.js';
+import { esc, titleOf, toast, airedEpisodes, attachSeekGestures } from '../utils.js';
 
 export async function render(root, [id]) {
   root.innerHTML = '<div class="spinner"></div>';
@@ -27,6 +27,7 @@ export async function render(root, [id]) {
     <h3>AniLiberty</h3><div id="libria" class="row">Ищем релиз…</div><div id="libria-player"></div>
   </div>`;
   let directPlayer = null;
+  let directSeekDetach = null;
   root.querySelector('#direct-form').onsubmit = event => {
     event.preventDefault();
     let url;
@@ -35,6 +36,7 @@ export async function render(root, [id]) {
     if (window.api.openDirectVideo) return window.api.openDirectVideo(url.href);
     const container = root.querySelector('#direct-player');
     if (directPlayer) directPlayer.dispose();
+    directSeekDetach?.(); directSeekDetach = null;
     container.innerHTML = '<video class="video-js vjs-default-skin" controls playsinline style="width:100%;aspect-ratio:16/9"></video>';
     const element = container.querySelector('video');
     if (window.videojs) {
@@ -42,6 +44,14 @@ export async function render(root, [id]) {
       directPlayer.src({src: url.href, type: /\.m3u8$/i.test(url.pathname) ? 'application/x-mpegURL' : 'video/mp4'});
       directPlayer.play().catch(() => {});
     } else { element.src = url.href; element.play().catch(() => {}); }
+    const directVideo = container.querySelector('video');
+    directSeekDetach?.();
+    directSeekDetach = attachSeekGestures(container, {
+      host: container,
+      getTime: () => directVideo.currentTime || 0,
+      setTime: (value) => { directVideo.currentTime = value; },
+      toggle: () => { if (directVideo.paused) directVideo.play().catch(() => {}); else directVideo.pause(); },
+    });
     container.insertAdjacentHTML('beforeend', '<div class="direct-tools direct-download"><button class="btn btn-sm" data-direct-download>⤓ Скачать</button><span class="faint" data-direct-status></span></div>');
     container.querySelector('[data-direct-download]').onclick = () => downloadHls(url.href, titleOf(anime), container.querySelector('[data-direct-status]'));
   };
@@ -71,6 +81,7 @@ export async function render(root, [id]) {
   const libriaSlot = root.querySelector('#libria');
   const libriaPlayerHost = root.querySelector('#libria-player');
   let libriaPlayer = null;
+  let libriaSeekDetach = null;
   let libriaRelease = null;
   let libriaEpisodes = [];
   let libriaSearchResults = [];
@@ -183,6 +194,7 @@ export async function render(root, [id]) {
       <div class="direct-video"><video class="video-js vjs-default-skin" controls playsinline style="width:100%;aspect-ratio:16/9"></video></div>`;
     const videoEl = libriaPlayerHost.querySelector('video');
     if (libriaPlayer) { libriaPlayer.dispose(); libriaPlayer = null; }
+    libriaSeekDetach?.(); libriaSeekDetach = null;
     if (window.videojs) {
       libriaPlayer = window.videojs(videoEl, { controls: true, autoplay: true });
       libriaPlayer.src({ src: qualities[0].url, type: 'application/x-mpegURL' });
@@ -191,6 +203,12 @@ export async function render(root, [id]) {
       videoEl.src = qualities[0].url;
       videoEl.play().catch(() => {});
     }
+    libriaSeekDetach = attachSeekGestures(libriaPlayerHost, {
+      host: libriaPlayerHost,
+      getTime: () => videoEl.currentTime || 0,
+      setTime: (value) => { videoEl.currentTime = value; },
+      toggle: () => { if (videoEl.paused) videoEl.play().catch(() => {}); else videoEl.pause(); },
+    });
     let libriaQuality = 0;
     const getTime = () => (libriaPlayer ? libriaPlayer.currentTime() : videoEl.currentTime);
     const setTime = (value) => { if (libriaPlayer) libriaPlayer.currentTime(value); else videoEl.currentTime = value; };
@@ -283,5 +301,5 @@ export async function render(root, [id]) {
       }, 900);
     }
   } catch { /* ignore */ }
-  return () => { if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); };
+  return () => { if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
 }

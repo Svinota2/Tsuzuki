@@ -205,7 +205,12 @@ export async function getGenres() {
 // ------------------------------------------------------------
 const SHIKI_HOST = 'https://shikimori.io';
 
+let calendarCache = null;
+let calendarCacheAt = 0;
+const CALENDAR_CACHE_MS = 5 * 60 * 1000;
+
 export async function getCalendar() {
+  if (calendarCache && Date.now() - calendarCacheAt < CALENDAR_CACHE_MS) return calendarCache;
   const data = await window.api.shikiGet('/api/calendar');
   const list = Array.isArray(data) ? data : [];
 
@@ -245,6 +250,10 @@ export async function getCalendar() {
     } catch {
       // не получилось — оставляем заглушки, календарь всё равно покажется
     }
+  }
+  if (items.length) {
+    calendarCache = items;
+    calendarCacheAt = Date.now();
   }
   return items;
 }

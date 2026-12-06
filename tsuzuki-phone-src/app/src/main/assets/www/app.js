@@ -17,29 +17,8 @@ import { applyCustom } from './custom.js';
 import { getAnimesByIds } from './api/shikimori.js';
 import { applyAccent } from './theme.js';
 import { esc, toast } from './utils.js';
-import * as streams from './views/streams.js';
-import * as manga from './views/manga.js';
-import * as reader from './views/reader.js'; // ДОБАВЛЕНО В 1.8.0: читалка манги
 import { installCardMenu } from './components/card-menu.js';
-import * as catalog from './views/catalog.js';
-import * as anime from './views/anime.js';
-import * as library from './views/library.js';
-import * as history from './views/history.js';
-import * as calendar from './views/calendar.js';
-import * as stats from './views/stats.js';
-import * as add from './views/add.js';
-import * as player from './views/player.js';
-import * as watch from './views/watch.js';
-import * as services from './views/services.js';
-import * as settings from './views/settings.js';
-import * as terms from './views/terms.js';
 import { isBlocked, refreshBlocklist } from './api/blocklist.js';
-import * as rights from './views/rights.js';
-import * as privacy from './views/privacy.js';
-import * as discover from './views/discover.js';
-import * as people from './views/people.js';
-import * as recap from './views/recap.js'; // ДОБАВЛЕНО В 1.5
-import * as autoscan from './views/autoscan.js'; // ДОБАВЛЕНО В 1.5
 import { checkNewEpisodes } from './api/notifications.js';
 import { startAutoSync } from './api/shikimori-sync.js';
 import { startCloudSync } from './api/cloud-sync.js'; // ИЗМЕНЕНО В 1.9.5: общая библиотека ПК/ТВ/телефон
@@ -47,30 +26,35 @@ import { initUpdater } from './api/updater.js';
 import { onRoute as presenceOnRoute } from './api/presence.js'; // ДОБАВЛЕНО В 1.6.2: статус в Discord во всём приложении
 import { startTelemetry, showConsent, needsConsent } from './api/telemetry.js';
 
-import * as account from './views/account.js';
 
+// 2.1.0: экраны загружаются лениво. При старте парсится только текущий раздел,
+// а не все 20+ модулей сразу — это заметно ускоряет холодный запуск на телефоне.
 const ROUTES = {
-  account,
-  manga, streams, terms, rights,
-  reader,    // #/reader/<mangaDexId>/<chapterId> — читалка манги (1.8.0)
-  catalog,   // #/catalog
-  anime,     // #/anime/<id>
-  library,   // #/library/<статус>
-  history,   // #/history
-  calendar,  // #/calendar
-  stats,     // #/stats
-  add,       // #/add/<id своей записи>
-  player,    // #/player/<id>/<номер файла>
-  watch,     // #/watch/<id>/<озвучка>/<сезон>/<серия>
-  services,  // #/services
-  settings,  // #/settings
-  privacy,   // #/privacy — политика конфиденциальности
-  discover,  // #/discover — «Для тебя» (1.3)
-  people,    // #/people и #/people/<id> — люди Shikimori (1.4)
-  recap,     // #/recap/<год> — итоги года (1.5)
-  autoscan,  // #/autoscan — автораскладка папки с аниме (1.5)
+  account: () => import('./views/account.js'),
+  'watch-party': () => import('./views/watch-party.js'),
+  manga: () => import('./views/manga.js'),
+  streams: () => import('./views/streams.js'),
+  terms: () => import('./views/terms.js'),
+  rights: () => import('./views/rights.js'),
+  reader: () => import('./views/reader.js'),
+  catalog: () => import('./views/catalog.js'),
+  anime: () => import('./views/anime.js'),
+  library: () => import('./views/library.js'),
+  history: () => import('./views/history.js'),
+  calendar: () => import('./views/calendar.js'),
+  stats: () => import('./views/stats.js'),
+  add: () => import('./views/add.js'),
+  player: () => import('./views/player.js'),
+  watch: () => import('./views/watch.js'),
+  services: () => import('./views/services.js'),
+  settings: () => import('./views/settings.js'),
+  privacy: () => import('./views/privacy.js'),
+  discover: () => import('./views/discover.js'),
+  people: () => import('./views/people.js'),
+  recap: () => import('./views/recap.js'),
+  autoscan: () => import('./views/autoscan.js'),
 };
-
+const DEFAULT_LOADER = ROUTES.catalog;
 let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
 let navToken = 0;
@@ -112,7 +96,7 @@ function suppressTransientKeyboard(token) {
 async function navigate() {
   const token = ++navToken;
   const [name = 'catalog', ...params] = location.hash.replace(/^#\/?/, '').split('/');
-  const view = ROUTES[name] || catalog;
+  const loadView = ROUTES[name] || DEFAULT_LOADER;
 
   // ДОБАВЛЕНО В 1.8.4: при переходе убираем фокус с поля — иначе на телефоне
   // остаётся открытая клавиатура поверх раздела.
@@ -133,6 +117,8 @@ async function navigate() {
 
   try {
     if (['anime', 'watch', 'player', 'streams'].includes(name) && isBlocked(params[0])) { root.innerHTML = '<div class="empty">Доступ к тайтлу ограничен. <a href="#/rights">Подробнее</a></div>'; return; }
+    root.innerHTML = '<div class="spinner"></div>';
+    const view = await loadView();
     const result = await view.render(root, params.map(decodeURIComponent));
     if (token !== navToken) {
       // Пока грузился этот раздел, пользователь ушёл в другой — убираем за собой

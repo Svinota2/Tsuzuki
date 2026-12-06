@@ -36,7 +36,7 @@ function currentLibraryAccount() {
 const COLLECTIONS = 'collections';
 const COLORS = ['#ff5d48', '#4ade80', '#60a5fa', '#a78bfa', '#fbbf24', '#f87171', '#22d3ee'];
 
-export function render(root, [status = 'watching', cid]) {
+export function render(root, [status = 'all', cid]) {
   let editingId = null; // какую подборку переименовываем
   const account = currentLibraryAccount();
   if (account !== libraryAccountKey) {
@@ -147,7 +147,8 @@ export function render(root, [status = 'watching', cid]) {
       body = items.length
         ? `<div class="grid">${stack(items).map(({ e, more }) => cardHtml(e, { showPlus: status === 'watching', stack: more })).join('')}</div>`
         : `<div class="empty"><div class="empty-big">▤</div>Здесь пока пусто.<br>
-           <span class="faint">Найди аниме в каталоге и выбери статус на его странице.</span></div>`;
+           <span class="faint">Найди аниме в каталоге и выбери статус на его странице.</span>
+           ${status !== 'all' && all.length ? '<br><br><a class="btn btn-sm" href="#/library/all">Показать все тайтлы</a>' : ''}</div>`;
     }
 
     root.innerHTML = `

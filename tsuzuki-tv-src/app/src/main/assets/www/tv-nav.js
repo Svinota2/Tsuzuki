@@ -50,6 +50,7 @@
     requestAnimationFrame(function () {
       scheduled = false;
       markFocusable();
+      if (syncConsentFocus()) return;
       if (document.activeElement === document.body && lastKey) {
         var el = document.querySelector(lastKey);
         if (el && visible(el)) el.focus({ preventScroll: true });
@@ -66,19 +67,19 @@
     return cs.visibility !== 'hidden' && cs.display !== 'none';
   }
 
-  function candidates() {
-    return Array.prototype.filter.call(document.querySelectorAll(FOCUSABLE), function (el) {
+  function candidates(root) {
+    return Array.prototype.filter.call((root || document).querySelectorAll(FOCUSABLE), function (el) {
       // вложенные цели (кнопка внутри карточки) пропускаем
       return visible(el) && !(el.parentElement && el.parentElement.closest('[data-open][tabindex]') && el.tabIndex < 0);
     });
   }
 
   // Ищем ближайший элемент в направлении dir
-  function findNext(from, dir) {
+  function findNext(from, dir, root) {
     var a = from.getBoundingClientRect();
     var ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     var best = null, bestScore = Infinity;
-    candidates().forEach(function (el) {
+    candidates(root).forEach(function (el) {
       if (el === from || el.contains(from) || from.contains(el)) return;
       var b = el.getBoundingClientRect();
       var bx = b.left + b.width / 2, by = b.top + b.height / 2;
@@ -100,6 +101,49 @@
     // горизонтальные ленты (сезоны) прокручиваем, чтобы элемент был виден целиком
   }
 
+  var consentDialog = null;
+  var focusBeforeConsent = null;
+
+  function syncConsentFocus() {
+    var dialog = document.getElementById('telemetry-consent');
+    if (dialog !== consentDialog) {
+      consentDialog = dialog;
+      if (dialog) {
+        focusBeforeConsent = document.activeElement;
+      } else {
+        if (focusBeforeConsent && focusBeforeConsent.isConnected && visible(focusBeforeConsent)) {
+          focusBeforeConsent.focus({ preventScroll: true });
+        }
+        focusBeforeConsent = null;
+      }
+    }
+
+    if (dialog && !dialog.contains(document.activeElement)) {
+      var firstButton = candidates(dialog)[0];
+      if (firstButton) firstButton.focus({ preventScroll: true });
+    }
+    return dialog;
+  }
+
+  function handleConsentKey(e, dialog, previousFocus, dir) {
+    if (!dir && e.key !== 'Enter' && e.key !== 'Tab') return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    var active = document.activeElement;
+    if (!dialog.contains(active)) return;
+    if (dir) {
+      var next = findNext(active, dir, dialog);
+      if (next) focusEl(next);
+    } else if (e.key === 'Tab') {
+      var buttons = candidates(dialog);
+      var index = buttons.indexOf(active) + (e.shiftKey ? -1 : 1);
+      if (buttons.length) focusEl(buttons[(index + buttons.length) % buttons.length]);
+    } else if (!e.repeat && previousFocus === active && active.matches('button:not([disabled])')) {
+      active.click();
+    }
+  }
+
   function firstInContent() {
     var view = document.getElementById('view');
     var list = candidates().filter(function (el) { return view.contains(el); });
@@ -119,6 +163,11 @@
   document.addEventListener('keydown', function (e) {
     var el = document.activeElement;
     var dir = DIRS[e.key];
+    var dialog = syncConsentFocus();
+    if (dialog) {
+      handleConsentKey(e, dialog, el, dir);
+      return;
+    }
 
     // Пульт: кнопка «Меню» → контекстное меню (правый клик)
     if (e.key === 'ContextMenu' || e.keyCode === 82 /* KEYCODE_MENU в WebView */) {
@@ -186,6 +235,7 @@
   window.addEventListener('hashchange', function () {
     var tries = 0;
     (function wait() {
+      if (syncConsentFocus()) return;
       var a = document.activeElement;
       var inContent = a && a !== document.body && document.body.contains(a) && visible(a) && !a.closest('.sidebar');
       if (inContent) return;
@@ -200,6 +250,7 @@
   markFocusable();
   var tries = 0;
   (function waitFirst() {
+    if (syncConsentFocus()) return;
     var a = document.activeElement;
     // поле поиска в каталоге стоит с autofocus — на ТВ начинаем с карточек
     if (a && a !== document.body && a.id !== 'q') return; // пользователь уже что-то выбрал

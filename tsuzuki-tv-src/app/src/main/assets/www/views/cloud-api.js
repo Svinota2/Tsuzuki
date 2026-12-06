@@ -51,7 +51,7 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
   return data;
 }
 
-async function validSession() {
+export async function validSession() {
   if (refresh) return refresh;
   const session = readSession();
   if (!session) return null;

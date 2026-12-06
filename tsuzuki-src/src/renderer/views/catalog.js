@@ -58,15 +58,18 @@ export async function render(root) {
       <h1 class="page-title">Каталог</h1>
       <div id="news-slot"></div>
       <div id="continue-slot"></div>
-      <div class="toolbar">
+      <div class="toolbar catalog-toolbar">
         <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
-        <select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select>
-        <select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select>
-        <select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select>
-        <details class="genre-filter"><summary class="btn" id="genre-label">Жанры${state.genre ? " · " + state.genre.split(",").length : ""}</summary><div id="genre" class="genre-options"></div></details>
-        <select class="select" id="year">${yearOptions(state.year)}</select>
-        <select class="select" id="season">${options(CONFIG.SEASONS, state.season, 'Любой сезон')}</select>
-        <select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select>
+        <label class="catalog-sort"><span>Сортировать</span><select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select></label>
+        <button type="button" class="btn catalog-filter-toggle" data-act="toggle-filters" aria-expanded="false">Фильтры</button>
+        <div class="catalog-filters" id="catalog-filters">
+          <select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select>
+          <select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select>
+          <details class="genre-filter"><summary class="btn" id="genre-label">Жанры${state.genre ? " · " + state.genre.split(",").length : ""}</summary><div id="genre" class="genre-options"></div></details>
+          <select class="select" id="year">${yearOptions(state.year)}</select>
+          <select class="select" id="season">${options(CONFIG.SEASONS, state.season, 'Любой сезон')}</select>
+          <select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select>
+        </div>
       </div>
       <div class="grid" id="grid"></div>
       <div id="below"></div>
@@ -302,6 +305,15 @@ export async function render(root) {
       return;
     }
 
+    const filterToggle = e.target.closest('[data-act="toggle-filters"]');
+    if (filterToggle) {
+      const panel = root.querySelector('#catalog-filters');
+      const open = !panel.classList.contains('open');
+      panel.classList.toggle('open', open);
+      filterToggle.setAttribute('aria-expanded', String(open));
+      filterToggle.textContent = open ? 'Скрыть' : 'Фильтры';
+      return;
+    }
     const card = e.target.closest('[data-open]');
     if (card) {
       state.scroll = root.scrollTop;

@@ -1175,3 +1175,21 @@ body {
   .manga-search .input { grid-column: 1 / -1; height: 46px; }
   .manga-search .btn { min-height: 42px; }
 }
+/* 2.1.0: каталог — заметная сортировка и складные фильтры */
+.catalog-toolbar .catalog-sort { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.catalog-toolbar .catalog-sort > span { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.catalog-toolbar .catalog-sort .select { min-width: 190px; }
+.catalog-toolbar .catalog-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; flex: 1 1 100%; }
+.catalog-toolbar .catalog-filter-toggle { display: none; }
+@media (max-width: 760px) {
+  .catalog-toolbar { align-items: stretch; }
+  .catalog-toolbar .search { flex: 1 1 100%; width: 100%; }
+  .catalog-toolbar .catalog-sort { flex: 1 1 calc(100% - 118px); display: grid; gap: 4px; }
+  .catalog-toolbar .catalog-sort > span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .catalog-toolbar .catalog-sort .select { width: 100%; min-width: 0; }
+  .catalog-toolbar .catalog-filter-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 14px; flex: 0 0 110px; }
+  .catalog-toolbar .catalog-filters { display: none; flex: 1 1 100%; }
+  .catalog-toolbar .catalog-filters.open { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .catalog-toolbar .catalog-filters > * { min-width: 0; width: 100%; }
+  .catalog-toolbar .catalog-filters .genre-filter { grid-column: 1 / -1; }
+}

@@ -88,6 +88,10 @@ export async function releaseEpisodes(releaseId) {
   return Array.isArray(data.episodes) ? data.episodes : [];
 }
 
+export function releaseTitle(release) {
+  return release?.name?.main || release?.name?.english || release?.alias || 'Без названия';
+}
+
 // Страница релиза на сайте AniLibria (запасной вариант, если плеер не может).
 export function releasePageUrl(release) {
   if (!release?.alias) return 'https://aniliberty.top/';

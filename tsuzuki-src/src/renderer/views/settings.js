@@ -130,6 +130,7 @@ export async function render(root) {
       <div class="page">
         <h1 class="page-title">Настройки</h1>
         <div class="settings">
+          <div class="box"><h3>Смотреть вместе</h3><p class="muted">Приватная комната для друзей: общий старт, пауза, перемотка и чат.</p><a class="btn btn-accent" href="#/watch-party">Открыть комнаты</a></div>
           <div class="box"><h3>Аккаунт Tsuzuki</h3><a class="btn" href="#/account">Общая библиотека и вход</a></div>
           <div class="box">
             <h3>Акцентный цвет</h3>

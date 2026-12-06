@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -71,6 +72,10 @@ public class DirectVideoActivity extends Activity {
     private long openingStop = 0;
     private String title = "";
     private boolean dragging = false;
+    private long lastTapDownAt = 0;
+    private float lastTapX = 0;
+    private float lastTapY = 0;
+    private boolean doubleTapCandidate = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -83,6 +88,40 @@ public class DirectVideoActivity extends Activity {
     private final Runnable hideOverlayTask = () -> {
         if (player != null && player.isPlaying()) setOverlayVisible(false);
     };
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        final long now = System.currentTimeMillis();
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            float dx = event.getX() - lastTapX;
+            float dy = event.getY() - lastTapY;
+            doubleTapCandidate = lastTapDownAt > 0 && now - lastTapDownAt < 380
+                    && dx * dx + dy * dy < 80 * 80;
+            if (!doubleTapCandidate) {
+                lastTapDownAt = now;
+                lastTapX = event.getX();
+                lastTapY = event.getY();
+            }
+        } else if (event.getAction() == MotionEvent.ACTION_UP && doubleTapCandidate) {
+            doubleTapCandidate = false;
+            lastTapDownAt = 0;
+            handleDoubleTap(event.getX());
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void handleDoubleTap(float x) {
+        int width = playerView != null ? playerView.getWidth() : 0;
+        if (width <= 0) return;
+        if (x < width * 0.35f) seekBy(-10_000);
+        else if (x > width * 0.65f) seekBy(10_000);
+        else if (player != null) {
+            if (player.isPlaying()) player.pause();
+            else player.play();
+        }
+        showOverlayTemporarily();
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -118,8 +157,6 @@ public class DirectVideoActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildOverlay(root);
-        root.setOnClickListener(v -> toggleOverlay());
-
         playerView.setPlayer(player);
         player.setMediaItem(MediaItem.fromUri(qualityUrls.get(startIndex)));
         long resume = state != null ? state.getLong("position", 0) : 0;

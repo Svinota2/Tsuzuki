@@ -15,6 +15,35 @@ import { setPlaying } from '../api/presence.js'; // ДОБАВЛЕНО В 1.6.3:
 
 // Кеш ответов Kodik: id тайтла + токен → список озвучек
 const cache = new Map();
+const VOICE_USAGE_KEY = 'tsuzuki.kodik.voice-usage.v1';
+
+function voiceUsage() {
+  try { return JSON.parse(localStorage.getItem(VOICE_USAGE_KEY) || '{}') || {}; }
+  catch { return {}; }
+}
+
+function noteVoiceUsage(title) {
+  const key = String(title || '').trim();
+  if (!key) return;
+  try {
+    const usage = voiceUsage();
+    usage[key] = (Number(usage[key]) || 0) + 1;
+    const top = Object.entries(usage).sort((a, b) => b[1] - a[1]).slice(0, 80);
+    localStorage.setItem(VOICE_USAGE_KEY, JSON.stringify(Object.fromEntries(top)));
+  } catch { /* localStorage может быть недоступен */ }
+}
+
+function sortTranslationsByUsage(list) {
+  const usage = voiceUsage();
+  return [...list].sort((a, b) => {
+    const ua = Number(usage[String(a.title || '')]) || 0;
+    const ub = Number(usage[String(b.title || '')]) || 0;
+    if (ua !== ub) return ub - ua;
+    if (a.type !== b.type) return a.type === 'voice' ? -1 : 1;
+    if (b.episodes.length !== a.episodes.length) return b.episodes.length - a.episodes.length;
+    return String(a.title || '').localeCompare(String(b.title || ''), 'ru');
+  });
+}
 
 export async function render(root, [id, trParam, seasonParam, epParam]) {
   root.scrollTop = 0;
@@ -84,6 +113,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   // Приоритет: адрес → последняя озвучка/серия из трекера → первая серия.
   const saved = store.getOnlineState(id);
   const trKey = (t) => String(t.id ?? t.title);
+  translations = sortTranslationsByUsage(translations);
   let currentTr = translations.find((t) => trKey(t) === String(trParam))
     || (saved ? translations.find((t) => trKey(t) === String(saved.tr)) : null)
     || translations[0];
@@ -609,6 +639,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (!row) return;
     const tr = translations.find((t) => trKey(t) === row.dataset.tr);
     if (!tr || tr === currentTr) return;
+    noteVoiceUsage(tr.title);
 
     // при смене озвучки пытаемся остаться на той же серии
     const same = tr.episodes.findIndex((ep) => ep.season === currentEp.season && ep.episode === currentEp.episode);

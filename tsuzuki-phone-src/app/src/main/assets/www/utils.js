@@ -181,6 +181,7 @@ export function attachSeekGestures(target, options = {}) {
   let lastTap = 0;
   let lastX = 0;
   let lastY = 0;
+  let suppressDblUntil = 0;
 
   function flash(text) {
     let node = host.querySelector('.seek-flash');
@@ -211,31 +212,61 @@ export function attachSeekGestures(target, options = {}) {
     else toggle();
   }
 
+  function isControl(node) {
+    return Boolean(node?.closest?.('button, select, input, textarea, a[href], .vjs-control-bar, .vjs-big-play-button, .tap-seek'));
+  }
+
+  function onPointerUp(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (isControl(event.target)) return;
+    const now = Date.now();
+    const isDouble = now - lastTap < 380 && Math.abs(event.clientX - lastX) < 70 && Math.abs(event.clientY - lastY) < 70;
+    if (isDouble) {
+      suppressDblUntil = now + 500;
+      lastTap = 0;
+      event.preventDefault();
+      event.stopPropagation();
+      handleTap(event.clientX);
+    } else {
+      lastTap = now;
+      lastX = event.clientX;
+      lastY = event.clientY;
+    }
+  }
+
   const onDoubleClick = (event) => {
-    if (event.target.closest('button, select, input, .vjs-control-bar, .tap-seek')) return;
+    if (Date.now() < suppressDblUntil) return;
+    if (isControl(event.target)) return;
     event.preventDefault();
     handleTap(event.clientX);
   };
+
   const onTouchEnd = (event) => {
+    if (window.PointerEvent) return;
     if (!event.changedTouches || !event.changedTouches.length) return;
-    if (event.target.closest('button, select, input, .vjs-control-bar, .tap-seek')) return;
+    if (isControl(event.target)) return;
     const touch = event.changedTouches[0];
     const now = Date.now();
-    if (now - lastTap < 350 && Math.abs(touch.clientX - lastX) < 60 && Math.abs(touch.clientY - lastY) < 60) {
+    if (now - lastTap < 380 && Math.abs(touch.clientX - lastX) < 70 && Math.abs(touch.clientY - lastY) < 70) {
       event.preventDefault();
       event.stopPropagation();
       handleTap(touch.clientX);
+      lastTap = 0;
+    } else {
+      lastTap = now;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
     }
-    lastTap = now;
-    lastX = touch.clientX;
-    lastY = touch.clientY;
   };
 
+  // Capture phase is important: video.js often stops propagation at the <video> node.
+  target.addEventListener('pointerup', onPointerUp, true);
   target.addEventListener('dblclick', onDoubleClick);
-  target.addEventListener('touchend', onTouchEnd, { passive: false });
+  target.addEventListener('touchend', onTouchEnd, { passive: false, capture: true });
   return () => {
+    target.removeEventListener('pointerup', onPointerUp, true);
     target.removeEventListener('dblclick', onDoubleClick);
-    target.removeEventListener('touchend', onTouchEnd);
+    target.removeEventListener('touchend', onTouchEnd, true);
     clearTimeout(flashTimer);
     host.querySelector('.seek-flash')?.remove();
   };
