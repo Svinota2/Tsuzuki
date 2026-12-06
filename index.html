@@ -11,6 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./vendor/artplayer.css">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./watch-party/watch-party.css">
   <title>Tsuzuki — аниме без рекламы</title>
 </head>
 <body>
@@ -26,6 +27,7 @@
       <a href="#catalog">Каталог</a>
       <a href="#library">Библиотека</a>
       <a href="#player">Плеер</a>
+      <a href="#watch-party">Смотреть вместе</a>
       <a href="#manga">Манга</a>
       <a href="#account">Аккаунт</a>
     </nav>
@@ -232,6 +234,8 @@
       </div>
     </section>
 
+    <section id="watch-party" aria-label="Смотреть вместе" hidden></section>
+
     <section id="account" hidden>
       <div class="section-head">
         <div>
@@ -256,6 +260,7 @@
           <div><b id="account-completed">—</b><span>просмотрено</span></div>
         </div>
         <a class="account-open" href="#library">Открыть библиотеку <span>→</span></a>
+        <a class="account-open" href="#watch-party">Смотреть вместе <span>→</span></a>
         <section class="account-friends" id="account-friends">
           <div class="account-friends-head">
             <h2>Друзья</h2>

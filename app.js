@@ -1,8 +1,10 @@
+import { mountWatchParty } from './watch-party/watch-party.js';
 import { api, configured } from './cloud-api.js';
 import { mountAuth } from './auth-form.js';
 import { initPlayer, openPlayer, enterPlayer, pausePlayer } from './players.js';
 
 const $ = id => document.getElementById(id);
+let unmountWatchParty;
 let login=null, pending=null, version=0, toastTimer, localUrl;
 const labels={planned:'Буду смотреть',watching:'Смотрю',completed:'Просмотрено',on_hold:'Отложено',dropped:'Брошено'};
 function note(text) {
@@ -259,14 +261,21 @@ async function library(){
 }
 async function render(){
   const section=location.hash.slice(1);
-  const current=['library','player','account'].includes(section)?section:'catalog';
+  const current=['library','player','account','watch-party'].includes(section)?section:'catalog';
   try {
     document.activeElement?.blur?.();
     window.Telegram?.WebApp?.hideKeyboard?.();
   } catch { /* ignore */ }
   document.body.classList.toggle('player-route', current==='player');
   version++;
-  document.querySelectorAll('main section').forEach(n=>n.hidden=n.id!==current);
+  document.querySelectorAll('main > section').forEach(n=>n.hidden=n.id!==current);
+  if(current==='watch-party') {
+    unmountWatchParty ??= mountWatchParty($('watch-party'));
+  } else if(unmountWatchParty) {
+    unmountWatchParty();
+    unmountWatchParty=undefined;
+    $('watch-party').replaceChildren();
+  }
   document.querySelectorAll('nav a').forEach(a=>a.setAttribute('aria-current',a.hash==='#'+current?'page':'false'));
   if(current==='player')enterPlayer();else pausePlayer();
   try{if(current==='catalog')await catalog();if(current==='library')await library();if(current==='account')await accountStats();}catch(e){note(e.message);}
