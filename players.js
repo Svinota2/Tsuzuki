@@ -4,6 +4,7 @@
 //  своя ссылка (HLS/MP4). Управление как в приложении:
 //  ±10 секунд, пропуск опенинга, качество, скорость.
 // ============================================================
+import { attachSeekGestures } from './gestures.js';
 import {
   searchReleases, releaseTitle, releaseYear, releaseEpisodes,
   episodeLabel, episodeQualities, episodeOpening,
@@ -11,6 +12,9 @@ import {
 
 const $ = (id) => document.getElementById(id);
 let player = null;
+let idleMarkup = null;
+let currentObjectUrl = null;
+let playbackKey = 0;
 let hls = null;
 let initialized = false;
 let activeSource = 'anilibria';
@@ -27,13 +31,49 @@ let expectedEpisodes = 0;
 let fallbackVisible = false;
 let qualitySwitching = false;
 let playerToolsTimer = null;
-let lastVideoTap = 0;
-let lastVideoTapX = 0;
-let lastVideoTapY = 0;
+let detachGestures;
+let savePosition;
+// Never persist filenames, playback URLs or query strings as storage keys.
+function resumeKey(identity) {
+  let h=2166136261;
+  for (let i=0; i<identity.length; i++) h=Math.imul(h ^ identity.charCodeAt(i),16777619);
+  return 'tsuzuki.resume.v1.' + (h>>>0).toString(36);
+}
+function trackMedia(art, identity, key) {
+  const storageKey=resumeKey(identity);
+  let restored=false, lastWrite=0;
+  const save=()=>{
+    const video=art.video;
+    if (!restored || !video?.readyState || !Number.isFinite(video.duration) || video.duration<=0) return;
+    try {
+      if (video.ended || video.currentTime >= video.duration-.5) localStorage.removeItem(storageKey);
+      else if (video.currentTime > .1) localStorage.setItem(storageKey, String(video.currentTime));
+      else if (video.seeking) localStorage.removeItem(storageKey);
+      lastWrite=Date.now();
+    } catch { /* private mode */ }
+  };
+  savePosition=save;
+  art.on('video:loadedmetadata',()=>{
+    if(restored || key!==playbackKey) return;
+    restored=true;
+    try {
+      const seconds=Number(localStorage.getItem(storageKey));
+      if(seconds>0 && seconds<art.video.duration-.5) art.video.currentTime=seconds;
+    } catch { /* storage is optional */ }
+  });
+  for (const name of ['pause','seeked','ended','timeupdate']) art.on('video:'+name,()=>{
+    if (key===playbackKey && (name!=='timeupdate' || Date.now()-lastWrite>=3000)) save();
+  });
+}
+window.addEventListener('pagehide',()=>savePosition?.());
 let kodikTokenCandidates = null;
 let kodikTokenAt = 0;
 let kodikWorkingToken = '';
 let lastKodikQuery = '';
+let lastKodikId = 0;
+let kodikRevision = 0;
+let aniRevision = 0;
+let releaseRevision = 0;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -54,11 +94,35 @@ function setStatus(text) {
 }
 
 function destroyPlayer() {
+  savePosition?.();
+  savePosition=null;
+  detachGestures?.();
+  detachGestures=null;
+  ++playbackKey;
   hidePlayerTools();
   if (hls) { try { hls.destroy(); } catch { /* ignore */ } hls = null; }
   if (player) { try { player.destroy(false); } catch { /* ignore */ } player = null; }
   const holder = $('video');
   if (holder) holder.replaceChildren();
+  if (currentObjectUrl) {
+    URL.revokeObjectURL(currentObjectUrl);
+    currentObjectUrl = null;
+  }
+}
+
+function restoreIdle() {
+  const idle = idleMarkup?.cloneNode(true);
+  if (!idle) return;
+  $('video').replaceChildren(idle);
+  $('player-tools').hidden = true;
+  $('player-skip').hidden = true;
+  const messages = {
+    file: 'Выбери видео на этом устройстве. Оно не загружается на сервер.',
+    link: 'Вставь HTTPS-ссылку на видеопоток HLS или MP4.',
+    anilibria: 'Найди тайтл ниже и выбери серию.',
+  };
+  idle.querySelector('p').textContent = messages[activeSource] || messages.anilibria;
+  idle.querySelector('button').hidden = activeSource !== 'anilibria';
 }
 
 function attachHls(video, src, art) {
@@ -69,7 +133,7 @@ function attachHls(video, src, art) {
     instance.loadSource(src);
     instance.attachMedia(video);
     instance.on(Hls.Events.ERROR, (_event, data) => {
-      if (!data || !data.fatal) return;
+      if (hls !== instance || !data || !data.fatal) return;
       if (hls === instance) { try { instance.destroy(); } catch { /* ignore */ } hls = null; }
       setStatus('Поток не открылся: ' + (data.details || 'HLS error'));
       if (activeSource === 'anilibria' && !qualitySwitching) handlePlaybackError();
@@ -107,45 +171,27 @@ function seekPlayerBy(delta) {
   showPlayerTools();
 }
 
-function bindPlayerGestures() {
-  const stage = $('player-stage');
-  if (!stage || stage.dataset.tapBound) return;
-  stage.dataset.tapBound = '1';
-  stage.addEventListener('pointermove', showPlayerTools, { passive: true });
-  stage.addEventListener('touchstart', showPlayerTools, { passive: true });
-  stage.addEventListener('dblclick', (event) => {
-    if (event.target.closest('.art-control, .site-player-tools, button, select, input')) return;
-    const rect = stage.getBoundingClientRect();
-    const ratio = (event.clientX - rect.left) / Math.max(1, rect.width);
-    if (ratio < 0.35) seekPlayerBy(-10);
-    else if (ratio > 0.65) seekPlayerBy(10);
-    else if (player) { if (player.paused) player.play()?.catch(() => {}); else player.pause(); }
+function bindPlayerGestures(art) {
+  const stage=$('player-stage');
+  if (!stage.dataset.tapBound) {
+    stage.dataset.tapBound='1';
+    stage.addEventListener('pointermove', showPlayerTools, { passive:true });
+  }
+  detachGestures = attachSeekGestures($('video'), {
+    host:art.video.closest('.art-video-player') || $('video'),
+    enabled:()=>player===art && activeSource!=='kodik' && !!art.video.readyState,
+    getTime:()=>art.video.currentTime,
+    setTime:value=>{art.video.currentTime=value;showPlayerTools();},
+    toggle:()=>{if(art.video.paused) art.video.play().catch(()=>{}); else art.video.pause();},
+    touchSingle:()=>{art.controls.show=!art.controls.show;showPlayerTools();}
   });
-  stage.addEventListener('touchend', (event) => {
-    if (!event.changedTouches?.length) return;
-    if (event.target.closest('.art-control, .site-player-tools, button, select, input')) return;
-    const touch = event.changedTouches[0];
-    const now = Date.now();
-    if (now - lastVideoTap < 360 &&
-        Math.abs(touch.clientX - lastVideoTapX) < 64 &&
-        Math.abs(touch.clientY - lastVideoTapY) < 64) {
-      event.preventDefault();
-      event.stopPropagation();
-      const rect = stage.getBoundingClientRect();
-      const ratio = (touch.clientX - rect.left) / Math.max(1, rect.width);
-      if (ratio < 0.35) seekPlayerBy(-10);
-      else if (ratio > 0.65) seekPlayerBy(10);
-      else if (player) { if (player.paused) player.play()?.catch(() => {}); else player.pause(); }
-    }
-    lastVideoTap = now;
-    lastVideoTapX = touch.clientX;
-    lastVideoTapY = touch.clientY;
-  }, { passive: false });
 }
 
-function playUrl(url, type) {
+function playUrl(url, type, identity) {
   showStage('video');
   destroyPlayer();
+  if (url.startsWith('blob:')) currentObjectUrl = url;
+  const key = ++playbackKey;
   const holder = $('video');
   if (!holder) return;
   if (!window.Artplayer) { setStatus('Плеер не загрузился: ArtPlayer.'); return; }
@@ -160,7 +206,7 @@ function playUrl(url, type) {
       type: isHls ? 'm3u8' : 'mp4',
       autoplay: false,
       playsinline: true,
-      theme: '#ff6b5f',
+      theme: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#74e3ca',
       setting: true,
       playbackRate: true,
       aspectRatio: true,
@@ -174,15 +220,21 @@ function playUrl(url, type) {
       quality: qualityList,
       customType: { m3u8: (video, src, art) => attachHls(video, src, art) },
     });
+    trackMedia(player,identity || 'ani:'+currentRelease?.id+':'+(currentEpisode?.id || currentEpisode?.ordinal || url),key);
     player.on('video:timeupdate', updateSkipButton);
+    player.on('video:seeked', updateSkipButton);
     player.on('video:loadedmetadata', () => {
+      if(key!==playbackKey) return;
       qualitySwitching = false;
       updateSkipButton();
     });
     player.on('video:error', () => {
-      if (activeSource === 'anilibria' && !qualitySwitching) handlePlaybackError();
+      if (key !== playbackKey) return;
+      if (activeSource === 'anilibria') handlePlaybackError();
+      else setStatus('Это видео не открылось. Проверь ссылку, формат и поддержку кодека браузером.');
     });
-    bindPlayerGestures();
+    $('player-tools').hidden = false;
+    bindPlayerGestures(player);
     showPlayerTools();
   } catch (error) {
     setStatus('Не удалось открыть плеер: ' + (error?.message || error));
@@ -194,24 +246,40 @@ function showStage(kind) {
   if (video) video.style.display = kind === 'video' ? '' : 'none';
   const kodikHost = $('kodik-host');
   if (kodikHost) kodikHost.hidden = kind !== 'kodik';
+  $('player-stage')?.classList.toggle('kodik-stage', kind === 'kodik');
 }
 
 function clearKodik() {
   const host = $('kodik-host');
-  if (host) host.replaceChildren();
+  if (host) host.replaceChildren(el('div', 'Найди тайтл ниже или вставь ссылку на Kodik.', 'kodik-empty'));
 }
 
 function setSource(name) {
+  if (activeSource !== name) {
+    ++kodikRevision;
+    ++aniRevision;
+    ++releaseRevision;
+    ++playbackKey;
+    destroyPlayer();
+    setStatus('');
+    activeSource = name;
+    opening=null;
+    qualities=[];
+    currentEpisode=null;
+    qualitySwitching=false;
+    restoreIdle();
+  }
   activeSource = name;
   document.querySelectorAll('.source').forEach((button) => {
     const active = button.dataset.source === name;
     button.classList.toggle('active', active);
     button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
   });
   document.querySelectorAll('.source-panel').forEach((panel) => {
     panel.hidden = panel.id !== 'panel-' + name;
   });
-  if (name !== 'kodik') clearKodik();
+  if (name !== 'kodik' || !$('kodik-host')?.childElementCount) clearKodik();
   if (name === 'kodik' && player) player.pause();
   showStage(name === 'kodik' ? 'kodik' : 'video');
   if (name !== 'anilibria') {
@@ -226,7 +294,7 @@ function updateSkipButton() {
   if (!button) return;
   if (!opening || !player) { button.hidden = true; return; }
   const time = Number(player.currentTime) || 0;
-  button.hidden = !(time >= Math.max(0, opening.start - 5) && time <= opening.stop);
+  button.hidden = !(opening.start >= 0 && time >= opening.start && time < opening.stop);
 }
 
 function hideFallback() {
@@ -301,7 +369,7 @@ async function kodikSearchRequest(token, title, timeout = 7000, shikimoriId = 0)
   return Array.isArray(data?.results) ? data.results : [];
 }
 
-async function searchKodik(title) {
+async function searchKodik(title, shikimoriId) {
   const value = String(title || currentQuery || currentOriginal || '').trim();
   if (!value) throw new Error('нет названия для поиска');
   const tokens = await loadKodikTokens();
@@ -309,10 +377,10 @@ async function searchKodik(title) {
     ? [kodikWorkingToken, ...tokens.filter((token) => token !== kodikWorkingToken)]
     : tokens;
   const attempts = await Promise.all(ordered.slice(0, 4).map(async (token) => {
-    try { return { token, results: await kodikSearchRequest(token, value, 7000, currentShikimoriId) }; }
+    try { return { token, results: await kodikSearchRequest(token, value, 7000, shikimoriId) }; }
     catch { return null; }
   }));
-  const hit = attempts.find(Boolean);
+  const hit = attempts.find(attempt => attempt?.results?.length) || attempts.find(Boolean);
   if (hit) {
     kodikWorkingToken = hit.token;
     return hit.results;
@@ -321,7 +389,7 @@ async function searchKodik(title) {
   throw new Error('Kodik не ответил — попробуй ещё раз');
 }
 
-function renderKodikResults(results, title) {
+function renderKodikResults(results, title, shikimoriId) {
   const host = $('kodik-results');
   if (!host) return;
   host.hidden = false;
@@ -329,10 +397,17 @@ function renderKodikResults(results, title) {
   const card = el('div', null, 'fallback-card');
   card.append(
     el('strong', 'Kodik — выбери озвучку'),
-    el('p', 'Нажми озвучку, затем выбери серию в плеере Kodik. Внутри iframe есть реклама; без рекламы Kodik играет в приложении Tsuzuki.', 'hint')
+    el('p', 'Выбери озвучку здесь, а серию — в самом плеере Kodik.', 'hint')
   );
   const list = el('div', null, 'kodik-results');
-  for (const result of results.slice(0, 12)) {
+  const filter = el('input', null, 'kodik-filter');
+  filter.type = 'search';
+  filter.placeholder = 'Фильтр по озвучке';
+  filter.setAttribute('aria-label', 'Фильтр по озвучке');
+  const empty = el('p', 'Озвучки по этому фильтру не найдены.', 'hint');
+  empty.hidden = true;
+  if (results.length > 1) card.append(filter);
+  for (const result of results) {
     const row = el('div', null, 'kodik-result-row');
     const button = el('button', null, 'kodik-result');
     button.type = 'button';
@@ -346,33 +421,48 @@ function renderKodikResults(results, title) {
       el('span', meta.join(' · ') || 'Kodik', 'kodik-result-meta')
     );
     const linkValue = String(result.link || '');
-    const link = linkValue.startsWith('//') ? 'https:' + linkValue : linkValue;
+    const link = validKodikUrl(linkValue.startsWith('//') ? 'https:' + linkValue : linkValue);
+    if (!link) continue;
+    row.dataset.voice = String(result.translation?.title || label).toLowerCase();
     button.onclick = () => {
-      if (!link) { setStatus('У этой озвучки нет ссылки на плеер.'); return; }
-      setSource('kodik');
-      openKodik(link);
+      openKodik(link.href, result.translation?.title || label);
       $('kodik-host')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
     const external = el('a', '↗', 'kodik-result-open');
-    external.href = link;
+    external.href = link.href;
     external.target = '_blank';
     external.rel = 'noopener noreferrer';
     external.title = 'Открыть Kodik в новой вкладке';
+    external.setAttribute('aria-label', 'Открыть в новой вкладке: ' + (result.translation?.title || label));
     row.append(button, external);
     list.append(row);
   }
-  card.append(list);
+  if (!list.childElementCount) {
+    host.replaceChildren(el('p', 'Не найдено доступной ссылки на Kodik.', 'hint'));
+    setStatus('Можно вставить ссылку вручную.');
+    return;
+  }
+  filter.addEventListener('input', () => {
+    const query = filter.value.trim().toLowerCase();
+    let count = 0;
+    for (const row of list.children) {
+      row.hidden = !row.dataset.voice.includes(query);
+      if (!row.hidden) count++;
+    }
+    empty.hidden = count > 0;
+  });
+  card.append(list, empty);
   const retry = el('button', 'Повторить поиск', 'fallback-button ghost');
   retry.type = 'button';
-  retry.onclick = () => findOnKodik(title);
+  retry.onclick = () => findOnKodik(title, shikimoriId);
   card.append(retry);
   host.append(card);
   lastKodikQuery = String(title || currentQuery || '').trim();
-  setStatus('Kodik: найдено вариантов — ' + results.length + '. Выбери озвучку и серию.');
-  host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  lastKodikId = shikimoriId;
+  setStatus('Kodik: найдено озвучек — ' + list.childElementCount + '.');
 }
 
-async function findOnKodik(title) {
+async function findOnKodik(title, shikimoriId = currentShikimoriId) {
   const query = String(title || currentQuery || currentOriginal || '').trim();
   const host = $('kodik-results');
   if (!query) {
@@ -384,24 +474,30 @@ async function findOnKodik(title) {
     return;
   }
   setSource('kodik');
+  const revision = ++kodikRevision;
+  lastKodikQuery = '';
+  clearKodik();
+  const search = $('kodik-search');
+  if (search) search.elements.q.value = query;
   updateKodikHelp(query);
   if (host) {
     host.hidden = false;
     host.replaceChildren(el('p', 'Ищу на Kodik…', 'hint'));
-    host.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   setStatus('Ищу на Kodik…');
   try {
-    const results = await searchKodik(query);
+    const results = await searchKodik(query, shikimoriId);
+    if (revision !== kodikRevision || activeSource !== 'kodik') return;
     if (!results.length) {
       if (host) {
-        host.replaceChildren(el('p', 'Kodik ничего не нашёл. Вставь прямую ссылку на плеер в поле выше.', 'hint'));
+        host.replaceChildren(el('p', 'Kodik ничего не нашёл. Вставь прямую ссылку на плеер вручную ниже.', 'hint'));
       }
       setStatus('Kodik ничего не нашёл.');
       return;
     }
-    renderKodikResults(results, query);
+    renderKodikResults(results, query, shikimoriId);
   } catch (error) {
+    if (revision !== kodikRevision || activeSource !== 'kodik') return;
     if (host) {
       host.replaceChildren(el('p', 'Kodik не ответил: ' + (error?.message || 'ошибка') + '. Вставь прямую ссылку вручную.', 'hint'));
     }
@@ -519,12 +615,20 @@ function renderReleases(list) {
 }
 
 async function loadRelease(release) {
+  if (activeSource !== 'anilibria') return;
+  const revision = ++releaseRevision;
   currentRelease = release;
   currentEpisode = null;
+  ++playbackKey;
+  destroyPlayer();
+  restoreIdle();
+  $('anilibria-episodes')?.replaceChildren();
   hideFallback();
   setStatus('Загружаю серии «' + releaseTitle(release) + '»…');
   try {
-    episodes = await releaseEpisodes(release.id);
+    const next = await releaseEpisodes(release.id);
+    if (revision !== releaseRevision || activeSource !== 'anilibria') return;
+    episodes = next;
     renderEpisodes(episodes);
     if (!episodes.length) {
       setStatus(`${releaseTitle(release)} · у релиза нет серий.`);
@@ -533,6 +637,7 @@ async function loadRelease(release) {
     }
     setStatus(`${releaseTitle(release)} · ${episodes.length} сер.`);
   } catch (error) {
+    if (revision !== releaseRevision || activeSource !== 'anilibria') return;
     setStatus(error.message || 'Не удалось загрузить серии.');
     showFallback('Не удалось получить серии из AniLibria. Попробуй Kodik.', currentQuery);
   }
@@ -543,6 +648,8 @@ function normalizeTitle(value) {
 }
 
 async function searchAnilibria(query, alternate = '', shikimoriId = 0) {
+  const revision = ++aniRevision;
+  ++releaseRevision;
   const text = String(query || '').trim();
   currentQuery = text;
   currentOriginal = String(alternate || '').trim();
@@ -551,9 +658,13 @@ async function searchAnilibria(query, alternate = '', shikimoriId = 0) {
   hideFallback();
   currentRelease = null;
   currentEpisode = null;
+  ++playbackKey;
+  destroyPlayer();
+  restoreIdle();
   setStatus('Ищу в AniLibria…');
   const episodesHost = $('anilibria-episodes');
   if (episodesHost) episodesHost.replaceChildren();
+  $('anilibria-releases')?.replaceChildren();
   try {
     const wantedTitles = [text, currentOriginal]
       .filter(Boolean)
@@ -565,6 +676,7 @@ async function searchAnilibria(query, alternate = '', shikimoriId = 0) {
     const seen = new Set();
     for (const value of queries) {
       const rows = await searchReleases(value);
+      if (revision !== aniRevision || activeSource !== 'anilibria') return;
       for (const release of rows) {
         if (release && !seen.has(release.id)) { seen.add(release.id); releases.push(release); }
       }
@@ -605,6 +717,7 @@ async function searchAnilibria(query, alternate = '', shikimoriId = 0) {
     }
     await loadRelease(best);
   } catch (error) {
+    if (revision !== aniRevision || activeSource !== 'anilibria') return;
     setStatus(error.message || 'AniLibria недоступна.');
     showFallback('AniLibria не ответила. Можно попробовать Kodik.', text);
   }
@@ -619,38 +732,47 @@ function validateHttps(value) {
   }
 }
 
-function openKodik(value) {
+function validKodikUrl(value) {
   const url = validateHttps(value);
+  return url && !url.username && !url.password && /(^|\.)(kodikplayer\.com|kodik\.info|kodik\.biz)$/i.test(url.hostname) ? url : null;
+}
+
+function openKodik(value, voice = '') {
+  const url = validKodikUrl(value);
   const host = $('kodik-host');
   if (!url || !host) { setStatus('Нужна HTTPS-ссылка на плеер Kodik.'); return; }
-  if (!/(^|\.)(kodikplayer\.com|kodik\.info|kodik\.biz)$/i.test(url.hostname)) {
-    setStatus('Это не ссылка Kodik. Нужен адрес вида https://kodikplayer.com/…');
-    return;
-  }
-  clearKodik();
+  setSource('kodik');
+  ++kodikRevision;
+  host.replaceChildren();
   const frame = document.createElement('iframe');
   frame.src = url.href;
+  frame.title = voice ? 'Плеер Kodik: ' + voice : 'Плеер Kodik';
   frame.allowFullscreen = true;
   frame.setAttribute('allow', 'autoplay; fullscreen; encrypted-media; picture-in-picture');
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  host.append(frame);
+  const toolbar = el('div', null, 'kodik-toolbar');
+  toolbar.append(el('strong', voice || 'Kodik'));
   const openExternal = document.createElement('a');
   openExternal.href = url.href;
   openExternal.target = '_blank';
   openExternal.rel = 'noopener noreferrer';
   openExternal.className = 'kodik-open-external';
-  openExternal.textContent = 'Если чёрный экран — открыть этот плеер в новой вкладке ↗';
-  host.append(openExternal);
-  setStatus('Kodik открыт как есть — выбери серию. Без рекламы Kodik играет в приложении Tsuzuki.');
+  openExternal.textContent = 'Открыть в новой вкладке ↗';
+  toolbar.append(openExternal);
+  host.append(toolbar, frame);
+  setStatus('Серией и перемоткой управляет Kodik. Двойной тап Tsuzuki доступен для своего видео и AniLibria.');
   showStage('kodik');
 }
 
 export function openPlayer(title, original = '', episodeCount = 0, shikimoriId = 0) {
-  expectedEpisodes = Number(episodeCount) || 0;
-  currentShikimoriId = Number(shikimoriId) || 0;
+  initPlayer();
   location.hash = 'player';
   setSource('anilibria');
-  initPlayer();
+  ++playbackKey;
+  destroyPlayer();
+  restoreIdle();
+  expectedEpisodes = Number(episodeCount) || 0;
+  currentShikimoriId = Number(shikimoriId) || 0;
   const form = $('anilibria-search');
   if (form && form.elements.q) form.elements.q.value = title || '';
   if (title) searchAnilibria(title, original, currentShikimoriId);
@@ -662,7 +784,16 @@ export function enterPlayer() {
 }
 
 export function pausePlayer() {
+  detachGestures?.reset();
   if (player) player.pause();
+  ++kodikRevision;
+  ++aniRevision;
+  ++releaseRevision;
+  if (activeSource === 'kodik') {
+    clearKodik();
+    if (!lastKodikQuery) $('kodik-results').hidden = true;
+    setStatus('');
+  }
 }
 
 export function initPlayer() {
@@ -673,10 +804,24 @@ export function initPlayer() {
       setSource(button.dataset.source);
       if (button.dataset.source === 'kodik') {
         const title = currentQuery || releaseTitle(currentRelease) || currentOriginal;
-        if (title && title !== lastKodikQuery) findOnKodik(title);
+        if (title && (title !== lastKodikQuery || currentShikimoriId !== lastKodikId)) findOnKodik(title);
         else updateKodikHelp(title);
       }
     });
+  });
+  const tabs = [...document.querySelectorAll('.source')];
+  $('tab-anilibria')?.parentElement?.addEventListener('keydown', (event) => {
+    const index = tabs.indexOf(event.target);
+    if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].click();
+    tabs[next].focus();
+  });
+  $('kodik-search')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    findOnKodik(event.currentTarget.elements.q.value, 0);
   });
   const search = $('anilibria-search');
   if (search) {
@@ -687,9 +832,11 @@ export function initPlayer() {
       searchAnilibria(search.elements.q.value);
     });
   }
-  const idleSearch = $('player-idle-search');
-  if (idleSearch) {
-    idleSearch.addEventListener('click', () => {
+  idleMarkup = $('player-idle')?.cloneNode(true);
+  const idleContainer = $('video');
+  if (idleContainer) {
+    idleContainer.addEventListener('click', (event) => {
+      if (!event.target.closest('#player-idle-search')) return;
       setSource('anilibria');
       search?.elements.q?.focus();
       search?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -700,10 +847,14 @@ export function initPlayer() {
     seekHost.addEventListener('click', (event) => {
       const seek = event.target.closest('[data-seek]');
       if (seek && player) {
-        player.currentTime = Math.max(0, (Number(player.currentTime) || 0) + Number(seek.dataset.seek));
+        seekPlayerBy(Number(seek.dataset.seek));
         return;
       }
-      if (event.target.closest('[data-skip]') && opening && player) player.currentTime = opening.stop;
+      if (event.target.closest('[data-skip]') && opening && player &&
+          player.currentTime >= opening.start && player.currentTime < opening.stop) {
+        $('player-skip').hidden = true;
+        player.currentTime = opening.stop;
+      }
     });
   }
   const kodik = $('kodik-form');
@@ -732,9 +883,10 @@ export function initPlayer() {
     local.addEventListener('change', (event) => {
       const file = event.target.files && event.target.files[0];
       if (!file) return;
+      local.value = ''; // Picking the same file again must produce a change.
       setSource('file');
       setStatus('Открыт локальный файл: ' + file.name);
-      playUrl(URL.createObjectURL(file), '');
+      playUrl(URL.createObjectURL(file), '', 'file:'+file.name+':'+file.size+':'+file.lastModified);
     });
   }
   const stream = $('stream');
@@ -745,7 +897,7 @@ export function initPlayer() {
       if (!url) { setStatus('Введи HTTPS-ссылку на видео.'); return; }
       setSource('link');
       setStatus('Открыта ссылка: ' + url.hostname);
-      playUrl(url.href);
+      playUrl(url.href, '', 'link:'+url.href);
     });
   }
   setSource('anilibria');

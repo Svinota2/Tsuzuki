@@ -199,7 +199,7 @@ function el(tag,text,cls){
   const n=document.createElement(tag); if(text)n.textContent=text; if(cls)n.className=cls; return n;
 }
 function button(label,act,cls){
-  const b=el('button',label,cls);
+  const b=el('button',label,cls); b.type='button';
   b.onclick=async()=>{b.disabled=true;try{await act();}catch(e){note(e.message);}finally{b.disabled=false;}};
   return b;
 }
@@ -212,15 +212,15 @@ async function catalog(){
     $('catalog-state').textContent=rows.length?'':'По этому запросу ничего не найдено.';
     if(rows.length && !$('search').elements.q.value.trim()){
       const a=rows[0], feature=el('article',null,'feature');
-      const art=el('img');art.src=a.poster;art.alt='';feature.append(art);
+      if(a.poster){const art=el('img');art.src=a.poster;art.alt='';feature.append(art);}
       const copy=el('div',null,'feature-copy');
-      copy.append(el('small',[a.year,...a.genres.slice(0,2)].filter(Boolean).join('  ·  ')),el('h2',a.title));
+      copy.append(el('small',[a.year,...(Array.isArray(a.genres)?a.genres.slice(0,2):[])].filter(Boolean).join('  ·  ')),el('h2',a.title));
       if(a.original!==a.title)copy.append(el('p',a.original));
+      copy.append(button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes,a.id),'watch-primary'));
       copy.append(button('Добавить в библиотеку',async()=>{
         if(!login){pending=a;location.hash='account';return;}
         await api('library','POST',a);note('Тайтл в библиотеке');
       },'add'));
-      copy.append(button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes,a.id)));
       feature.append(copy);$('titles').append(feature,el('h2','Популярные тайтлы','shelf-title'));
     }
     for(const a of rows){
@@ -228,10 +228,10 @@ async function catalog(){
       const poster=el(a.poster?'img':'div',null,'poster');
       if(a.poster){poster.src=a.poster;poster.alt='';poster.loading='lazy';}
       const meta=[a.year,a.episodes ? a.episodes+' сер.' : '',Number(a.score)>0?'★ '+a.score:''].filter(Boolean).join(' · ');
-      card.append(poster,el('strong',a.title),el('small',meta),button('В библиотеку',async()=>{
+      card.append(poster,el('strong',a.title),el('small',meta),button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes,a.id),'watch-primary'),button('В библиотеку',async()=>{
         if(!login){pending=a;location.hash='account';note('Войдите, чтобы сохранить тайтл');return;}
         await api('library','POST',a);note('Тайтл в библиотеке');
-      },'add'),button('Смотреть',()=>openPlayer(a.title,a.original,a.episodes,a.id)));
+      },'add'));
       $('titles').append(card);
     }
   }catch(e){if(rev===version)$('catalog-state').textContent=e.message;}
@@ -259,15 +259,18 @@ async function library(){
     row.append(el('h2',a.title),controls);root.append(row);
   }
 }
+const catalogAnchors=new Set(['anime-search','manga','download','telegram','features']);
+let lastRoute='';
 async function render(){
   const section=location.hash.slice(1);
   const current=['library','player','account','watch-party'].includes(section)?section:'catalog';
-  try {
-    document.activeElement?.blur?.();
-    window.Telegram?.WebApp?.hideKeyboard?.();
-  } catch { /* ignore */ }
+  const routeChanged=current!==lastRoute;
+  const jump=catalogAnchors.has(section)?$(section):null;
+  if(routeChanged){
+    try { window.Telegram?.WebApp?.hideKeyboard?.(); } catch { /* ignore */ }
+  }
   document.body.classList.toggle('player-route', current==='player');
-  version++;
+  if(routeChanged)version++;
   document.querySelectorAll('main > section').forEach(n=>n.hidden=n.id!==current);
   if(current==='watch-party') {
     unmountWatchParty ??= mountWatchParty($('watch-party'));
@@ -276,9 +279,21 @@ async function render(){
     unmountWatchParty=undefined;
     $('watch-party').replaceChildren();
   }
-  document.querySelectorAll('nav a').forEach(a=>a.setAttribute('aria-current',a.hash==='#'+current?'page':'false'));
+  document.querySelectorAll('.topnav a,.bottomnav a').forEach(a=>a.setAttribute('aria-current',a.hash==='#'+(section==='manga'?'manga':current)?'page':'false'));
+  lastRoute=current;
+  if(jump){
+    jump.scrollIntoView({block:'start'});
+    if(section==='anime-search')$('search').elements.q.focus({preventScroll:true});
+  }else if(routeChanged){
+    window.scrollTo(0,0);
+    const heading=$(current).querySelector('h1,h2');
+    if(heading&&document.activeElement?.closest('a')){
+      heading.tabIndex=-1;
+      heading.focus({preventScroll:true});
+    }
+  }
   if(current==='player')enterPlayer();else pausePlayer();
-  try{if(current==='catalog')await catalog();if(current==='library')await library();if(current==='account')await accountStats();}catch(e){note(e.message);}
+  try{if(current==='catalog'&&routeChanged)await catalog();if(current==='library')await library();if(current==='account')await accountStats();}catch(e){note(e.message);}
 }
 $('logout').onclick=async()=>{try{await api('logout','POST',{});pending=null;setUser(null);$('entries').replaceChildren();note('Вы вышли из аккаунта');}catch(e){note(e.message);}};
 const avatarEl=document.querySelector('#logged .avatar');
@@ -289,6 +304,10 @@ if(avatarEl){
 }
 
 bindFriends();
+document.querySelector('.skip-link')?.addEventListener('click',event=>{
+  event.preventDefault();
+  $('main-content').focus();
+});
 $('search').onsubmit=e=>{e.preventDefault();catalog();};
 function accountHint(text) {
   const hint=$('auth-hint');

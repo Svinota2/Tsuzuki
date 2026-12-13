@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#0e1015">
+  <meta name="theme-color" content="#100e18">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="icon" href="./icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./icon.png">
@@ -12,9 +12,13 @@
   <link rel="stylesheet" href="./vendor/artplayer.css">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./watch-party/watch-party.css">
-  <title>Tsuzuki — аниме без рекламы</title>
+  <link rel="stylesheet" href="./redesign.css">
+  <title>Tsuzuki · Каталог и плеер аниме</title>
+  <link rel="stylesheet" href="./atelier.css">
+  <script type="module" src="./appearance.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">К содержимому</a>
   <div class="ambient ambient-one"></div>
   <div class="ambient ambient-two"></div>
 
@@ -32,48 +36,49 @@
       <a href="#account">Аккаунт</a>
     </nav>
     <a class="profile-chip telegram-chip" href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener noreferrer">✈ Telegram <span class="new-badge">NEW</span></a>
+    <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
     <a href="#account" id="profile" class="profile-chip">Войти</a>
   </header>
 
-  <a class="tg-topline" href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener noreferrer">
-    <span class="tg-topline-ico">✈</span>
-    <span><b>Tsuzuki уже в Telegram</b> — каталог, плеер, друзья и библиотека в мессенджере</span>
-    <span class="new-badge">NEW</span>
-    <span class="tg-topline-arrow">→</span>
-  </a>
-
-  <main>
+  <main id="main-content" tabindex="-1">
     <section id="catalog">
-      <div class="hero">
-        <div class="hero-copy">
-          <span class="eyebrow">Твой аниме-трекер</span>
-          <h1>Смотри любимое<br><em>без рекламы.</em></h1>
-          <p class="hero-lead">Каталог Shikimori, AniLibria, Kodik и свои файлы — в одном тихом плеере. Библиотека синхронизируется между ПК, телефоном и ТВ.</p>
+      <div class="cinema-hero">
+        <div class="cinema-copy">
+          <span class="eyebrow"><span class="cinema-dot"></span> АНИМЕ-ТРЕКЕР И ПЛЕЕР</span>
+          <h1>Твоё аниме.<br><em>В твоём темпе.</em></h1>
+          <p>Находи новые тайтлы, сохраняй любимые и смотри в браузере или в приложении.</p>
           <div class="hero-actions">
-            <a class="hero-cta" href="#player">Открыть плеер</a>
-            <a class="hero-cta telegram-cta" href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener noreferrer">✈ Открыть в Telegram <span class="new-badge">NEW</span></a>
-            <a class="hero-link" href="#library">Моя библиотека <span>→</span></a>
+            <a class="hero-cta" href="#anime-search">Найти аниме <span aria-hidden="true">↓</span></a>
+            <a class="cinema-secondary" href="#player">Открыть плеер <span aria-hidden="true">▸</span></a>
           </div>
-          <div class="hero-tags">
-            <span>без рекламы</span>
-            <span>±10 секунд</span>
-            <span>пропуск опенинга</span>
-            <span>облако</span>
-          </div>
+          <div class="cinema-meta"><a href="#download">Скачать</a><span>·</span><a href="#manga">Манга</a><span>·</span><a href="#telegram">Telegram</a></div>
         </div>
-        <div class="hero-art" aria-hidden="true">
-          <div class="hero-orbit orbit-one"></div>
-          <div class="hero-orbit orbit-two"></div>
-          <div class="hero-tile tile-one"><span>◆</span><b>AniLibria</b><small>1080p · HLS</small></div>
-          <div class="hero-tile tile-two"><span>▶</span><b>Свой плеер</b><small>без рекламы</small></div>
-          <div class="hero-glow"></div>
+        <div class="cinema-art" aria-hidden="true">
+          <div class="cinema-orbit cinema-orbit-a"></div><div class="cinema-orbit cinema-orbit-b"></div>
+          <div class="cinema-moon"></div><div class="cinema-spark">✦</div>
+          <div class="cinema-card"><span>Tsuzuki / Web</span><b>▸</b><div class="cinema-progress"></div></div>
         </div>
       </div>
+      <div class="section-head catalog-head" id="anime-search">
+        <div>
+          <span class="eyebrow">Открытие сезона</span>
+          <h2>Каталог</h2>
+        </div>
+        <p>Найди сериал, добавь в библиотеку и запомни, где остановился.</p>
+      </div>
+
+      <form id="search" class="searchbar" role="search">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input type="search" name="q" placeholder="Название аниме" aria-label="Название аниме" autocomplete="off">
+        <button type="submit">Найти</button>
+      </form>
+      <p id="catalog-state" class="status" role="status"></p>
+      <div id="titles" class="grid"></div>
 
       <section class="tg-spot" id="telegram">
         <div class="tg-glow" aria-hidden="true"></div>
         <div class="tg-copy">
-          <span class="eyebrow">Новое в 2.0</span>
+          <span class="eyebrow">Telegram Mini App</span>
           <h2>Tsuzuki уже в Telegram</h2>
           <p>Открывай каталог, плеер, друзей и свою библиотеку прямо в мессенджере. Без установки и лишних переходов.</p>
           <div class="tg-actions">
@@ -118,24 +123,8 @@
 
       <section class="download-strip" id="download">
         <div><span class="eyebrow">Где скачать</span><h2>Одна библиотека — все устройства</h2><p>Windows, Android, Android TV и Linux. Все файлы и контрольные суммы — в последнем релизе.</p></div>
-        <div class="download-actions"><a class="hero-cta" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener">Скачать 2.0.2</a><a class="hero-link" href="https://github.com/Svinota2/Tsuzuki/releases" target="_blank" rel="noopener">Все релизы <span>→</span></a></div>
+        <div class="download-actions"><a class="hero-cta" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener">Скачать последнюю версию</a><a class="hero-link" href="https://github.com/Svinota2/Tsuzuki/releases" target="_blank" rel="noopener">Все релизы <span>→</span></a></div>
       </section>
-
-      <div class="section-head catalog-head">
-        <div>
-          <span class="eyebrow">Открытие сезона</span>
-          <h2>Каталог</h2>
-        </div>
-        <p>Найди сериал, добавь в библиотеку и запомни, где остановился.</p>
-      </div>
-
-      <form id="search" class="searchbar" role="search">
-        <span class="search-icon" aria-hidden="true">⌕</span>
-        <input type="search" name="q" placeholder="Найти аниме — например, «Врата Штейна»" aria-label="Название аниме" autocomplete="off">
-        <button type="submit">Найти</button>
-      </form>
-      <p id="catalog-state" class="status" role="status"></p>
-      <div id="titles" class="grid"></div>
     </section>
 
     <section id="library" hidden>
@@ -155,16 +144,17 @@
           <span class="eyebrow">Источники</span>
           <h1>Плеер</h1>
         </div>
-        <p>Четыре источника — один спокойный просмотр.</p>
+        <p>Выбери источник, затем тайтл, серию или свой файл.</p>
       </div>
 
       <div class="sources" role="tablist" aria-label="Источник видео">
-        <button type="button" class="source active" data-source="anilibria" role="tab" aria-selected="true"><b>◆</b> AniLibria</button>
-        <button type="button" class="source" data-source="kodik" role="tab" aria-selected="false"><b>◍</b> Kodik</button>
-        <button type="button" class="source" data-source="file" role="tab" aria-selected="false"><b>▣</b> Свои файлы</button>
-        <button type="button" class="source" data-source="link" role="tab" aria-selected="false"><b>↗</b> Ссылка</button>
+        <button type="button" class="source active" id="tab-anilibria" data-source="anilibria" role="tab" aria-controls="panel-anilibria" aria-selected="true"><b>◆</b> AniLibria</button>
+        <button type="button" class="source" id="tab-kodik" data-source="kodik" role="tab" aria-controls="panel-kodik" aria-selected="false"><b>◍</b> Kodik</button>
+        <button type="button" class="source" id="tab-file" data-source="file" role="tab" aria-controls="panel-file" aria-selected="false"><b>▣</b> Свои файлы</button>
+        <button type="button" class="source" id="tab-link" data-source="link" role="tab" aria-controls="panel-link" aria-selected="false"><b>↗</b> Ссылка</button>
       </div>
 
+      <a class="player-back" href="#catalog">← Каталог</a>
       <div id="player-stage" class="player-stage">
         <div id="video" class="artplayer-shell">
           <div class="player-idle" id="player-idle">
@@ -184,7 +174,7 @@
       <p id="player-status" class="status" role="status"></p>
       <p class="gesture-hint">Двойной тап по видео: слева −10 с, справа +10 с, по центру — пауза</p>
 
-      <div class="source-panel" id="panel-anilibria">
+      <div class="source-panel" id="panel-anilibria" role="tabpanel" aria-labelledby="tab-anilibria">
         <form id="anilibria-search" class="searchbar compact">
           <span class="search-icon" aria-hidden="true">⌕</span>
           <input name="q" placeholder="Название тайтла на AniLibria" aria-label="Название тайтла" required autocomplete="off">
@@ -196,7 +186,12 @@
         <div id="anilibria-fallback" class="fallback" hidden></div>
       </div>
 
-      <div class="source-panel" id="panel-kodik" hidden>
+      <div class="source-panel" id="panel-kodik" role="tabpanel" aria-labelledby="tab-kodik" hidden>
+        <form id="kodik-search" class="searchbar compact">
+          <span class="search-icon" aria-hidden="true">⌕</span>
+          <input type="search" name="q" placeholder="Название аниме на Kodik" aria-label="Название аниме для Kodik" required autocomplete="off">
+          <button type="submit">Найти</button>
+        </form>
         <div id="kodik-results" class="fallback" hidden></div>
         <details id="kodik-manual" class="kodik-manual">
           <summary>Вставить ссылку на Kodik вручную</summary>
@@ -206,9 +201,9 @@
             <button type="submit">Открыть</button>
           </form>
           <div class="kodik-help">
-            <p>Плеер Kodik открывается как есть — с рекламой. В приложении Tsuzuki тот же Kodik работает без рекламы и с автоподбором токена.</p>
+            <p>Kodik открывается во встроенном окне. Рекламу и выбор серии внутри него контролирует сам источник.</p>
             <div class="fallback-actions">
-              <a class="fallback-button" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener noreferrer">Открыть Tsuzuki ↗</a>
+              <a class="fallback-button" href="https://github.com/Svinota2/Tsuzuki/releases/latest" target="_blank" rel="noopener noreferrer">Скачать приложение ↗</a>
               <button type="button" id="kodik-copy-title" class="fallback-button ghost">Скопировать название</button>
             </div>
             <p class="hint">Внутри Kodik-плеера выбери серию. Если вместо плеера чёрный экран — открой прямую ссылку в новой вкладке.</p>
@@ -216,7 +211,7 @@
         </details>
       </div>
 
-      <div class="source-panel" id="panel-file" hidden>
+      <div class="source-panel" id="panel-file" role="tabpanel" aria-labelledby="tab-file" hidden>
         <label class="file">
           <span>Выбрать видео на устройстве</span>
           <input id="local" type="file" accept="video/*">
@@ -224,7 +219,7 @@
         <p class="hint">Файл не загружается на сервер — воспроизводится локально в браузере.</p>
       </div>
 
-      <div class="source-panel" id="panel-link" hidden>
+      <div class="source-panel" id="panel-link" role="tabpanel" aria-labelledby="tab-link" hidden>
         <form id="stream" class="searchbar compact">
           <span class="search-icon" aria-hidden="true">↗</span>
           <input type="url" required name="url" placeholder="https://… .m3u8 или .mp4" aria-label="Ссылка на видео">
@@ -293,8 +288,8 @@
   <nav class="bottomnav" aria-label="Разделы">
     <a href="#catalog"><i>◆</i><span>Каталог</span></a>
     <a href="#library"><i>▤</i><span>Библиотека</span></a>
-    <a href="#manga"><i>▤</i><span>Манга</span></a>
-    <a href="#player"><i>▶</i><span>Плеер</span></a>
+    <a href="#watch-party"><i aria-hidden="true">♧</i><span>Вместе</span></a>
+    <a href="#player"><i>▸</i><span>Плеер</span></a>
     <a href="#account"><i>◉</i><span>Аккаунт</span></a>
   </nav>
 
@@ -303,6 +298,7 @@
     <nav class="footer-links" aria-label="О проекте">
       <a href="https://t.me/TsuzukiMiniApp_bot?startapp" target="_blank" rel="noopener">Telegram-бот</a>
       <a href="#download">Скачать</a>
+      <a href="#manga">Манга</a>
       <a href="https://github.com/Svinota2/Tsuzuki" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/Svinota2/Tsuzuki/releases" target="_blank" rel="noopener">Релизы</a>
       <a href="https://t.me/TsuzukiAnime" target="_blank" rel="noopener">Канал</a>

@@ -1,0 +1,83 @@
+/* Shared visual direction with the Tsuzuki desktop and Android redesign. */
+:root {
+  --bg: #100e18; --bg-soft: #171322; --panel: #1b1629; --panel-raised: #241d33;
+  --text: #f7f3ff; --muted: #beb5cc; --faint: #a298b1;
+  --accent: #c9abff; --accent-strong: #a88af5; --accent-soft: #b692ff24;
+}
+body { background: radial-gradient(ellipse at 75% -15%, #322049 0, transparent 47rem), var(--bg); }
+.ambient-one { background: #8653cf32; }
+.topbar { background: linear-gradient(180deg, #100e18fa, #100e18c7); }
+.topnav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+.skip-link { position: fixed; top: 8px; left: 10px; z-index: 80; transform: translateY(-160%); color: #140c25; background: var(--accent); padding: 9px 14px; border-radius: 8px; }
+.skip-link:focus { transform: none; }
+:where(a, button, input, select, summary):focus-visible { outline: 2px solid #e4d1ff; outline-offset: 3px; }
+:where(#anime-search, #manga, #download, #telegram) { scroll-margin-block-start: 104px; }
+.cinema-hero { position: relative; isolation: isolate; overflow: hidden; min-height: 350px; display: grid; align-items: center; border: 1px solid #d5bcff30; border-radius: 26px; background: linear-gradient(119deg,#221932,#171326 52%,#231d38); box-shadow: var(--shadow); }
+.cinema-copy { position: relative; z-index: 1; padding: clamp(24px, 5vw, 64px); }
+.cinema-copy .eyebrow { margin-bottom: 15px; }
+.cinema-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: #e4d1ff; box-shadow: 0 0 13px #d8baff; }
+.cinema-copy h1 { margin: 0 0 13px; font-size: clamp(44px, 6vw, 78px); line-height: .96; letter-spacing: -.075em; }
+.cinema-copy h1 em { color: var(--accent); font-style: normal; }
+.cinema-copy p { margin: 0 0 22px; color: var(--muted); font-size: clamp(14px,1.7vw,17px); max-width: 35ch; }
+.cinema-copy .hero-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 0; }
+.hero-cta, .searchbar > button, .source.active { color: #180e28; }
+.cinema-copy .hero-cta { display: inline-flex; gap: 13px; padding: 10px 15px; align-items: center; min-height: 44px; border-radius: 12px; box-shadow: none; font-size: 13px; }
+.cinema-secondary { display: inline-flex; align-items: center; gap: 11px; padding: 10px 13px; border: 1px solid #d5bcff45; border-radius: 12px; min-height: 44px; font-weight: 680; font-size: 13px; background: #100e1840; }
+.cinema-secondary:hover { background: var(--accent-soft); }
+.cinema-meta { display: flex; align-items: center; gap: 10px; margin-top: 15px; color: var(--muted); font-size: 13px; }
+.cinema-meta a { display: inline-flex; align-items: center; min-height: 32px; }
+.cinema-meta a:hover, .footer a:hover { color: var(--accent); text-decoration: underline; }
+.cinema-art { position: absolute; inset: 0 0 0 45%; pointer-events: none; background: radial-gradient(ellipse at 56% 61%, #875bcd64, transparent 58%); }
+.cinema-moon { position: absolute; width: min(33vw, 355px); aspect-ratio: 1; border-radius: 50%; right: 12%; top: -10%; background: radial-gradient(circle at 35% 76%, #edc9ff, #a97fd5 22%, #684896 46%, #261937 74%); box-shadow: 0 0 60px #a16df867; }
+.cinema-orbit { position: absolute; width: 90%; height: 52%; top: 26%; right: 0; border-radius: 50%; border: 1px solid #d6bdff70; transform: rotate(-31deg); z-index: 1; }
+.cinema-orbit-b { transform: rotate(28deg); opacity: .43; }
+.cinema-spark { position: absolute; top: 18%; left: 19%; color: #eee2ff; font-size: 27px; text-shadow: 0 0 14px #edc6ff; }
+.cinema-card { position: absolute; z-index: 2; right: 12%; bottom: 12%; width: min(31vw,300px); height: 49%; display: grid; grid-template-rows: auto 1fr auto; padding: 15px; color: #f7edff; background: linear-gradient(140deg,#36244aec,#171324f2); border: 1px solid #d5bcff53; border-radius: 19px; box-shadow: 0 22px 45px #100b22a8; transform: rotate(-7deg); }
+.cinema-card span { font-size: 11px; letter-spacing: .11em; }
+.cinema-card b { place-self: center; display: grid; width: 47px; height: 47px; place-content: center; padding-left: 3px; border-radius: 50%; background: #cfb3ff; color: #251b36; }
+.cinema-progress { height: 4px; border-radius: 10px; background: linear-gradient(90deg, #d6bcff 44%, #ffffff28 44%); }
+.catalog-head { margin: 31px 0 13px; }
+#titles:not(:empty) { margin-bottom: 36px; }
+.feature { min-height: 280px; background-color: var(--panel); }
+.feature-copy .watch-primary,.card .watch-primary { background: var(--accent); color: #1a102a; border-color: transparent; }
+.card .add,.feature-copy .add { background: var(--accent-soft); color: var(--accent); border-color: #c9abff46; }
+#player .section-head { margin-bottom: 16px; }
+.player-back { display: none; }
+.player-stage, .source-panel { max-width: 1050px; }
+#player-stage.kodik-stage { max-height: none; min-height: 0; }
+#kodik-host iframe { max-height: 69dvh; }
+.kodik-empty { text-align: center; padding: clamp(18px, 7vw, 48px) 18px; color: var(--muted); }
+.kodik-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 12px; background: var(--panel); }
+.kodik-toolbar a { display: inline-flex; align-items: center; min-height: 36px; margin: 0; color: var(--accent); font-size: 13px; }
+.kodik-filter { display: block; width: 100%; margin: 11px 0; padding: 10px 12px; min-height: 43px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 10px; }
+.site-player-tools:focus-within { opacity: 1; pointer-events: auto; }
+@media (max-width: 960px) {
+  .bottomnav a { flex: 1; min-width: 0; padding-inline: 1px; min-height: 43px; }
+  body.player-route .player-back { display: inline-block; min-height: 40px; padding: 7px 0; color: var(--accent); }
+  .footer { margin-bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .cinema-hero { min-height: 0; border-radius: 20px; }
+  .cinema-art { inset: 0 -12% 0 38%; opacity: .65; }
+  .cinema-copy { padding: 22px 16px 14px; background: linear-gradient(90deg,#21172ef9 5%,#21172e96 55%,transparent 100%); }
+  .cinema-copy h1 { font-size: clamp(37px, 10.4vw, 58px); }
+  .cinema-copy p { max-width: 26ch; margin-bottom: 16px; }
+  .cinema-card { width: 48%; height: 37%; opacity: .45; }
+  .cinema-card b { width: 31px; height: 31px; }
+  .cinema-copy .hero-actions a { gap: 6px; padding-inline: 9px; }
+  .cinema-moon { width: 71%; top: 10%; }
+  .catalog-head { margin-top: 23px; }
+  .player-idle { min-height: 0; gap: 5px; padding: 12px; }
+  .player-idle-mark { display: none; }
+  .player-idle strong { font-size: 18px; }
+  .player-idle button { min-height: 37px; padding: 5px 12px; font-size: 13px; }
+  #player-stage:not(.kodik-stage) { min-height: 0; }
+  .sources { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .card button { min-height: 44px; }
+}
+@media (min-width: 961px) { .cinema-copy { padding-block: clamp(30px, 3.2vw, 42px); } }
+@media (max-width: 960px) {
+  html { scroll-padding-block-end: calc(86px + env(safe-area-inset-bottom)); }
+  .footer { margin-bottom: 0; padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .footer-links a { display: inline-flex; align-items: center; min-height: 36px; }
+}
