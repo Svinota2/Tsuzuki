@@ -1,0 +1,122 @@
+import { CONFIG } from '../config.js';
+import { isBlocked } from '../api/blocklist.js';
+import { getNews } from '../api/notifications.js';
+import { searchAnimes } from '../api/shikimori.js';
+import { titleOf, esc } from '../utils.js';
+import { getContinueWatching, hideContinue, onChange } from '../store.js';
+import { rememberAnime } from './anime.js';
+
+const link = (route, label) => `<a href="#/${route}">${label}</a>`;
+const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${path}</svg>`;
+
+function artwork(url, className = '') {
+  return `<span class="ts-art ${className}">${url ? `<img src="${esc(url)}" alt="" decoding="async">` : ''}</span>`;
+}
+
+function progress(item) {
+  const pos = Number(item.positionMs);
+  const duration = Number(item.durationMs);
+  if (!Number.isFinite(pos) || !Number.isFinite(duration) || pos <= 0 || duration <= 0) return '';
+  const percent = Math.min(100, Math.round(100 * pos / duration));
+  const remaining = Math.ceil(Math.max(0, duration - pos) / 60000);
+  return `<span class="ts-meter"><progress value="${percent}" max="100" aria-label="Просмотрено ${percent}%"></progress><span>${remaining ? `Осталось ${remaining} мин` : 'Серия досмотрена'}</span></span>`;
+}
+
+function watchingCard(item) {
+  const href = `#/watch/${encodeURIComponent(item.id)}/${encodeURIComponent(item.tr || '')}/${item.season || 1}/${item.episode}`;
+  return `<article class="ts-resume">
+    ${artwork(item.poster, 'ts-resume-art')}
+    <div class="ts-resume-content">
+      <span class="ts-kicker">Сезон ${Number(item.season) || 1} · Серия ${Number(item.episode)}</span>
+      <h3>${esc(item.title)}</h3>
+      ${progress(item)}
+      <a class="ts-play" href="${esc(href)}" data-tv-start>${icon('<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>')}Продолжить</a>
+    </div>
+    <button class="ts-hide" type="button" data-ts-hide="${esc(item.id)}" aria-label="Убрать из продолжения: ${esc(item.title)}">×</button>
+  </article>`;
+}
+
+export async function render(root) {
+  root.innerHTML = `<div class="page ts-home">
+    <header class="ts-home-head"><h1 class="ts-wordmark"><img src="icon.png" alt="">Tsuzuki</h1>
+      <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
+      <a class="ts-search" href="#/catalog" aria-label="Поиск аниме">${icon('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>')}</a></header>
+    <div data-ts-continue></div>
+    <div data-ts-news></div>
+    <section class="ts-room">
+      <div class="ts-room-icon">${icon('<rect x="3" y="5" width="18" height="13" rx="3"/><path d="m10 9 5 2.5-5 2.5zM9 21h6"/>')}</div>
+      <div><h2>Смотреть вместе</h2><p>Приватные комнаты с друзьями</p></div>
+      <a href="#/watch-party" aria-label="Открыть комнаты">→</a>
+    </section>
+    <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь ›')}</div>
+      <div data-ts-airing><p role="status">Загружаем тайтлы…</p></div>
+    </section>
+  </div>`;
+  const page = root.querySelector('.ts-home');
+  const continueSlot = page.querySelector('[data-ts-continue]');
+  const newsSlot = page.querySelector('[data-ts-news]');
+  const airingSlot = page.querySelector('[data-ts-airing]');
+  let lastContinue, lastNews;
+  function replaceIfChanged(slot, next, previous) {
+    if (next === previous) return previous;
+    const active = slot.contains(document.activeElement) ? document.activeElement : null;
+    const key = active?.getAttribute('href') || active?.dataset.tsHide;
+    const selector = active?.hasAttribute('href') ? 'a[href]' : '[data-ts-hide]';
+    const targetKey = (el) => el.getAttribute('href') || el.dataset.tsHide;
+    slot.innerHTML = next;
+    if (active && window.__deviceType !== 'phone') {
+      const replacement = Array.from(slot.querySelectorAll(selector)).find((el) => targetKey(el) === key)
+        || slot.querySelector('.ts-play') || page.querySelector('.ts-room > a');
+      replacement?.focus({ preventScroll: true });
+    }
+    return next;
+  }
+  function drawLocal() {
+    const queue = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter((item) => !isBlocked(item.id)) : [];
+    const continueHtml = queue.length ? `<section class="ts-section">
+      <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История ›')}</div>
+      <div class="ts-resume-list">${queue.map(watchingCard).join('')}</div>
+    </section>` : '';
+    lastContinue = replaceIfChanged(continueSlot, continueHtml, lastContinue);
+    const updates = CONFIG.SHOW_NEWS ? getNews().filter((n) => !isBlocked(n.id)).slice(0, 4) : [];
+    const newsHtml = updates.length ? `<section class="ts-section">
+      <div class="ts-section-head"><h2>Новые серии</h2>${link('library','Библиотека ›')}</div>
+      <div class="ts-updates">${updates.map((n) => `<a href="#/anime/${encodeURIComponent(n.id)}"><span>${esc(n.title)}</span><b>+${Number(n.to) - Number(n.from)}</b></a>`).join('')}</div>
+    </section>` : '';
+    lastNews = replaceIfChanged(newsSlot, newsHtml, lastNews);
+  }
+  async function loadAiring() {
+    airingSlot.textContent = 'Загружаем тайтлы…';
+    try {
+      const items = (await searchAnimes({ status: 'ongoing', order: 'popularity' }))
+        .filter((a) => !isBlocked(a.id)).slice(0, 8);
+      if (!page.isConnected) return;
+      items.forEach(rememberAnime);
+      airingSlot.innerHTML = items.length ? `<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+    } catch {
+      if (page.isConnected) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
+    }
+  }
+  page.addEventListener('click', (event) => {
+    const hide = event.target.closest('[data-ts-hide]');
+    if (hide) hideContinue(hide.dataset.tsHide);
+    if (event.target.closest('[data-ts-retry]')) loadAiring();
+  });
+  const unsubscribe = onChange(drawLocal);
+  window.addEventListener('tsuzuki:news', drawLocal);
+  drawLocal();
+  loadAiring();
+  return () => { unsubscribe(); window.removeEventListener('tsuzuki:news', drawLocal); };
+}
+
+export function renderProfile(root) {
+  const rows = [
+    ['account','Аккаунт и синхронизация','Tsuzuki и облачная библиотека'],
+    ['history','История просмотра','Недавние тайтлы и серии'],
+    ['stats','Статистика','Твой прогресс в цифрах'],
+    ['people','Люди','Профили и друзья'],
+    ['settings','Настройки','Внешний вид, Shikimori и уведомления'],
+  ];
+  root.innerHTML = `<div class="page ts-home ts-profile"><header class="ts-home-head"><h1>Профиль</h1></header>
+      <div class="ts-profile-list">${rows.map(([route, name, desc]) => `<a href="#/${route}"><span><strong>${name}</strong><small>${desc}</small></span><b aria-hidden="true">›</b></a>`).join('')}</div></div>`;
+}

@@ -18,6 +18,10 @@
 
   var NATIVE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/;
 
+  function redesignedTV() {
+    return document.body.classList.contains('ts-tv-v2');
+  }
+
   // Делаем «кликабельные» div-ы фокусируемыми
   function markFocusable(root) {
     (root || document).querySelectorAll(FOCUSABLE).forEach(function (el) {
@@ -31,7 +35,7 @@
 
   // Разделы часто перерисовываются целиком (например, после отметки серии),
   // и фокус с пульта терялся бы. Запоминаем, на чём он стоял, и возвращаем.
-  var KEY_ATTRS = ['id', 'data-ep', 'data-open', 'data-act', 'data-goto', 'data-i', 'data-opt', 'data-accent', 'data-service', 'data-web', 'data-news-open', 'href'];
+  var KEY_ATTRS = ['id', 'data-ts-hide', 'data-ep', 'data-open', 'data-act', 'data-goto', 'data-i', 'data-opt', 'data-accent', 'data-service', 'data-web', 'data-news-open', 'href'];
   var lastKey = null;
   function keyOf(el) {
     for (var i = 0; i < KEY_ATTRS.length; i++) {
@@ -54,6 +58,10 @@
       if (document.activeElement === document.body && lastKey) {
         var el = document.querySelector(lastKey);
         if (el && visible(el)) el.focus({ preventScroll: true });
+        else if (redesignedTV()) {
+          var replacement = firstInContent();
+          if (replacement) focusEl(replacement);
+        }
       }
     });
   }).observe(document.body, { childList: true, subtree: true });
@@ -64,7 +72,8 @@
     var r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     var cs = getComputedStyle(el);
-    return cs.visibility !== 'hidden' && cs.display !== 'none';
+    return cs.visibility !== 'hidden' && cs.display !== 'none'
+      && (!redesignedTV() || !el.matches(':disabled,[aria-disabled="true"]'));
   }
 
   function candidates(root) {
@@ -97,7 +106,8 @@
 
   function focusEl(el) {
     el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    // On TV move immediately so fast repeated D-pad presses use current geometry.
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: redesignedTV() ? 'auto' : 'smooth' });
     // горизонтальные ленты (сезоны) прокручиваем, чтобы элемент был виден целиком
   }
 
@@ -146,7 +156,15 @@
 
   function firstInContent() {
     var view = document.getElementById('view');
-    var list = candidates().filter(function (el) { return view.contains(el); });
+    if (!view) return null;
+    var list = candidates(view);
+    if (redesignedTV()) {
+      // Resume at the main action, not the small hide button, search or header links.
+      var primary = list.find(function (el) { return el.matches('.ts-home .ts-play, .anime-page .btn-online, .anime-page .ts-local-play'); });
+      if (primary) return primary;
+      var homeItem = list.find(function (el) { return el.matches('.ts-home .ts-poster-card, .ts-home [data-ts-retry]'); });
+      if (homeItem) return homeItem;
+    }
     // пропускаем «Назад» и поле поиска, если есть карточки — сразу к делу
     var card = list.find(function (el) { return el.matches('.card, .continue-card'); });
     return card || list[0] || null;
@@ -224,6 +242,14 @@
       if (first) focusEl(first);
       return;
     }
+    if (redesignedTV() && !inSidebar && dir === 'left' && el.closest('.ts-home')) {
+      // At the left edge of the current row, return to the current menu item.
+      // Do not jump to a different content row merely because it has a left-aligned link.
+      var row = el.closest('.ts-resume-list, .ts-rail, .ts-updates, .ts-profile-list, .ts-section-head, .ts-home-head, .ts-room');
+      var previous = row && findNext(el, dir, row);
+      var menuItem = document.querySelector('.nav a[aria-current="page"], .nav a.active') || document.querySelector('.nav a');
+      if (previous || menuItem) { focusEl(previous || menuItem); return; }
+    }
     var next = findNext(el, dir);
     if (next) focusEl(next);
     else if (dir === 'up') document.getElementById('view').scrollBy({ top: -300, behavior: 'smooth' });
@@ -232,9 +258,13 @@
 
   // После перехода в другой раздел ставим фокус на первый элемент раздела
   // (ждём, пока раздел дорисуется — страница аниме грузится в два этапа)
+  var routeFocusToken = 0;
   window.addEventListener('hashchange', function () {
     var tries = 0;
-    (function wait() {
+    var target = location.hash;
+    var token = ++routeFocusToken;
+    function wait() {
+      if (redesignedTV() && (token !== routeFocusToken || target !== location.hash)) return;
       if (syncConsentFocus()) return;
       var a = document.activeElement;
       var inContent = a && a !== document.body && document.body.contains(a) && visible(a) && !a.closest('.sidebar');
@@ -242,8 +272,11 @@
       var view = document.getElementById('view');
       var start = view.querySelector('.spinner') ? null : firstInContent();
       if (start) { markFocusable(); focusEl(start); return; }
-      if (++tries < 25) setTimeout(wait, 300);
-    })();
+      if (++tries < 25) setTimeout(wait, redesignedTV() ? 80 : 300);
+    }
+    // app.js replaces the view on this hash change; wait for its listener first.
+    if (redesignedTV()) setTimeout(wait, 0);
+    else wait();
   });
 
   // Первый запуск: ждём, пока каталог загрузится, и ставим фокус на первую карточку
@@ -254,7 +287,9 @@
     var a = document.activeElement;
     // поле поиска в каталоге стоит с autofocus — на ТВ начинаем с карточек
     if (a && a !== document.body && a.id !== 'q') return; // пользователь уже что-то выбрал
-    var card = document.querySelector('#view .card, #view .continue-card');
+    var card = redesignedTV()
+      ? firstInContent()
+      : document.querySelector('#view .card, #view .continue-card');
     if (card || ++tries > 20) {
       var start = card || firstInContent() || document.querySelector('.nav a');
       if (start) { markFocusable(); focusEl(start); }

@@ -5,7 +5,6 @@
 // ------------------------------------------------------------
 //  ИЗМЕНЕНО В 1.1 (02.11.2026):
 //  - склейка сезонов (stackItems)
-//  - крестик и «Очистить» в «Продолжить просмотр»
 //  - догрузка, если после чистки страница почти пустая
 // ------------------------------------------------------------
 
@@ -14,8 +13,7 @@ import { CONFIG } from '../config.js';
 import { searchAnimes, getGenres } from '../api/shikimori.js';
 import { cardHtml } from '../components/card.js';
 import { esc, debounce, toast } from '../utils.js';
-import { getContinueWatching, hideContinue, clearContinue, getPrefs } from '../store.js';
-import { getNews, clearNews } from '../api/notifications.js';
+import { getPrefs } from '../store.js';
 import { rememberAnime } from './anime.js';
 
 // Состояние живёт между переходами: вернулся из карточки — поиск и прокрутка на месте
@@ -56,8 +54,7 @@ export async function render(root) {
   root.innerHTML = `
     <div class="page catalog-page">
       <h1 class="page-title">Каталог</h1>
-      <div id="news-slot"></div>
-      <div id="continue-slot"></div>
+      ${['phone', 'tv'].includes(window.__deviceType) ? '<div class="ts-catalog-links"><a href="#/manga">Манга ›</a><a href="#/discover">Для тебя ›</a></div>' : ''}
       <div class="toolbar catalog-toolbar">
         <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
         <label class="catalog-sort"><span>Сортировать</span><select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select></label>
@@ -79,77 +76,8 @@ export async function render(root) {
   const page = root.querySelector('.page');
   const grid = root.querySelector('#grid');
   const below = root.querySelector('#below');
-  const newsSlot = root.querySelector('#news-slot');
-  const continueSlot = root.querySelector('#continue-slot');
-
-  // ---------- Новые серии ----------
-  function drawNews() {
-    const news = CONFIG.SHOW_NEWS ? getNews().filter(a => !isBlocked(a.id)) : [];
-    if (!news.length) {
-      newsSlot.innerHTML = '';
-      return;
-    }
-    newsSlot.innerHTML = `
-      <div class="news-banner">
-        <div class="news-head">
-          <b>Вышли новые серии</b>
-          <button class="news-dismiss" data-news-dismiss title="Скрыть">×</button>
-        </div>
-        <div class="news-items">
-          ${news.map((n) => `
-            <div class="news-item" data-news-open="${esc(n.id)}">
-              <span class="news-title">${esc(n.title)}</span>
-              <span class="news-count">+${n.to - n.from}</span>
-            </div>`).join('')}
-        </div>
-      </div>`;
-  }
-
-  // ---------- Продолжить просмотр ----------
-  function drawContinue() {
-    const items = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter(a => !isBlocked(a.id)) : [];
-    if (!items.length) {
-      continueSlot.innerHTML = '';
-      return;
-    }
-    continueSlot.innerHTML = `
-      <div class="continue-block">
-        <div class="block-head">
-          <h2 class="block-title">Продолжить просмотр</h2>
-          <button class="btn btn-ghost" data-continue-clear title="Убрать все карточки (место, где остановился, сохранится)">Очистить</button>
-        </div>
-        <div class="continue-row">
-          ${items.map((item) => {
-            const href = `#/watch/${encodeURIComponent(item.id)}/${encodeURIComponent(item.tr || '')}/${item.season || 1}/${item.episode}`;
-            const meta = [
-              item.season ? `Сезон ${item.season}` : '',
-              `Серия ${item.episode}`,
-              item.trTitle || '',
-            ].filter(Boolean).join(' · ');
-            return `
-              <div class="continue-card" data-continue="${esc(href)}">
-                ${item.poster
-                  ? `<img class="continue-poster" src="${esc(item.poster)}" loading="lazy" alt="">`
-                  : '<div class="continue-poster"></div>'}
-                <div class="continue-info">
-                  <div class="continue-title">${esc(item.title)}</div>
-                  <div class="continue-meta">${esc(meta)}</div>
-                </div>
-                <span class="continue-play">▶</span>
-                <button class="continue-hide" data-continue-hide="${esc(item.id)}" title="Убрать из списка">×</button>
-              </div>`;
-          }).join('')}
-        </div>
-      </div>`;
-  }
-
-  drawNews();
-  drawContinue();
-
   const reload = () => load(true);
   window.addEventListener('tsuzuki:catalog-reload', reload);
-  const onNews = () => drawNews();
-  window.addEventListener('tsuzuki:news', onNews);
 
   // Жанры подгружаем отдельно, чтобы не задерживать каталог
   getGenres()
@@ -277,34 +205,6 @@ export async function render(root) {
   page.addEventListener('click', (e) => {
     if (e.target.closest('#more')) return load(false);
 
-    if (e.target.closest('[data-news-dismiss]')) {
-      clearNews();
-      return;
-    }
-    const newsItem = e.target.closest('[data-news-open]');
-    if (newsItem) {
-      location.hash = `#/anime/${newsItem.dataset.newsOpen}`;
-      return;
-    }
-    const hide = e.target.closest('[data-continue-hide]');
-    if (hide) {
-      e.stopPropagation();
-      hideContinue(hide.dataset.continueHide);
-      drawContinue();
-      return;
-    }
-    if (e.target.closest('[data-continue-clear]')) {
-      clearContinue();
-      drawContinue();
-      toast('«Продолжить просмотр» очищен', 'ok');
-      return;
-    }
-    const cont = e.target.closest('[data-continue]');
-    if (cont) {
-      location.hash = cont.dataset.continue;
-      return;
-    }
-
     const filterToggle = e.target.closest('[data-act="toggle-filters"]');
     if (filterToggle) {
       const panel = root.querySelector('#catalog-filters');
@@ -341,7 +241,6 @@ export async function render(root) {
   return () => {
     window.removeEventListener('tsuzuki:catalog-reload', reload);
     root.removeEventListener('scroll', onScroll);
-    window.removeEventListener('tsuzuki:news', onNews);
   };
 }
 

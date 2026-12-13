@@ -216,13 +216,13 @@ export async function render(root, [id]) {
     const updateSkip = () => {
       if (!opening) return;
       const time = getTime();
-      skipBtn.hidden = !(time >= Math.max(0, opening.start - 5) && time <= opening.stop);
+      skipBtn.hidden = !(opening.start >= 0 && time >= opening.start && time < opening.stop);
     };
     if (libriaPlayer) libriaPlayer.on('timeupdate', updateSkip); else videoEl.ontimeupdate = updateSkip;
     libriaPlayerHost.onclick = (event) => {
       const seek = event.target.closest('[data-seek]');
       if (seek) { setTime(Math.max(0, getTime() + Number(seek.dataset.seek))); return; }
-      if (event.target.closest('[data-skip-opening]') && opening) { setTime(opening.stop); return; }
+      if (event.target.closest('[data-skip-opening]') && opening && !skipBtn.hidden && getTime() < opening.stop) { setTime(opening.stop); return; }
       if (event.target.closest('[data-libria-download]')) {
         const quality = qualities[libriaQuality] || qualities[0];
         downloadHls(quality.url, label, libriaPlayerHost.querySelector('[data-libria-status]'));
@@ -239,14 +239,16 @@ export async function render(root, [id]) {
         const index = Number(quality.value) || 0;
         libriaQuality = index;
         const time = getTime();
+        const paused = videoEl.paused;
+        libriaSeekDetach.reset();
         if (libriaPlayer) {
           libriaPlayer.src({ src: qualities[index].url, type: 'application/x-mpegURL' });
           libriaPlayer.currentTime(time);
-          libriaPlayer.play()?.catch(() => {});
+          if (!paused) libriaPlayer.play()?.catch(() => {});
         } else {
           videoEl.src = qualities[index].url;
           videoEl.currentTime = time;
-          videoEl.play().catch(() => {});
+          if (!paused) videoEl.play().catch(() => {});
         }
       }
       const speed = event.target.closest('[data-direct-speed]');

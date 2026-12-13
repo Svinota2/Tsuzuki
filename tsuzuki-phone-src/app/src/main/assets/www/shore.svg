@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 470">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#143347"/><stop offset=".47" stop-color="#479598"/><stop offset=".68" stop-color="#ffbc87"/><stop offset="1" stop-color="#7e5466"/></linearGradient>
+  <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#74b3ad"/><stop offset="1" stop-color="#183746"/></linearGradient>
+  <path id="roof" d="M0 0q30 2 60-24Q90 2 120 0l-10 7H10Z"/>
+  <path id="pine" d="M0 0l-18 30 10-2-17 24 11-1-15 23 26-4v25h6V70l26 4-15-23 11 1L8 28l10 2Z"/>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h800v470H0z"/>
+ <circle cx="462" cy="183" r="109" fill="#ffdfaa"/>
+ <g fill="#fff1ca" opacity=".6"><circle cx="567" cy="45" r="2"/><circle cx="321" cy="111" r="2"/><circle cx="120" cy="167" r="2"/><circle cx="677" cy="90" r="3"/><path d="M295 52h4l2-8 2 8h5l-5 2-2 8-2-8zM486 135l186-6-37 5 62 2zM201 193l233-4-50 5z"/></g>
+ <path fill="#547984" d="M0 287l167-63 55 17 88-51 26 9 56-32 69 56 110 32 96-112 133-10v200H0"/>
+ <path fill="#365966" d="M0 225l170 24 64-9 143 42 41-9 60 19 155-81 83-13 84 30v110H0"/>
+ <path fill="#1e3d4c" d="M0 238l212 39 119 37 150-6 108-34 66-5 103-45 42 14v116H0"/>
+ <path fill="url(#sea)" d="M0 313h800v157H0z"/>
+ <path fill="#ffd599" d="M291 317h220l-147 5 120 4-43 4 121 5-199 1 65-7-112-3 52-5zm60 28 129 1-61 4h-65zm42 12h130l-64 5zm29 19h67l-66 5zm-40 17h147l-86 6zm80 26h72l-39 5z"/>
+ <g fill="#122c3a"><path d="M0 265l177 70 92 28 74 11-56 5 63 25 176 8 69-19 68-14 37-26 100-22v139H0"/>
+ <g transform="translate(570 138)"><path d="M58-35h4V0h23v30h11v32h7v65h-87V62h8V30h11V0h23z"/><use href="#roof"/><use href="#roof" transform="translate(-10 37) scale(1.17)"/><use href="#roof" transform="translate(-21 78) scale(1.35)"/><path stroke="#ffc996" stroke-width="9" stroke-dasharray="4 7" d="M40 16h41M34 55h54M24 99h73"/></g>
+ <use href="#pine" transform="translate(727 137) scale(1.8)"/><use href="#pine" transform="translate(756 182) scale(1.7)"/><use href="#pine" transform="translate(560 202) scale(.9)"/>
+ <use href="#pine" transform="translate(188 217) scale(2)"/><use href="#pine" transform="translate(238 280) scale(1.2)"/>
+ <path d="M370 418l10-63 16-16 16 13 8 66z"/><circle cx="397" cy="331" r="14"/><path fill="#f59772" d="M383 345l28-4-4 8-30 4-26-6-38 4 33-10 30 5z"/></g>
+ <path fill="#091b25" d="M0 426l236-30 171 26 96-4 189-37 108-2v91H0"/>
+</svg>

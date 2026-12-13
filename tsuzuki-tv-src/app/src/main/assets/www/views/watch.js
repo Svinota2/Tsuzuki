@@ -1,6 +1,6 @@
 // ============================================================
 //  ОНЛАЙН-ПРОСМОТР (Kodik).
-//  Плеер Kodik открывается в iframe прямо в приложении.
+//  Управляемый поток открывается в Video.js или на Android. Резерв — iframe.
 //  Слева — плеер, справа — выбор озвучки и серии.
 //
 //  Адрес: #/watch/<id Shikimori>/<озвучка>/<сезон>/<серия>
@@ -9,7 +9,7 @@
 import { getAnime } from '../api/shikimori.js';
 import { loadKodik, kodikError } from '../api/kodik.js';
 import * as store from '../store.js';
-import { esc, titleOf, toast, plural, airedEpisodes, attachSeekGestures } from '../utils.js';
+import { esc, titleOf, toast, airedEpisodes, attachSeekGestures } from '../utils.js';
 import { animeFromEntry } from './anime.js';
 import { setPlaying } from '../api/presence.js'; // ДОБАВЛЕНО В 1.6.3: статус в Discord при онлайн-просмотре
 
@@ -174,57 +174,70 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   // ---------- Разметка ----------
   // ДОБАВЛЕНО В 1.8.0: телефонная версия — озвучки и серии открываются
   // нижней шторкой (как в Anixart/AnimeOn), а не тесной колонкой справа.
+  if (!root.isConnected) return;
   const phone = window.__deviceType === 'phone';
   root.innerHTML = `
-    <div class="player-page">
-      <div class="player-main">
-        <div class="player-top">
-          <a class="btn btn-sm btn-ghost" href="#/anime/${esc(id)}">← К тайтлу</a>
-          <a class="t ttl" href="#/anime/${esc(id)}" title="Открыть страницу тайтла">${esc(titleOf(anime))}</a>
-          <span class="grow"></span>
-          ${phone ? '<button class="chip" data-act="open-tr">🎙 Озвучки</button><button class="chip" data-act="open-ep">▤ Серии</button>' : ''}
-          ${window.api && window.api.openPlayer ? `<button class="btn btn-sm btn-ghost" data-act="external">${window.api.manualInstall ? 'Плеер на весь экран ↗' : 'Открыть в окне ↗'}</button>` : ''}
-        </div>
+    <div class="player-page watch-page ts-player">
+      <section class="player-main" aria-label="Просмотр">
+        <header class="player-top">
+          <a class="btn btn-sm btn-ghost ts-player-back" href="#/anime/${esc(id)}">← К тайтлу</a>
+          <div class="ts-player-title"><span>KODIK · ОНЛАЙН</span>
+            <h1 class="t ttl"><a href="#/anime/${esc(id)}">${esc(titleOf(anime))}</a></h1>
+          </div>
+          <a class="btn btn-sm btn-ghost ts-player-source" href="#/streams/${esc(id)}">Другие источники</a>
+        </header>
 
-        <div class="online-player">
-          <div class="online-loading" id="loading"><div class="spinner"></div></div>
+        <div class="online-player" aria-label="Область видео">
+          <div class="online-loading" id="loading" role="status"><div class="spinner" aria-hidden="true"></div><span>Загружаем видео…</span></div>
           <video id="kodik-video" class="video-js vjs-default-skin" controls playsinline></video>
-          <iframe id="kodik" title="Kodik" allowfullscreen hidden
+          <iframe id="kodik" title="Плеер Kodik" allowfullscreen hidden
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   referrerpolicy="no-referrer"></iframe>
+          <div class="ts-native-stage" data-native-stage hidden>
+            <div class="ts-native-symbol" aria-hidden="true">▶</div><strong>Видео открывается в плеере Tsuzuki</strong>
+            <button type="button" class="btn btn-accent" data-act="external">Открыть плеер</button>
+          </div>
           <div class="tap-seek" id="kodik-tap-seek" aria-hidden="true">
-            <button type="button" data-overlay-seek="-10" aria-label="Назад на 10 секунд">−10 с</button>
-            <button type="button" data-overlay-seek="10" aria-label="Вперёд на 10 секунд">+10 с</button>
+            <button type="button" tabindex="-1" data-overlay-seek="-10" aria-label="Назад на 10 секунд">−10 с</button>
+            <button type="button" tabindex="-1" data-overlay-seek="10" aria-label="Вперёд на 10 секунд">+10 с</button>
           </div>
         </div>
-        <div class="kodik-tools" id="kodik-tools" hidden>
-          <select class="select" data-kodik-quality title="Качество"></select>
-          <button class="btn btn-sm btn-accent" data-kodik-download>⤓ Скачать</button>
-          <button class="btn btn-sm btn-ghost" data-kodik-fallback title="Запасной вариант через плеер Kodik">Через Kodik</button>
-          <span class="faint grow" id="kodik-download-status"></span>
-        </div>
-        <p class="gesture-hint">Двойной тап по видео: слева −10 с, справа +10 с, по центру — пауза</p>
 
-        <div class="player-bar">
-          <button class="btn btn-sm" id="prev" data-act="prev">⏮ Пред.</button>
-          <button class="btn btn-sm" id="next" data-act="next">След. ⏭</button>
-          <button class="btn btn-sm" id="mark" data-act="mark"></button>
-          <span class="grow"></span>
-          <span class="faint" id="ep-label"></span>
+        <div class="ts-playback-caption">
+          <span class="ts-player-episode" id="ep-label"></span><span class="ts-player-voice" id="voice-label"></span>
+          <span class="ts-playback-mode" data-playback-mode></span>
         </div>
-      </div>
+        <div class="player-bar" aria-label="Управление серией">
+          <button type="button" class="btn btn-sm" id="prev" data-act="prev" aria-label="Предыдущая серия">‹ Назад</button>
+          <button type="button" class="btn btn-sm ts-player-next" id="next" data-act="next" aria-label="Следующая серия">Дальше ›</button>
+          <button type="button" class="btn btn-sm" id="mark" data-act="mark"></button>
+          ${phone ? '<button type="button" class="btn btn-sm" data-act="open-tr" aria-controls="ts-player-picker" aria-expanded="false">Озвучки</button><button type="button" class="btn btn-sm" data-act="open-ep" aria-controls="ts-player-picker" aria-expanded="false">Серии</button>' : ''}
+          <button type="button" class="btn btn-sm btn-ghost ts-expand" data-act="external" hidden>На весь экран</button>
+        </div>
+        <div class="kodik-tools" id="kodik-tools" hidden aria-label="Настройки видео">
+          <label class="ts-quality">Качество <select class="select" data-kodik-quality aria-label="Качество видео"></select></label>
+          <button type="button" class="btn btn-sm btn-accent" data-kodik-download>⤓ Скачать</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-kodik-fallback title="Запасной вариант через встроенный плеер Kodik">Плеер Kodik</button>
+          <span class="faint grow" id="kodik-download-status" role="status"></span>
+        </div>
+        <p class="gesture-hint" hidden></p>
+        <button type="button" class="btn" data-native-fallback hidden>Открыть встроенный Kodik</button>
+      </section>
 
-      <aside class="player-side">
-        ${phone ? `<div class="sheet-grip"></div>
+      ${phone ? '<button type="button" class="ts-player-scrim" data-act="close-sheet" aria-label="Закрыть выбор серии или озвучки" tabindex="-1" hidden></button>' : ''}
+      <aside class="player-side" id="ts-player-picker" aria-label="Серии и озвучки" ${phone ? 'inert' : ''}>
+        ${phone ? `<div class="sheet-grip" aria-hidden="true"></div>
         <div class="sheet-head">
-          <div class="sheet-tabs"><button class="sheet-tab on" data-tab="tr">Озвучки <span class="faint" id="tr-count"></span></button><button class="sheet-tab" data-tab="ep">Серии</button></div>
-          <button class="sheet-close" data-act="close-sheet" aria-label="Закрыть">✕</button>
-        </div>
-        <input class="input sheet-search" id="tr-search" type="search" placeholder="Поиск озвучки">` : `<h3>Озвучки <span class="faint" id="tr-count"></span></h3>`}
-        <div id="translations"></div>
-        <h3 id="episodes-title">Серии</h3>
+          <div class="sheet-tabs" aria-label="Выбор">
+            <button type="button" class="sheet-tab on" data-tab="tr" aria-pressed="true">Озвучки <span class="faint" id="tr-count"></span></button>
+            <button type="button" class="sheet-tab" data-tab="ep" aria-pressed="false">Серии</button>
+          </div>
+          <button type="button" class="sheet-close" data-act="close-sheet" aria-label="Закрыть">✕</button>
+        </div>` : `<h2 class="ts-pane-head">Озвучки <span class="faint" id="tr-count"></span></h2>`}
+        <input class="input sheet-search" id="tr-search" type="search" aria-label="Поиск озвучки" placeholder="Поиск озвучки">
+        <div id="translations"></div><p class="ts-no-voices" id="ts-no-voices" role="status" hidden>Озвучки не найдены.</p>
+        <h2 id="episodes-title">Серии</h2>
         <div id="episodes"></div>
-        ${phone ? '<div class="sheet-foot"><button class="btn btn-accent" data-act="external">▶ Плеер на весь экран ↗</button></div>' : ''}
       </aside>
     </div>`;
 
@@ -236,24 +249,53 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const onlinePlayer = page.querySelector('.online-player');
   const tapSeek = page.querySelector('#kodik-tap-seek');
   const kodikTools = page.querySelector('#kodik-tools');
+  const nativeStage = page.querySelector('[data-native-stage]');
+  const modeLabel = page.querySelector('[data-playback-mode]');
+  const expand = page.querySelector('.ts-expand');
+  const gestureHint = page.querySelector('.gesture-hint');
+  const translationsEl = page.querySelector('#translations');
+  const episodesEl = page.querySelector('#episodes');
+  const search = page.querySelector('#tr-search');
+  let playbackMode = 'loading';
+  let requestVersion = 0;
+  let streamGeneration = 0;
+  let disposed = false;
+  function setPlaybackMode(mode) {
+    playbackMode = mode;
+    page.dataset.playback = mode;
+    modeLabel.textContent = { loading: 'Загрузка', native: 'Tsuzuki · Android', inline: 'Tsuzuki', iframe: 'Kodik', error: 'Ошибка загрузки' }[mode];
+    nativeStage.hidden = mode !== 'native';
+    expand.hidden = mode !== 'inline' && mode !== 'iframe';
+    expand.textContent = mode === 'iframe' && !window.api?.manualInstall ? 'В отдельном окне ↗' : 'На весь экран ↗';
+    gestureHint.hidden = !['inline','native','iframe'].includes(mode);
+    gestureHint.textContent = mode === 'iframe'
+      ? 'Сериями и перемоткой управляет Kodik. Двойной тап Tsuzuki здесь недоступен.'
+      : 'Двойной тап или щелчок по краям перематывает на 10 с. По центру — пауза.';
+    page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
+    page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
+  }
   let kodikPlayer = null;
   let kodikQualities = [];
   let kodikQuality = 0;
   let tapSeekTimer = null;
   const seekBy = (delta) => {
+    if (playbackMode !== 'inline') return;
     const clamp = (value) => Math.max(0, Number(value) || 0);
     if (kodikPlayer) kodikPlayer.currentTime(clamp(kodikPlayer.currentTime() + delta));
     else kodikVideoEl.currentTime = clamp(kodikVideoEl.currentTime + delta);
     showTapSeek();
   };
   const showTapSeek = () => {
-    if (!tapSeek || iframe && !iframe.hidden) return;
+    if (!tapSeek || playbackMode !== 'inline') return;
     tapSeek.classList.add('on');
     clearTimeout(tapSeekTimer);
     tapSeekTimer = setTimeout(() => tapSeek.classList.remove('on'), 2200);
   };
   // ИЗМЕНЕНО: двойной тап по видео — ±10 секунд; кнопки живут поверх плеера.
   const detachSeekGestures = attachSeekGestures(onlinePlayer || kodikVideoEl, {
+    enabled: () => playbackMode === 'inline' && progressLoaded && !disposed,
+    duration: () => kodikPlayer ? kodikPlayer.duration() : kodikVideoEl.duration,
+    touchSingle: () => { showTapSeek(); kodikPlayer?.userActive?.(true); },
     getTime: () => (kodikPlayer ? kodikPlayer.currentTime() : kodikVideoEl.currentTime),
     setTime: (value) => {
       if (kodikPlayer) kodikPlayer.currentTime(value);
@@ -274,7 +316,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   });
   onlinePlayer?.addEventListener('pointermove', showTapSeek, { passive: true });
   onlinePlayer?.addEventListener('touchstart', showTapSeek, { passive: true });
-  setTimeout(showTapSeek, 900);
+
   // 2.0.3: кросс-девайс тайм-код. Позиция живёт в отдельном metadata-ключе,
   // старые клиенты не знают её и не затирают карточку continue.
   let watchProgressKey = '';
@@ -304,11 +346,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   function saveWatchProgress(force = false) {
-    if (!currentTr || !currentEp) return;
-    if (!progressLoaded && !userSeeked) return;
+    if (disposed || !currentTr || !currentEp || playbackMode !== 'inline') return;
+    if (!progressLoaded || pendingSeekMs != null) return;
     if (iframe && !iframe.hidden) return; // iframe ничего не отдаёт — оставляем ручное продолжение
     const playback = currentPlayback();
-    if (!playback) return;
+    if (!playback || playback.duration <= 0) return;
     if (playback.time > 500) progressStarted = true;
     if (!force && playback.time < 500 && !userSeeked && !progressStarted) return;
     if (!progressStarted && !userSeeked) return;
@@ -327,14 +369,14 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   function applyPendingSeek() {
-    if (!Number.isFinite(pendingSeekMs) || pendingSeekMs < 1000) return;
-    const seconds = pendingSeekMs / 1000;
+    if (playbackMode !== 'inline' || !progressLoaded || !Number.isFinite(pendingSeekMs) || pendingSeekMs < 1000) return;
+    const seconds = Math.min(pendingSeekMs / 1000, (currentPlayback()?.duration || Infinity) / 1000);
     try {
       if (kodikPlayer) kodikPlayer.currentTime(seconds);
       else kodikVideoEl.currentTime = seconds;
       progressStarted = true;
-    } catch { /* источник может быть ещё не готов */ }
-    pendingSeekMs = null;
+      pendingSeekMs = null;
+    } catch { /* ждём готовности текущего источника */ }
   }
 
   function bindProgressEvents() {
@@ -344,31 +386,64 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (!media) return;
     const on = (name, fn) => media.on ? media.on(name, fn) : media.addEventListener(name, fn);
     on('loadedmetadata', () => {
+      if (disposed || playbackMode !== 'inline') return;
       progressLoaded = true;
-      setTimeout(applyPendingSeek, 0);
-      setTimeout(applyPendingSeek, 250);
+      applyPendingSeek();
     });
     on('timeupdate', () => {
       if (Date.now() - lastProgressSave >= 3000) saveWatchProgress();
     });
     on('pause', () => saveWatchProgress(true));
     on('seeked', () => { userSeeked = true; saveWatchProgress(true); });
-    on('ended', () => saveWatchProgress(true));
+    on('ended', () => { if (progressLoaded && playbackMode === 'inline' && !disposed) {saveWatchProgress(true);finished();} });
   }
   const saveOnLeave = () => saveWatchProgress(true);
   window.addEventListener('beforeunload', saveOnLeave);
 
 
-  // ДОБАВЛЕНО В 1.8.0: шторка «Озвучки/Серии» на телефоне
-  const phoneMode = (mode) => {
+  const side = page.querySelector('.player-side');
+  const scrim = page.querySelector('.ts-player-scrim');
+  const openers = [...page.querySelectorAll('[data-act="open-tr"], [data-act="open-ep"]')];
+  let sheetOpener = null;
+  let sheetMode = 'tr';
+  function phoneMode(mode) {
     if (!phone) return;
-    const side = page.querySelector('.player-side');
-    if (!side) return;
+    sheetMode = mode;
     side.classList.toggle('mode-tr', mode === 'tr');
     side.classList.toggle('mode-ep', mode === 'ep');
-    page.querySelectorAll('.sheet-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === mode));
-  };
-  const closeSheet = () => page.classList.remove('sheet-open');
+    page.querySelectorAll('.sheet-tab').forEach((btn) => {
+      const active = btn.dataset.tab === mode;
+      btn.classList.toggle('on', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    filterTranslations();
+  }
+  function openSheet(mode, opener) {
+    sheetOpener = opener;
+    page.classList.add('sheet-open');
+    side.inert = false;
+    scrim.hidden = false;
+    openers.forEach((btn) => btn.setAttribute('aria-expanded', 'true'));
+    phoneMode(mode);
+    page.querySelector(`.sheet-tab[data-tab="${mode}"]`)?.focus({ preventScroll: true });
+  }
+  function closeSheet() {
+    if (!phone || !page.classList.contains('sheet-open')) return;
+    sheetOpener?.focus({ preventScroll: true });
+    page.classList.remove('sheet-open');
+    side.inert = true;
+    scrim.hidden = true;
+    openers.forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+  }
+  function filterTranslations() {
+    const query = search.value.trim().toLocaleLowerCase('ru');
+    let shown = 0;
+    translationsEl.querySelectorAll('[data-tr]').forEach((row) => {
+      row.hidden = !!query && !row.dataset.name.toLocaleLowerCase('ru').includes(query);
+      if (!row.hidden) shown++;
+    });
+    page.querySelector('#ts-no-voices').hidden = (phone && sheetMode !== 'tr') || shown !== 0;
+  }
 
   // ДОБАВЛЕНО В 1.9.0: обработчики своего плеера Kodik
   if (kodikTools) {
@@ -381,7 +456,15 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       });
     });
     kodikTools.querySelector('[data-kodik-quality]')?.addEventListener('change', (event) => {
-      kodikPlayInline(Number(event.target.value) || 0);
+      const playback = currentPlayback();
+      if (progressLoaded) {
+        saveWatchProgress(true);
+        pendingSeekMs = playback?.time >= 1000 ? playback.time : null;
+      }
+      detachSeekGestures.reset();
+      const paused = kodikPlayer ? kodikPlayer.paused() : kodikVideoEl.paused;
+      progressLoaded = false;
+      kodikPlayInline(Number(event.target.value) || 0, !paused);
     });
     kodikTools.querySelector('[data-kodik-download]')?.addEventListener('click', () => kodikDownload());
   }
@@ -389,16 +472,15 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   // ---------- Отрисовка ----------
   function drawTranslations() {
     page.querySelector('#tr-count').textContent = `(${translations.length})`;
-    page.querySelector('#translations').innerHTML = translations
-      .map((t) => {
-        const active = t === currentTr;
-        return `<div class="file ${active ? 'current' : ''}" data-tr="${esc(trKey(t))}" title="${esc(t.title)}">
-          <span class="num">${t.type === 'voice' ? '🎙' : '💬'}</span>
-          <span class="fname">${esc(t.title)}</span>
-          <span class="tr-meta">${t.episodes.length} ${plural(t.episodes.length, ['сер.', 'сер.', 'сер.'])}${t.quality ? ` · ${esc(t.quality)}` : ''}</span>
-        </div>`;
-      })
-      .join('');
+    translationsEl.innerHTML = translations.map((t) => {
+      const active = t === currentTr;
+      return `<button type="button" class="file ${active ? 'current' : ''}" data-tr="${esc(trKey(t))}" data-name="${esc(t.title)}" aria-pressed="${active}" title="${esc(t.title)}">
+        <span class="num" aria-hidden="true">${t.type === 'voice' ? '◉' : '▤'}</span>
+        <span class="fname">${esc(t.title)}</span>
+        <span class="tr-meta">${t.episodes.length} сер.${t.quality ? ` · ${esc(t.quality)}` : ''}</span>
+      </button>`;
+    }).join('');
+    filterTranslations();
   }
 
   function drawEpisodes() {
@@ -418,8 +500,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           ${eps.map((ep) => {
             const watched = store.isWatched(id, tracked(ep));
             const active = ep.season === currentEp.season && ep.episode === currentEp.episode;
-            return `<button class="ep ${watched ? 'watched' : ''} ${active ? 'current' : ''}"
-              data-ep="${ep.season}:${ep.episode}" title="${esc(ep.title || '')}">${movie ? '▶' : ep.episode}</button>`;
+            return `<button type="button" class="ep ${watched ? 'watched' : ''} ${active ? 'current' : ''}"
+              data-ep="${ep.season}:${ep.episode}" aria-pressed="${active}" aria-label="${movie ? 'Фильм' : `Серия ${ep.episode}`}${watched ? ', отмечена просмотренной' : ''}" title="${esc(ep.title || '')}">${movie ? '▶' : ep.episode}</button>`;
           }).join('')}
         </div>`)
       .join('');
@@ -432,12 +514,14 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     page.querySelector('#ep-label').textContent = movie
       ? 'Фильм'
       : `${currentTr.episodes.some((e) => e.season !== currentEp.season) ? `Сезон ${currentEp.season} · ` : ''}Серия ${currentEp.episode}`;
+    page.querySelector('#voice-label').textContent = currentTr.title;
     page.querySelector('#prev').disabled = idx <= 0;
     page.querySelector('#next').disabled = idx >= currentTr.episodes.length - 1;
 
     const mark = page.querySelector('#mark');
     mark.disabled = !tracked(currentEp);
     mark.textContent = watched ? '✓ Просмотрена' : 'Отметить просмотренной';
+    mark.setAttribute('aria-pressed', String(watched));
     mark.classList.toggle('btn-accent', watched);
   }
 
@@ -453,13 +537,16 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     select.innerHTML = kodikQualities.map((quality, index) => `<option value="${index}" ${index === kodikQuality ? 'selected' : ''}>${esc(quality.label)}</option>`).join('');
   }
 
-  function kodikPlayInline(index) {
+  function kodikPlayInline(index, autoplay = true) {
     const quality = kodikQualities[index];
     if (!quality) return;
     kodikQuality = index;
+    setPlaybackMode('inline');
     loading.style.display = 'none';
     iframe.hidden = true;
     kodikVideoEl.style.display = '';
+    const qualityVersion = requestVersion;
+    const generation = ++streamGeneration;
     if (window.videojs) {
       if (!kodikPlayer) {
         kodikPlayer = window.videojs(kodikVideoEl, {
@@ -467,21 +554,38 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           playsinline: true, preload: 'metadata', responsive: false,
         });
       }
+      if (kodikPlayer.one) {
+        kodikPlayer.one('error', () => {
+          if (!disposed && qualityVersion === requestVersion && generation === streamGeneration && playbackMode === 'inline' && kodikPlayer.error()) kodikFallback(currentEp.link);
+        });
+      }
+      bindProgressEvents();
+      kodikPlayer.autoplay?.(autoplay);
       kodikPlayer.src({ src: quality.url, type: 'application/x-mpegURL' });
-      kodikPlayer.play()?.catch(() => {});
+      if (autoplay) kodikPlayer.play()?.catch(() => {});
+      else kodikPlayer.pause();
     } else {
+      bindProgressEvents();
+      kodikVideoEl.onerror = () => {
+        if (!disposed && generation === streamGeneration && qualityVersion === requestVersion && playbackMode === 'inline') kodikFallback(currentEp.link);
+      };
       kodikVideoEl.src = quality.url;
-      kodikVideoEl.play().catch(() => {});
+      if (autoplay) kodikVideoEl.play().catch(() => {});
     }
     kodikFillQualities();
-    bindProgressEvents();
-    setTimeout(applyPendingSeek, 100);
+
     showTapSeek();
   }
 
+  page.querySelector('[data-native-fallback]').onclick = () => kodikFallback(currentEp.link);
   function kodikFallback(link) {
+    saveWatchProgress(true);
+    detachSeekGestures.reset();
+    requestVersion++;
+    setPlaybackMode('iframe');
     loading.style.display = 'none';
     kodikShowTools(false);
+    try { if (kodikPlayer) kodikPlayer.pause(); else kodikVideoEl.pause(); } catch { /* best effort */ }
     tapSeek?.classList.remove('on');
     if (kodikVideoEl) kodikVideoEl.style.display = 'none';
     iframe.hidden = false;
@@ -498,30 +602,51 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
   }
 
-  async function loadKodikAdFree(link) {
-    if (!(window.api && window.api.kodikVideo)) return kodikFallback(link);
+  async function openNative() {
+    const quality = kodikQualities[kodikQuality] || kodikQualities[0];
+    if (!quality || !window.api?.openDirectVideo) return;
+    const label = `${titleOf(anime)} · ${currentTr.title}${movie ? '' : ' · серия ' + currentEp.episode}`;
+    const version = requestVersion;
+    const saved = store.getOnlineState(id);
+    const result = await window.api.openDirectVideo(quality.url, {
+      trackProgress: true,
+      positionMs: saved?.episodeKey === watchProgressKey ? Number(saved.positionMs) || 0 : 0,
+      title: label,
+      qualities: kodikQualities.map(({ label, url }) => ({ label, url })),
+    });
+    if (disposed || version !== requestVersion || playbackMode !== 'native' || !result) return;
+    if (result.durationMs > 0 && Number.isFinite(result.positionMs) && result.positionMs >= 0) {
+      store.setOnlineState(id, { positionMs: Math.min(result.positionMs, result.durationMs),
+        durationMs: result.durationMs, progressAt: new Date().toISOString() });
+    }
+    if (result.error) kodikFallback(currentEp.link);
+  }
+
+  async function loadKodikAdFree(link, version) {
+    if (disposed || version !== requestVersion) return;
+    if (!window.api?.kodikVideo) return kodikFallback(link);
     loading.style.display = 'flex';
     kodikShowTools(false);
     try {
       const data = await window.api.kodikVideo(link);
+      if (disposed || !page.isConnected || version !== requestVersion) return;
       if (!data || !Array.isArray(data.qualities) || !data.qualities.length) throw new Error('Kodik не отдал ссылки');
-      kodikQualities = data.qualities;
+      kodikQualities = data.qualities.filter(q=>q && typeof q.url === 'string' && /^https:\/\//i.test(q.url));
+      if (!kodikQualities.length) throw new Error('Нет HTTPS-потоков');
       kodikQuality = 0;
       if (window.api.manualInstall && window.api.openDirectVideo) {
-        // Android: наш ExoPlayer — без рекламы, со скачиванием
+        setPlaybackMode('native');
         loading.style.display = 'none';
-        const label = `${titleOf(anime)}${currentTr ? ' · ' + currentTr.title : ''}${movie ? '' : ' · серия ' + currentEp.episode}`;
-        window.api.openDirectVideo(kodikQualities[0].url, {
-          title: label,
-          qualities: kodikQualities.map((quality) => ({ label: quality.label, url: quality.url })),
-        });
+        tapSeek?.classList.remove('on');
+        await openNative();
         return;
       }
       kodikPlayInline(0);
-      kodikShowTools(true);
+      if (version === requestVersion) kodikShowTools(true);
     } catch (err) {
+      if (disposed || !page.isConnected || version !== requestVersion) return;
       kodikFallback(link);
-      toast('Без рекламы не получилось: ' + (err && err.message ? err.message : err), 'error');
+      toast('Открыт запасной плеер Kodik', 'error');
     }
   }
 
@@ -555,6 +680,17 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
   }
   function select(tr, index) {
+    saveWatchProgress(true);
+    detachSeekGestures.reset();
+    const version = ++requestVersion;
+    const restoreTranslation = translationsEl.contains(document.activeElement);
+    const restoreEpisode = episodesEl.contains(document.activeElement);
+    setPlaybackMode('loading');
+    try { if (kodikPlayer) kodikPlayer.pause(); else kodikVideoEl.pause(); } catch { /* best effort */ }
+    iframe.hidden = true;
+    if (iframe.getAttribute('src')) iframe.removeAttribute('src');
+    tapSeek?.classList.remove('on');
+    kodikQualities = [];
     currentTr = tr;
     currentEp = tr.episodes[Math.max(0, Math.min(index, tr.episodes.length - 1))];
     watchProgressKey = makeProgressKey(tr, currentEp);
@@ -586,13 +722,15 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     });
 
     loading.style.display = 'flex';
-    loadKodikAdFree(currentEp.link);
+    loadKodikAdFree(currentEp.link, version);
     history.replaceState(null, '', `#/watch/${encodeURIComponent(id)}/${encodeURIComponent(trKey(tr))}/${currentEp.season}/${currentEp.episode}`);
 
     drawTranslations();
     drawEpisodes();
     drawBar();
-    page.querySelector('.file.current')?.scrollIntoView({ block: 'nearest' });
+    if (restoreTranslation && !phone) translationsEl.querySelector('.current:not([hidden])')?.focus({ preventScroll: true });
+    if (restoreEpisode && !phone) episodesEl.querySelector('.current')?.focus({ preventScroll: true });
+    if (!phone) page.querySelector('.file.current:not([hidden])')?.scrollIntoView({ block: 'nearest' });
 
     // ДОБАВЛЕНО В 1.6.3: статус в Discord — название и «Серия N из M»
     presenceStart = Date.now();
@@ -626,7 +764,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (event.data === iframe.src) finished();
   };
   const onPlayback = event => {
-    if (!page.isConnected || !tracked(currentEp) || event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
+    if (!page.isConnected || playbackMode !== 'iframe' || !iframe.getAttribute('src') || !tracked(currentEp) || event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
     if (event.data?.key === 'kodik_player_video_ended') finished();
   };
   window.addEventListener('message', onPlayback);
@@ -645,6 +783,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const same = tr.episodes.findIndex((ep) => ep.season === currentEp.season && ep.episode === currentEp.episode);
     select(tr, same >= 0 ? same : 0);
     phoneMode('ep'); // шторка: после выбора озвучки показываем серии
+    if (phone) page.querySelector('.sheet-tab[data-tab="ep"]')?.focus({ preventScroll: true });
   });
 
   page.querySelector('#episodes').addEventListener('click', (e) => {
@@ -663,25 +802,29 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     drawEpisodes();
     drawBar();
   });
-  page.querySelectorAll('[data-act="external"]').forEach((btn) => btn.addEventListener('click', () => {
-    // ДОБАВЛЕНО В 1.6.4: на Android отдельного окна плеера нет — кнопка скрыта
-    // Прямую ссылку Kodik открывать в окне нельзя (404), поэтому открываем
-    // локальную обёртку с тем же iframe — см. src/renderer/player-window.html
-    if (iframe.src) window.api.openPlayer(iframe.src, titleOf(anime));
+  page.querySelectorAll('[data-act="external"]').forEach((btn) => btn.addEventListener('click', async () => {
+    try {
+      if (playbackMode === 'native') await openNative();
+      else if (playbackMode === 'iframe' && window.api?.openPlayer && iframe.getAttribute('src')) await window.api.openPlayer(iframe.src, titleOf(anime));
+      else if (playbackMode === 'inline' && kodikPlayer?.requestFullscreen) kodikPlayer.requestFullscreen();
+      else if (onlinePlayer.requestFullscreen) await onlinePlayer.requestFullscreen();
+    } catch {
+      toast('Не удалось открыть плеер. Попробуй ещё раз или выбери другой источник.', 'error');
+    }
   }));
-
-  // ДОБАВЛЕНО В 1.8.0: телефонная шторка (открытие, вкладки, поиск озвучки)
+  search.addEventListener('input', filterTranslations);
+  function closeOnEscape(event) {
+    if (event.key === 'Escape' && page.classList.contains('sheet-open')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeSheet();
+    }
+  }
   if (phone) {
-    page.querySelector('[data-act="open-tr"]')?.addEventListener('click', () => { page.classList.add('sheet-open'); phoneMode('tr'); });
-    page.querySelector('[data-act="open-ep"]')?.addEventListener('click', () => { page.classList.add('sheet-open'); phoneMode('ep'); });
+    openers.forEach((btn) => btn.addEventListener('click', () => openSheet(btn.dataset.act === 'open-ep' ? 'ep' : 'tr', btn)));
     page.querySelectorAll('[data-act="close-sheet"]').forEach((btn) => btn.addEventListener('click', closeSheet));
     page.querySelectorAll('.sheet-tab').forEach((btn) => btn.addEventListener('click', () => phoneMode(btn.dataset.tab)));
-    page.querySelector('#tr-search')?.addEventListener('input', (event) => {
-      const query = event.target.value.trim().toLowerCase();
-      page.querySelectorAll('#translations .file').forEach((row) => {
-        row.hidden = !!query && !row.textContent.toLowerCase().includes(query);
-      });
-    });
+    document.addEventListener('keydown', closeOnEscape, true);
     phoneMode('tr');
   }
 
@@ -691,12 +834,16 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
 
   return () => {
     saveWatchProgress(true);
+    disposed = true;
+    requestVersion++;
+    if (phone) document.removeEventListener('keydown', closeOnEscape, true);
     window.removeEventListener('beforeunload', saveOnLeave);
     detachSeekGestures();
     clearTimeout(tapSeekTimer);
     channel?.close();
     window.removeEventListener('message', onPlayback);
     iframe.src = 'about:blank';
+    try { if (kodikPlayer) kodikPlayer.dispose(); else kodikVideoEl.pause(); } catch { /* already stopped */ }
     setPlaying(null); // ДОБАВЛЕНО В 1.6.3: убираем статус при уходе с страницы
   };
 }

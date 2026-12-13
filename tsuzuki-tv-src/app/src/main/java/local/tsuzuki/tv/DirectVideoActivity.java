@@ -72,10 +72,8 @@ public class DirectVideoActivity extends Activity {
     private long openingStop = 0;
     private String title = "";
     private boolean dragging = false;
-    private long lastTapDownAt = 0;
-    private float lastTapX = 0;
-    private float lastTapY = 0;
-    private boolean doubleTapCandidate = false;
+    private boolean playbackError;
+    private final Runnable singleTap = this::toggleOverlay;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -89,26 +87,45 @@ public class DirectVideoActivity extends Activity {
         if (player != null && player.isPlaying()) setOverlayVisible(false);
     };
 
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        final long now = System.currentTimeMillis();
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            float dx = event.getX() - lastTapX;
-            float dy = event.getY() - lastTapY;
-            doubleTapCandidate = lastTapDownAt > 0 && now - lastTapDownAt < 380
-                    && dx * dx + dy * dy < 80 * 80;
-            if (!doubleTapCandidate) {
-                lastTapDownAt = now;
-                lastTapX = event.getX();
-                lastTapY = event.getY();
+    // Only the video surface receives gestures. SeekBar and overlay buttons
+    // remain independent siblings and dispatch their own taps.
+    private void bindGestures() {
+        final android.view.ViewConfiguration config = android.view.ViewConfiguration.get(this);
+        final int delay = android.view.ViewConfiguration.getDoubleTapTimeout();
+        playerView.setOnTouchListener(new View.OnTouchListener() {
+            float x, y, lastX, lastY;
+            long lastUp = -1;
+            boolean valid;
+            @Override public boolean onTouch(View view, MotionEvent e) {
+                int action = e.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    x = e.getX(); y = e.getY(); valid = true;
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_CANCEL || e.getPointerCount() != 1 ||
+                        Math.hypot(e.getX()-x, e.getY()-y) > config.getScaledTouchSlop() ||
+                        e.getEventTime()-e.getDownTime() > delay) {
+                    valid = false;
+                    return true;
+                }
+                if (action != MotionEvent.ACTION_UP || !valid) return true;
+                long now = e.getEventTime();
+                if (lastUp >= 0 && now-lastUp <= delay &&
+                        Math.hypot(x-lastX, y-lastY) <= config.getScaledDoubleTapSlop() &&
+                        zone(x) == zone(lastX)) {
+                    handler.removeCallbacks(singleTap);
+                    lastUp = -1;
+                    handleDoubleTap(x);
+                } else {
+                    lastUp = now; lastX = x; lastY = y;
+                    handler.postDelayed(singleTap, delay);
+                }
+                return true;
             }
-        } else if (event.getAction() == MotionEvent.ACTION_UP && doubleTapCandidate) {
-            doubleTapCandidate = false;
-            lastTapDownAt = 0;
-            handleDoubleTap(event.getX());
-            return true;
-        }
-        return super.dispatchTouchEvent(event);
+            private int zone(float x) {
+                return x < playerView.getWidth()*.35f ? -1 : x > playerView.getWidth()*.65f ? 1 : 0;
+            }
+        });
     }
 
     private void handleDoubleTap(float x) {
@@ -142,7 +159,8 @@ public class DirectVideoActivity extends Activity {
             qualityUrls.add(url);
             qualityLabels.add("HD");
         }
-        int startIndex = Math.max(0, Math.min(qualityUrls.size() - 1, qualityIndex));
+        if (state != null) qualityIndex = Math.max(0, Math.min(qualityUrls.size()-1, state.getInt("quality",0)));
+        int startIndex = qualityIndex;
         player = new ExoPlayer.Builder(this).build();
 
         FrameLayout root = new FrameLayout(this);
@@ -152,14 +170,16 @@ public class DirectVideoActivity extends Activity {
         // Видео без стандартных элементов управления — оверлей свой.
         playerView = new PlayerView(this);
         playerView.setUseController(false);
+        playerView.setFocusable(false);
         playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         buildOverlay(root);
+        bindGestures();
         playerView.setPlayer(player);
         player.setMediaItem(MediaItem.fromUri(qualityUrls.get(startIndex)));
-        long resume = state != null ? state.getLong("position", 0) : 0;
+        long resume = state != null ? state.getLong("position", 0) : getIntent().getLongExtra("position", 0);
         if (resume > 0) player.seekTo(resume);
         player.addListener(new Player.Listener() {
             @Override
@@ -180,11 +200,12 @@ public class DirectVideoActivity extends Activity {
 
             @Override
             public void onPlayerError(PlaybackException error) {
+                playbackError = true;
                 Toast.makeText(DirectVideoActivity.this, "Не удалось воспроизвести: " + error.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
         player.prepare();
-        player.play();
+        if (state == null || state.getBoolean("playing",true)) player.play();
         showOverlayTemporarily();
         handler.post(ticker);
     }
@@ -277,13 +298,23 @@ public class DirectVideoActivity extends Activity {
         controls.addView(qualityButton);
         // ДОБАВЛЕНО В 1.9.0: скачивание текущей серии в MPEG-TS
         downloadButton = makeButton("⤓", -1, v -> downloadCurrent());
+        downloadButton.setContentDescription("Скачать серию");
         controls.addView(downloadButton);
-        bottomPanel.addView(controls);
+        android.widget.HorizontalScrollView actions = new android.widget.HorizontalScrollView(this);
+        actions.setHorizontalScrollBarEnabled(false);
+        actions.addView(controls);
+        bottomPanel.addView(actions);
 
         FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         bottomParams.gravity = Gravity.BOTTOM;
         overlay.addView(bottomPanel, bottomParams);
+        playButton.requestFocus();
+        playButton.setOnKeyListener((v, code, event) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) seekBy(code == KeyEvent.KEYCODE_DPAD_LEFT ? -10000L : 10000L);
+            return true;
+        });
     }
 
     private void toggleOverlay() {
@@ -319,6 +350,7 @@ public class DirectVideoActivity extends Activity {
     private void updatePlayButton() {
         boolean playing = player != null && player.isPlaying();
         playButton.setText(playing ? "⏸" : "▶");
+        playButton.setContentDescription(playing ? "Пауза" : "Воспроизвести");
     }
 
     private void updateProgress() {
@@ -343,8 +375,8 @@ public class DirectVideoActivity extends Activity {
     private void updateSkipButton(long positionSeconds) {
         if (skipOpening == null) return;
         boolean inOpening = openingStop > openingStart
-                && positionSeconds >= Math.max(0, openingStart - 8)
-                && positionSeconds <= openingStop + 2;
+                && openingStart >= 0 && positionSeconds >= openingStart
+                && positionSeconds < openingStop;
         skipOpening.setVisibility(inOpening ? View.VISIBLE : View.GONE);
     }
 
@@ -462,12 +494,15 @@ public class DirectVideoActivity extends Activity {
 
     private void seekBy(long deltaMs) {
         if (player == null) return;
-        player.seekTo(Math.max(0, player.getCurrentPosition() + deltaMs));
+        long target = Math.max(0, player.getCurrentPosition() + deltaMs);
+        long duration = player.getDuration();
+        player.seekTo(duration > 0 ? Math.min(duration, target) : target);
         showOverlayTemporarily();
     }
 
     private void skipOpening() {
-        if (player == null || openingStop <= openingStart) return;
+        if (player == null || openingStart < 0 || openingStop <= openingStart ||
+                player.getCurrentPosition() < openingStart * 1000L || player.getCurrentPosition() >= openingStop * 1000L) return;
         player.seekTo(openingStop * 1000L);
         showOverlayTemporarily();
     }
@@ -489,7 +524,8 @@ public class DirectVideoActivity extends Activity {
     private void cycleQuality() {
         if (player == null || qualityUrls.size() < 2) return;
         long position = player.getCurrentPosition();
-        boolean playing = player.isPlaying();
+        boolean playing = player.getPlayWhenReady();
+        playbackError = false;
         qualityIndex = (qualityIndex + 1) % qualityUrls.size();
         qualityButton.setText(qualityLabels.get(qualityIndex));
         player.setMediaItem(MediaItem.fromUri(qualityUrls.get(qualityIndex)));
@@ -523,6 +559,20 @@ public class DirectVideoActivity extends Activity {
     private TextView makeButton(String text, int widthPx, View.OnClickListener action) {
         TextView view = new TextView(this);
         view.setText(text);
+        view.setMinHeight(dp(46));
+        view.setMinWidth(dp(46));
+        view.setSingleLine(true);
+        view.setFocusable(true);
+        view.setOnFocusChangeListener((v, focused) -> {
+            if (focused) {
+                view.setBackgroundColor(0xFF74E3CA);
+                view.setTextColor(0xFF091515);
+                scheduleHide();
+            } else {
+                view.setBackgroundResource(R.drawable.direct_control_bg);
+                view.setTextColor(0xFFFFFFFF);
+            }
+        });
         view.setTextColor(0xFFFFFFFF);
         view.setTextSize(14);
         view.setGravity(Gravity.CENTER);
@@ -560,6 +610,12 @@ public class DirectVideoActivity extends Activity {
             finish();
             return true;
         }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            showOverlayTemporarily();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) speedButton.requestFocus();
+            else playButton.requestFocus();
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
             togglePlay();
             return true;
@@ -580,8 +636,23 @@ public class DirectVideoActivity extends Activity {
     }
 
     @Override
+    public void finish() {
+        if (player != null) {
+            setResult(RESULT_OK, new android.content.Intent()
+                    .putExtra("position", player.getCurrentPosition())
+                    .putExtra("duration", player.getDuration())
+                    .putExtra("error", playbackError));
+        }
+        super.finish();
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle state) {
-        if (player != null) state.putLong("position", player.getCurrentPosition());
+        if (player != null) {
+            state.putLong("position", player.getCurrentPosition());
+            state.putInt("quality",qualityIndex);
+            state.putBoolean("playing",player.getPlayWhenReady());
+        }
         super.onSaveInstanceState(state);
     }
 

@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -22,6 +23,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.File;
@@ -44,6 +47,11 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xFF0F1115);
         setContentView(web);
+        // Default priority lets the IME consume Back before the activity.
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
         hideSystemBars();
 
         WebSettings s = web.getSettings();
@@ -153,13 +161,30 @@ public class MainActivity extends Activity {
         if (id > 0) web.evaluateJavascript("location.hash = '#/anime/" + id + "'", null);
     }
 
-    // Кнопка «Назад» на пульте: назад по разделам приложения, на первом экране — выход
+    // Кнопка «Назад» до Android 13. Activity учитывает отпускание и отмену нажатия.
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
+        if (isFinishing() || isDestroyed()) return;
+        // WebView can keep a text connection after the keyboard has disappeared.
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(web);
+        if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && imm.hideSoftInputFromWindow(web.getWindowToken(), 0)) return;
+        }
+        web.evaluateJavascript("Boolean(window.closeTsStudio && window.closeTsStudio())", closed -> {
+            if ("true".equals(closed) || isFinishing() || isDestroyed()) return;
+            if (web.canGoBack()) web.goBack();
+            else finish();
+        });
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && web.canGoBack()) {
-            web.goBack();
-            return true;
-        }
         // Кнопка «Меню» на пульте = правый клик (например, «отметить все серии до этой»)
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             web.evaluateJavascript("window.__tvMenu && window.__tvMenu()", null);

@@ -412,9 +412,37 @@ public class NativeBridge {
         });
     }
 
+    private static final int REQ_TRACKED_VIDEO = 106;
+
+    @JavascriptInterface
+    public void openTrackedVideo(String id, String url, String title, String qualities, long positionMs) {
+        if (url == null || !url.startsWith("https://")) { fail(id, "Неверный адрес видео"); return; }
+        main.post(() -> {
+            if (pendingId.containsKey(REQ_TRACKED_VIDEO)) { fail(id, "Плеер уже открыт"); return; }
+            pendingId.put(REQ_TRACKED_VIDEO, id);
+            try {
+                Intent intent = new Intent(activity, DirectVideoActivity.class);
+                intent.putExtra("url", url).putExtra("title", title).putExtra("qualities", qualities)
+                      .putExtra("position", Math.max(0L, positionMs));
+                activity.startActivityForResult(intent, REQ_TRACKED_VIDEO);
+            } catch (RuntimeException error) {
+                pendingId.remove(REQ_TRACKED_VIDEO);
+                fail(id, "Не удалось открыть плеер");
+            }
+        });
+    }
+
     void onActivityResult(int code, int result, Intent data) {
         String id = pendingId.remove(code);
         if (id == null) return;
+        if (code == REQ_TRACKED_VIDEO) {
+            if (data == null || result != Activity.RESULT_OK) { ok(id, "null"); return; }
+            long position = data.getLongExtra("position", 0);
+            long duration = data.getLongExtra("duration", 0);
+            ok(id, "{\"positionMs\":" + position + ",\"durationMs\":" + duration +
+                    ",\"error\":" + data.getBooleanExtra("error", false) + "}");
+            return;
+        }
         Uri uri = (result == Activity.RESULT_OK && data != null) ? data.getData() : null;
         if (uri == null) { ok(id, "null"); return; } // пользователь отменил
 

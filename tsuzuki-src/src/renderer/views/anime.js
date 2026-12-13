@@ -138,6 +138,12 @@ export async function render(root, [id]) {
       return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
     };
 
+    const localAction = files.length ? `<button class="btn btn-accent ts-local-play" data-act="play">▶ Смотреть ${store.nextEpisode(id)} серию</button>` : '';
+    const onlineAction = isUnreleased()
+                  ? '<button class="btn ts-unreleased" disabled>⏳ Ещё не вышло</button>'
+                  : `<button class="btn btn-online" data-act="${onlineResume ? 'continue' : 'online'}" ${onlineResume ? `data-continue-tr="${esc(onlineInfo.tr || '')}" data-continue-season="${Number(onlineInfo.season) || 0}" data-continue-ep="${Number(onlineInfo.episode) || 1}"` : ''}>${onlineResume ? `▶︎ Продолжить серию ${Number(onlineInfo.episode) || 1} · ${fmtClock(onlinePosition)}` : '▶︎ Смотреть'}</button>`;
+    const togetherAction = !isUnreleased() ? '<a class="btn ts-together" href="#/watch-party">Смотреть вместе</a>' : '';
+
     return `
       <div class="anime-page">
         ${window.__deviceType === 'phone' ? `<div class="mobile-back-bar"><button class="mobile-back" data-act="back" aria-label="Назад">← Назад</button><span>${esc(title)}</span></div>` : ''}
@@ -147,7 +153,7 @@ export async function render(root, [id]) {
           <div class="hero-inner">
             ${poster ? `<img class="hero-poster" src="${esc(poster)}" alt="">` : '<div class="hero-poster"></div>'}
             <div class="hero-info">
-              <a class="back" data-act="back">← Назад</a>
+              <a class="back" href="#/catalog" data-act="back">← Назад</a>
               <h1 class="anime-title">${esc(title)}</h1>
               <div class="anime-sub">${esc([anime.name, anime.japanese].filter(Boolean).join(' · '))}</div>
               <div class="meta-row">${meta}</div>
@@ -156,20 +162,18 @@ export async function render(root, [id]) {
               ${anime.nextEpisodeAt ? `<div class="muted" style="margin-top:6px">Следующая серия: <b>${esc(formatDate(anime.nextEpisodeAt))}</b></div>` : ''}
 
               <div class="actions">
+                ${onlineAction + localAction}
                 ${(() => {
                   const st = CONFIG.STATUSES.find((s) => s.id === entry?.status);
                   return `<button class="btn status-btn" data-act="status-menu"${st ? ` style="--status-color:${st.color}"` : ''}>
                     <span class="status-dot"${st ? ` style="background:${st.color}"` : ''}></span>${st ? esc(st.label) : '＋ В список'}<span class="status-arrow">▾</span>
                   </button>`;
                 })()}
+                ${togetherAction}
                 <select class="select" data-act="score" title="Твоя оценка">
                   <option value="0">Оценка</option>
                   ${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${entry?.score === n ? 'selected' : ''}>★ ${n}</option>`).join('')}
                 </select>
-                ${files.length ? `<button class="btn btn-accent" data-act="play">▶ Смотреть ${store.nextEpisode(id)} серию</button>` : ''}
-                ${isUnreleased()
-                  ? '<button class="btn" disabled>⏳ Ещё не вышло</button>'
-                  : `<button class="btn btn-online" data-act="${onlineResume ? 'continue' : 'online'}" ${onlineResume ? `data-continue-tr="${esc(onlineInfo.tr || '')}" data-continue-season="${Number(onlineInfo.season) || 0}" data-continue-ep="${Number(onlineInfo.episode) || 1}"` : ''}>${onlineResume ? `▶ Продолжить с ${fmtClock(onlinePosition)}` : '▶ Смотреть'}</button>`}
                 ${manual ? `<button class="btn btn-sm btn-ghost" data-act="edit">✎ Редактировать</button>
                             <button class="btn btn-sm btn-danger" data-act="delete">Удалить</button>` : ''}
                 ${watched ? `<span class="muted">Просмотрено ${watched}${total ? ' из ' + total : ''}</span>` : ''}
@@ -646,7 +650,11 @@ export async function render(root, [id]) {
       if (d.goto) location.hash = `#/anime/${d.goto}`;
 
       switch (d.act) {
-        case 'back': history.back(); break;
+        case 'back':
+          if (e.cancelable) e.preventDefault();
+          if (history.length > 1) history.back();
+          else location.hash = '#/catalog';
+          break;
         case 'continue': {
           const tr = t.dataset.continueTr || '';
           const season = Number(t.dataset.continueSeason) || 0;

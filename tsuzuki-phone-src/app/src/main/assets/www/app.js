@@ -15,6 +15,8 @@ import { initStore, onChange, countByStatus, listEntries, getPrefs, getState, se
 import { checkAchievements } from './achievements.js';
 import { applyCustom } from './custom.js';
 import { getAnimesByIds } from './api/shikimori.js';
+import { installStudio } from './atelier.js';
+import { setPref as savePreference } from './store.js';
 import { applyAccent } from './theme.js';
 import { esc, toast } from './utils.js';
 import { installCardMenu } from './components/card-menu.js';
@@ -29,7 +31,12 @@ import { startTelemetry, showConsent, needsConsent } from './api/telemetry.js';
 
 // 2.1.0: экраны загружаются лениво. При старте парсится только текущий раздел,
 // а не все 20+ модулей сразу — это заметно ускоряет холодный запуск на телефоне.
+const DEVICE = window.__deviceType === 'phone' ? 'phone' : window.__deviceType === 'tv' ? 'tv' : 'desktop';
+const PHONE = DEVICE === 'phone';
+const COMPACT_NAV = DEVICE !== 'desktop';
 const ROUTES = {
+  home: () => import('./views/phone-home.js'),
+  profile: () => import('./views/phone-home.js').then((view) => ({ render: view.renderProfile })),
   account: () => import('./views/account.js'),
   'watch-party': () => import('./views/watch-party.js'),
   manga: () => import('./views/manga.js'),
@@ -54,7 +61,7 @@ const ROUTES = {
   recap: () => import('./views/recap.js'),
   autoscan: () => import('./views/autoscan.js'),
 };
-const DEFAULT_LOADER = ROUTES.catalog;
+const DEFAULT_LOADER = ROUTES.home;
 let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
 let navToken = 0;
@@ -95,7 +102,8 @@ function suppressTransientKeyboard(token) {
 
 async function navigate() {
   const token = ++navToken;
-  const [name = 'catalog', ...params] = location.hash.replace(/^#\/?/, '').split('/');
+  const [requestedName, ...params] = location.hash.replace(/^#\/?/, '').split('/');
+  const name = requestedName || 'home';
   const loadView = ROUTES[name] || DEFAULT_LOADER;
 
   // ДОБАВЛЕНО В 1.8.4: при переходе убираем фокус с поля — иначе на телефоне
@@ -111,8 +119,15 @@ async function navigate() {
 
   document.querySelectorAll('.nav a').forEach((a) => {
     // ИЗМЕНЕНО В 1.5: подразделы подсвечивают «родителя» в меню
-    const parent = { anime: 'catalog', reader: 'manga', recap: 'stats', autoscan: 'settings', privacy: 'settings' }[name];
-    a.classList.toggle('active', a.dataset.route === name || a.dataset.route === parent);
+    const parent = (COMPACT_NAV ? {
+      anime: 'catalog', watch: 'catalog', streams: 'catalog', manga: 'catalog', discover: 'catalog', reader: 'catalog',
+      ...(PHONE ? { calendar: 'home' } : {}), 'watch-party': 'home', add: 'library', account: 'profile', history: 'profile',
+      settings: 'profile', stats: 'profile', people: 'profile', recap: 'profile', autoscan: 'profile', privacy: 'profile',
+    } : { anime: 'catalog', watch: 'catalog', player: 'catalog', streams: 'catalog', reader: 'manga', recap: 'stats', autoscan: 'settings', privacy: 'settings', 'watch-party': 'home' })[name];
+    const active = a.dataset.route === name || a.dataset.route === parent;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
   });
 
   try {
@@ -180,12 +195,37 @@ function renderSidebarStats() {
     `Смотрю: <b>${counts.watching}</b><br>Просмотрено: <b>${counts.completed}</b><br>Серий всего: <b>${episodes}</b><br><span title="Оценка по длительности просмотренных серий">Часов: <b>${hoursLabel}</b></span>`;
 }
 
+function mountNavigation() {
+  document.body.classList.add(`ts-${DEVICE}-v2`);
+  const nav = document.querySelector('.nav');
+  const links = new Map(Array.from(nav.querySelectorAll('a')).map((a) => [a.dataset.route, a]));
+  const home = `<a href="#/home" data-route="home"><span class="nav-ico"><svg viewBox="0 0 24 24"><path d="m3 11 9-7 9 7v9h-6v-6H9v6H3z"/></svg></span>Главная</a>`;
+  const profile = `<a href="#/profile" data-route="profile"><span class="nav-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.3"/><path d="M4.5 20c0-3.8 3.4-6.2 7.5-6.2s7.5 2.4 7.5 6.2"/></svg></span>Профиль</a>`;
+  const get = (...routes) => routes.map((route) => links.get(route)?.outerHTML || '').join('');
+  nav.setAttribute('aria-label', 'Разделы Tsuzuki');
+  if (COMPACT_NAV) {
+    nav.innerHTML = home + get('catalog', 'library') + (PHONE ? '' : get('calendar')) + profile;
+  } else {
+    nav.innerHTML = home + get('catalog', 'discover', 'library', 'calendar', 'manga')
+      + '<div class="ts-nav-separator" role="presentation"></div>' + get('history', 'account', 'stats', 'people', 'settings');
+  }
+  const logo = document.querySelector('.logo');
+  if (logo) { logo.setAttribute('href', '#/home'); logo.setAttribute('title', 'На главную'); }
+}
+
 async function start() {
+  mountNavigation();
   await initStore();
   refreshBlocklist().then(() => { if (location.hash) navigate(); }).catch(() => {});
   installCardMenu();
   // Блокировка рекламы включена по умолчанию (можно выключить в «Настройках»)
   window.api.setAdblock(getPrefs().adblock !== false).catch(() => {});
+  installStudio(() => ({...getPrefs().custom,accent:getPrefs().accent}), ({accent,...custom}) => {
+    savePreference('accent',accent);
+    savePreference('custom',{...getPrefs().custom,...custom});
+    applyCustom();
+    window.dispatchEvent(new Event('studio-saved'));
+  });
   applyAccent();
   applyCustom(); // тема, размеры, настройки из «Внешний вид и поведение»
   renderSidebarStats();
@@ -195,8 +235,12 @@ async function start() {
   setTimeout(runAchievements, 1500);
   window.addEventListener('hashchange', navigate);
   window.addEventListener('unhandledrejection', (e) => toast(e.reason?.message || 'Ошибка', 'error'));
-  if (!location.hash) location.hash = '#/catalog';
-  else navigate();
+  if (!location.hash) {
+    // Landing is not a second history entry: Android TV's Back can leave the app.
+    try { history.replaceState(null, '', '#/home'); }
+    catch { location.hash = '#/home'; }
+  }
+  navigate();
 
   // Проверяем новые серии в фоне, чтобы не задерживать запуск
   setTimeout(checkNewEpisodes, 1200);

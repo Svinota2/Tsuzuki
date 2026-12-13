@@ -210,6 +210,10 @@ export async function render(root, [id, indexStr = '0']) {
   }
 
   function play(i) {
+    detachSeekGestures.reset();
+    if (video.readyState && video.currentTime>0 && !video.ended && i!==index)
+      store.savePosition(id, files[index].name, video.currentTime);
+    lastSave = 0;
     index = i;
     markedThisFile = store.isWatched(id, episodeOf[i]);
     video.src = files[i].url;
@@ -255,6 +259,9 @@ export async function render(root, [id, indexStr = '0']) {
     }
   });
 
+  for (const event of ['pause','seeked']) video.addEventListener(event,()=>{
+    if(video.readyState && !video.ended) store.savePosition(id,files[index].name,video.currentTime);
+  });
   video.addEventListener('timeupdate', () => {
     if (!video.duration) return;
     const now = video.currentTime;

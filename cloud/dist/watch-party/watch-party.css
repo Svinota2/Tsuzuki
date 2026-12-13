@@ -1,0 +1,25 @@
+.watch-party { color: var(--text, #e9ecf2); display: grid; gap: 1rem; max-width: 62rem; margin-inline: auto; margin-block-end: 1rem; }
+.watch-party [hidden] { display: none !important; }
+.watch-party :is(form, .wb-row) { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem; }
+.watch-party :is(.wb-box, .wb-chat) { background: var(--panel, #171a21); padding: 1rem; border: 1px solid var(--line, #333); border-radius: var(--radius, 12px); }
+.watch-party :is(input, select, button) { min-height: 2.75rem; max-width: 100%; padding: .5rem .75rem; border: 1px solid var(--line, #444); border-radius: var(--radius-sm, 8px); background: var(--panel-2, #1f232c); color: inherit; }
+.watch-party button { cursor: pointer; }
+.watch-party button:disabled { opacity: .56; cursor: default; }
+.watch-party button.wb-primary { background: var(--accent, #f56953); color: var(--accent-text, #fff); }
+.watch-party label { display: grid; gap: .25rem; }
+.watch-party input[type=checkbox] { min-height: auto; }
+.watch-party .wb-toggle { display: flex; align-items: center; gap: .6rem; }
+.watch-party .wb-status { min-height: 1.5em; color: var(--text-2, #adb4bf); }
+.watch-party .wb-video { display: block; width: 100%; max-height: 55vh; aspect-ratio: 16 / 9; background: #08090d; margin-block-end: .75rem; border-radius: var(--radius-sm, 8px); }
+.watch-party .wb-messages { display: grid; gap: .4rem; overflow: auto; max-height: 15rem; overflow-wrap: anywhere; overscroll-behavior: contain; }
+.watch-party .wb-messages p, .watch-party h2, .watch-party h3 { margin: 0; }
+.watch-party .wb-chat form { margin-top: .75rem; }
+.watch-party .wb-chat input { flex: 1 1 12rem; min-width: 0; }
+.watch-party .wb-room { display: grid; gap: .85rem; }
+.watch-party .wb-list { display: grid; gap: .55rem; margin-top: .55rem; }
+.watch-party .wb-playback { align-items: center; }
+.watch-party .wb-playback input { flex: 1 1 9rem; }
+@media (max-width: 480px) { .watch-party :is(.wb-box, .wb-chat) { padding: .75rem; } .watch-party form > label { flex: 1 1 8rem; } }
+
+.watch-party { padding-inline: max(0px, var(--tsz-safe-left, 0px)) max(0px, var(--tsz-safe-right, 0px)); }
+.watch-party [data-chat] input { font-size: 16px; }

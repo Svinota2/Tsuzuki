@@ -130,11 +130,12 @@ export async function render(root) {
       <div class="page">
         <h1 class="page-title">Настройки</h1>
         <div class="settings">
+          <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
           <div class="box"><h3>Смотреть вместе</h3><p class="muted">Приватная комната для друзей: общий старт, пауза, перемотка и чат.</p><a class="btn btn-accent" href="#/watch-party">Открыть комнаты</a></div>
           <div class="box"><h3>Аккаунт Tsuzuki</h3><a class="btn" href="#/account">Общая библиотека и вход</a></div>
           <div class="box">
             <h3>Акцентный цвет</h3>
-            <p>Цвет кнопок и отметок. Остальные цвета — в файле src/renderer/styles/theme.css.</p>
+            <p>Дополнительная палитра. Первая точка возвращает стандартный акцент.</p>
             <div class="accents">
               ${ACCENTS.map((c) => `<div class="accent-dot ${c === current ? 'active' : ''}" data-accent="${c}" style="background:${c}"></div>`).join('')}
             </div>
@@ -542,9 +543,11 @@ export async function render(root) {
   }
 
   draw();
+  window.addEventListener('studio-saved', draw);
   // Ctrl+R здесь работает как обычно — ничего снимать не нужно
   // ИЗМЕНЕНО В 1.6: при уходе со страницы снимаем «живой» слушатель статуса
   return () => {
+    window.removeEventListener('studio-saved', draw);
     if (liveUpdateListener) {
       window.removeEventListener('tsuzuki:update', liveUpdateListener);
       liveUpdateListener = null;

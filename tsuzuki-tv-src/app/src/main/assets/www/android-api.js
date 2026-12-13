@@ -288,7 +288,16 @@
   }
 
   window.api = {
+    kodikVideo: function (link) {
+      if (!B || typeof B.kodikVideo !== 'function') return Promise.resolve(null);
+      var url = new URL(link);
+      if (url.protocol !== 'https:' || !/(^|\.)kodik(player\.com|\.info|\.biz)$/.test(url.hostname)) return Promise.resolve(null);
+      return call('kodikVideo', url.href);
+    },
     openDirectVideo: function (url, opts) {
+      if (opts && opts.trackProgress && typeof B.openTrackedVideo === 'function') {
+        return call('openTrackedVideo', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0);
+      }
       if (opts && (opts.qualities || opts.openingStop)) {
         B.openDirectVideoEx(url, opts.title || '', Number(opts.openingStart) || 0, Number(opts.openingStop) || 0, JSON.stringify(opts.qualities || []));
       } else {

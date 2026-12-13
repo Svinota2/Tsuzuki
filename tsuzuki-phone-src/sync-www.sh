@@ -15,24 +15,30 @@ set -euo pipefail
 cd "$(dirname "$0")"
 SRC="${1:-../tsuzuki-src}/src/renderer"
 TV="${2:-../tsuzuki-tv-src}/tv-web"
-DST="app/src/main/assets/www"
+OUT="app/src/main/assets/www"
 [ -f "$SRC/index.html" ] || { echo "Не найден $SRC/index.html"; exit 1; }
 [ -f "$TV/android-api.js" ] || { echo "Не найден $TV/android-api.js (нужен TV-проект рядом)"; exit 1; }
 
-rm -rf "$DST"
-mkdir -p "$DST"
+# The checked-in host list is not part of the shared desktop renderer.
+[ -s "$OUT/adblock-hosts.txt" ] || { echo "Восстанови $OUT/adblock-hosts.txt из Git перед синхронизацией"; exit 1; }
+DST="$(mktemp -d "${OUT}.tmp.XXXXXX")"
+trap 'rm -rf "$DST"' EXIT
 cp -r "$SRC"/. "$DST"/
-rm -f "$DST/views/player.js.bak"
-cp "$TV/android-api.js" "$TV/tv-nav.js" "$TV/tv.css" "$DST"/
+rm -f "$DST/views/player.js.bak" "$DST/styles/redesign-desktop.css"
+cp "$OUT/adblock-hosts.txt" "$DST"/
+cp "$TV/android-api.js" "$TV/tv-nav.js" "$TV/tv.css" "$TV/player-embed.html" "$DST"/
 cp phone-web/phone.css "$DST"/
 
 python3 - "$DST/index.html" <<'PY'
 import sys
 p = sys.argv[1]
 s = open(p, encoding='utf-8').read()
+s = s.replace('  <link rel="stylesheet" href="styles/redesign-desktop.css" />\n', '', 1)
 s = s.replace('<meta charset="UTF-8" />', '<meta charset="UTF-8" />\n  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />', 1)
 s = s.replace('<link rel="stylesheet" href="styles/app.css" />', '<link rel="stylesheet" href="styles/app.css" />\n  <link rel="stylesheet" href="tv.css" />\n  <link rel="stylesheet" href="phone.css" />', 1)
 s = s.replace('<script type="module" src="app.js"></script>', '<script>window.__deviceType = "phone";</script>\n  <script src="android-api.js"></script>\n  <script type="module" src="app.js"></script>\n  <script src="tv-nav.js" defer></script>', 1)
 open(p, 'w', encoding='utf-8').write(s)
 PY
-echo "Готово: $DST"
+rm -rf "$OUT"
+mv "$DST" "$OUT"
+echo "Готово: $OUT"

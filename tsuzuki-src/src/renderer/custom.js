@@ -12,6 +12,7 @@
 // ============================================================
 
 import { CONFIG } from './config.js';
+import { paint } from './atelier.js';
 import { getPrefs, setPref } from './store.js';
 import { refresh as refreshPresence } from './api/presence.js'; // ДОБАВЛЕНО В 1.6.2
 
@@ -124,6 +125,7 @@ export function applyCustom() {
   root.style.zoom = values.uiScale / 100;
   root.classList.toggle('no-anim', !values.animations);
 
+  paint({...getPrefs().custom,accent:getPrefs().accent});
   const stats = document.getElementById('sidebar-stats');
   if (stats) stats.style.display = values.SHOW_SIDEBAR_STATS ? '' : 'none';
 
