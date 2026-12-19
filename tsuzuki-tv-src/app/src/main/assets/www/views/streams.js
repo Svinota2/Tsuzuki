@@ -15,10 +15,10 @@ export async function render(root, [id]) {
     root.innerHTML = `<div class="empty"><div class="empty-big">⏳</div>
       <b>${esc(titleOf(anime))}</b> ещё не вышел.<br>
       <span class="faint">Плееры появятся после премьеры.</span><br><br>
-      <a class="btn btn-ghost" href="#/anime/${esc(id)}">Назад к тайтлу</a></div>`;
+<a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад к тайтлу</a></div>`;
     return;
   }
-  root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}">← К тайтлу</a>
+root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">← К тайтлу</a>
     <h1>${esc(titleOf(anime))}</h1><h2>Выбрать плеер</h2>
     <a class="btn btn-online" href="#/watch/${esc(id)}">Kodik</a>
     <h3>Прямая ссылка на видео</h3>
@@ -213,16 +213,21 @@ export async function render(root, [id]) {
     const getTime = () => (libriaPlayer ? libriaPlayer.currentTime() : videoEl.currentTime);
     const setTime = (value) => { if (libriaPlayer) libriaPlayer.currentTime(value); else videoEl.currentTime = value; };
     const skipBtn = libriaPlayerHost.querySelector('[data-skip-opening]');
+    const openingValid = () => {
+      const duration = Number(libriaPlayer ? libriaPlayer.duration() : videoEl.duration);
+      return !!opening && Number.isFinite(duration) && duration > 0
+        && opening.start >= 0 && opening.stop > opening.start && opening.stop <= duration;
+    };
     const updateSkip = () => {
-      if (!opening) return;
+      if (!openingValid()) { skipBtn.hidden = true; return; }
       const time = getTime();
-      skipBtn.hidden = !(opening.start >= 0 && time >= opening.start && time < opening.stop);
+      skipBtn.hidden = !(time >= opening.start && time < opening.stop);
     };
     if (libriaPlayer) libriaPlayer.on('timeupdate', updateSkip); else videoEl.ontimeupdate = updateSkip;
     libriaPlayerHost.onclick = (event) => {
       const seek = event.target.closest('[data-seek]');
       if (seek) { setTime(Math.max(0, getTime() + Number(seek.dataset.seek))); return; }
-      if (event.target.closest('[data-skip-opening]') && opening && !skipBtn.hidden && getTime() < opening.stop) { setTime(opening.stop); return; }
+      if (event.target.closest('[data-skip-opening]') && openingValid() && !skipBtn.hidden && getTime() >= opening.start && getTime() < opening.stop) { setTime(opening.stop); return; }
       if (event.target.closest('[data-libria-download]')) {
         const quality = qualities[libriaQuality] || qualities[0];
         downloadHls(quality.url, label, libriaPlayerHost.querySelector('[data-libria-status]'));

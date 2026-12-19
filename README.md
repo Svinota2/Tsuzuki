@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/версия-1.9.1-ff5d48?style=for-the-badge" alt="Версия 1.9.1"></a>
+  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/версия-2.1.2-ff5d48?style=for-the-badge" alt="Версия 2.1.2"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Linux-deb%20%7C%20tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Android-6.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 6.0+"></a>
@@ -25,6 +25,17 @@
 </p>
 
 ---
+
+## Что нового в 2.1.2
+
+- **Windows:** цельный ромб цвета акцента в боковом меню, единая статичная иконка EXE и установщика, убран горизонтальный скролл меню.
+- **Каталог:** «Повторить» после сбоя сохраняет фильтры, «Очистить» сохраняет сортировку; поиск работает по Enter, а после возврата с тайтла фокус остаётся на той же карточке.
+- **Kodik:** до 20 недавних позиций на тайтл отдельно по озвучке, сезону и серии; после Android-плеера показываются время и «Продолжить»; поздние ответы старого запуска игнорируются.
+- **Kodik:** поддержаны новые protocol-relative HLS-ссылки (`//cloud…` → `https://…`) в ПК-версии и Android-плеере.
+- **Плеер:** исправлена петля «К тайтлу → Назад → плеер», переключение серий 7 → 8 → 7 не плодит записи истории.
+- **Жесты:** двойной тап ±10 с не срабатывает после отменённого жеста; пропуск опенинга AniLibria — только в валидном интервале внутри длительности видео.
+- **TV:** фокус входит в выбор источника, OK запускает выбранный вариант, Back возвращает фокус на ту же карточку.
+- **Сборки:** Windows/Linux 2.1.2, Android Phone/TV versionCode 45; единая подпись Android и обновлённые `version*.json`.
 
 ## ✨ Главное
 
@@ -53,12 +64,17 @@
 
 | Устройство | Файл |
 |---|---|
-| 💻 Windows 10/11 | `Tsuzuki-Setup.exe` — установщик, обновляется сам |
-| 💻 Windows без установки | `Tsuzuki-win-x64.zip` |
-| 🐧 Linux (Ubuntu, Debian, Mint) | `Tsuzuki-1.9.1-amd64.deb` |
-| 🐧 Linux, любой дистрибутив | `Tsuzuki-1.9.1-linux-x64.tar.gz` |
-| 📺 Android TV и приставки | `Tsuzuki-TV.apk` |
-| 📱 Android-телефон | `Tsuzuki-Phone.apk` |
+| 💻 Windows 10/11 | [`Tsuzuki-Setup.exe`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Setup.exe) — установщик, обновляется сам |
+| 💻 Windows без установки | [`Tsuzuki-2.1.2-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.2-win.zip) |
+| 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.2-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.2-amd64.deb) |
+| 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.2-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.2-linux-x64.tar.gz) |
+| 📺 Android TV и приставки | [`Tsuzuki-TV.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-TV.apk) |
+| 📱 Android-телефон | [`Tsuzuki-Phone.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Phone.apk) |
+
+Манифесты обновлений: [`version.json`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/version.json),
+[`version-phone.json`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-phone.json),
+[`version-tv.json`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/version-tv.json).
+Контрольные суммы — [`SHA256.txt`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/SHA256.txt).
 
 ## 🛠 Установка
 
@@ -73,9 +89,9 @@
 ### Linux
 
 ```bash
-sudo apt install ./Tsuzuki-1.9.1-amd64.deb        # Ubuntu, Debian, Mint
+sudo apt install ./Tsuzuki-2.1.2-amd64.deb        # Ubuntu, Debian, Mint
 # или портативно:
-tar xzf Tsuzuki-1.9.1-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuzuki
+tar xzf Tsuzuki-2.1.2-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuzuki
 ```
 
 ### Android TV и телефон
@@ -95,6 +111,7 @@ tar xzf Tsuzuki-1.9.1-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuz
 **Библиотека и каталог**
 - Сезоны и части франшизы в одной карточке, отдельный переключатель «OVA и спешлы»
 - Чистый поиск без клипов и промо, сортировка «Лучшие» с учётом числа оценок
+- Повтор загрузки после сбоя и очистка фильтров без сброса выбранной сортировки; Enter в поиске и возврат фокуса на карточку
 - Календарь онгоингов, история просмотра, «Продолжить просмотр»
 - «Люди»: профили пользователей Shikimori, друзья, их оценки и активность
 - Импорт списков из MyAnimeList, Shikimori, Kitsu (файл .xml), AniList (по нику) и **Anixart** (экспорт закладок .txt/.csv)
@@ -103,6 +120,7 @@ tar xzf Tsuzuki-1.9.1-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuz
 **Просмотр**
 - Выбор плеера перед просмотром: Kodik, AniLibria, свои файлы или своя ссылка
 - Kodik без рекламы: серии играют в своём плеере по прямым HLS-ссылкам, сторонний iframe не запускается
+- Локальная история Kodik: до 20 позиций на тайтл по озвучке, сезону и серии; время и «Продолжить» после Android-плеера
 - Скачивание серий с прогрессом: MP4 на ПК, MPEG-TS на телефоне/ТВ (папка `Movies/Tsuzuki`)
 - Свой плеер: ±10 секунд, пропуск опенинга, качество и скорость; автоотметка серий
 - Автораскладка общей папки с аниме: таблица «папка → тайтл» с процентом уверенности, ничего не привязывается без подтверждения

@@ -901,9 +901,14 @@ public class NativeBridge {
                     if (rows == null || rows.length() == 0) continue;
                     String src = rows.getJSONObject(0).optString("src", "");
                     if (src.isEmpty()) continue;
+                    String decoded = kodikDecode(src).trim();
+                    // Kodik отдаёт protocol-relative ссылки //cloud....mp4:hls:manifest.m3u8
+                    if (decoded.startsWith("//")) decoded = "https:" + decoded;
+                    if (decoded.startsWith("http://")) decoded = "https://" + decoded.substring(7);
+                    if (!decoded.startsWith("https://")) continue;
                     JSONObject quality = new JSONObject();
                     quality.put("label", label + "p");
-                    quality.put("url", kodikDecode(src));
+                    quality.put("url", decoded);
                     qualities.put(quality);
                 }
                 if (qualities.length() == 0) throw new Exception("не удалось расшифровать ссылки");

@@ -30,6 +30,9 @@ const state = {
   items: [],
   done: false,      // больше страниц нет
   loading: false,
+  error: null,
+  focusId: null,
+  focusSearchAfterLoad: false,
   scroll: 0,
   franchises: new Map(), // франшиза → { id карточки-представителя, сколько ещё сезонов спрятано }
 };
@@ -59,6 +62,7 @@ export async function render(root) {
         <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
         <label class="catalog-sort"><span>Сортировать</span><select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select></label>
         <button type="button" class="btn catalog-filter-toggle" data-act="toggle-filters" aria-expanded="false">Фильтры</button>
+        <button type="button" class="btn btn-ghost catalog-clear" data-act="clear-filters" id="clear-filters">Очистить</button>
         <div class="catalog-filters" id="catalog-filters">
           <select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select>
           <select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select>
@@ -133,15 +137,60 @@ export async function render(root) {
 
   function drawBelow() {
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
+    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error.message || state.error)}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
     else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>Ничего не нашлось</div>`;
     else if (state.done) below.innerHTML = '';
     else below.innerHTML = `<div class="load-more"><button class="btn" id="more">Показать ещё</button></div>`;
+  }
+
+  const hasActiveFilters = () => !!(state.search || state.kind || state.status || state.genre || state.year || state.season || state.rating);
+  function syncClearButton() {
+    const button = root.querySelector('#clear-filters');
+    if (button) button.disabled = !hasActiveFilters();
+  }
+  function restoreCatalogFocus() {
+    if (state.focusSearchAfterLoad) {
+      state.focusSearchAfterLoad = false;
+      root.querySelector('#q')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!state.focusId) return;
+    const card = grid.querySelector(`[data-open="${CSS.escape(String(state.focusId))}"]`);
+    if (!card) return;
+    state.focusId = null;
+    card.focus({ preventScroll: true });
+  }
+  function clearFilters() {
+    state.search = '';
+    state.kind = '';
+    state.status = '';
+    state.genre = '';
+    state.year = '';
+    state.season = '';
+    state.rating = '';
+    state.focusId = null;
+    state.focusSearchAfterLoad = true;
+    const query = root.querySelector('#q');
+    if (query) query.value = '';
+    for (const id of ['kind', 'status', 'year', 'season', 'rating']) {
+      const select = root.querySelector('#' + id);
+      if (select) select.value = '';
+    }
+    root.querySelectorAll('#genre input[type="checkbox"]').forEach((input) => { input.checked = false; });
+    const genreLabel = root.querySelector('#genre-label');
+    if (genreLabel) genreLabel.textContent = 'Жанры';
+    syncClearButton();
+    load(true);
+    requestAnimationFrame(() => {
+      if (root.isConnected) root.querySelector('#q')?.focus({ preventScroll: true });
+    });
   }
 
   let autoLoads = 0;
   async function load(reset) {
     if (state.loading) { if (reset) state.reload = true; return; }
     if (reset) autoLoads = 0;
+    state.error = null;
     if (reset) {
       state.page = 1;
       state.items = [];
@@ -169,11 +218,13 @@ export async function render(root) {
       state.done = (items.rawCount ?? items.length) < CONFIG.PAGE_SIZE;
       state.page++;
       drawItems(items, !reset);
+      restoreCatalogFocus();
       // после чистки страница могла почти опустеть — сразу догружаем следующую
       // (не больше 5 раз подряд, чтобы не засыпать Shikimori запросами)
       autoLoads = grid.children.length < 12 ? autoLoads + 1 : 0;
       if (!state.done && autoLoads > 0 && autoLoads <= 5) setTimeout(() => load(false), 350);
     } catch (err) {
+      state.error = err;
       toast('Не удалось загрузить каталог: ' + err.message, 'error');
     } finally {
       state.loading = false;
@@ -186,7 +237,16 @@ export async function render(root) {
   const onSearch = debounce(() => load(true), CONFIG.SEARCH_DELAY_MS);
   root.querySelector('#q').addEventListener('input', (e) => {
     state.search = e.target.value;
+    syncClearButton();
     onSearch();
+  });
+  root.querySelector('#q').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    onSearch.cancel();
+    state.search = e.currentTarget.value;
+    state.focusSearchAfterLoad = true;
+    load(true);
   });
   for (const id of ['order', 'kind', 'status', 'genre', 'year', 'season', 'rating']) {
     root.querySelector('#' + id).addEventListener('change', (e) => {
@@ -199,11 +259,20 @@ export async function render(root) {
         state.year = String(new Date().getFullYear());
         root.querySelector('#year').value = state.year;
       }
+      syncClearButton();
       load(true);
     });
   }
   page.addEventListener('click', (e) => {
     if (e.target.closest('#more')) return load(false);
+    if (e.target.closest('#retry-catalog')) {
+      state.focusSearchAfterLoad = true;
+      return load(!state.items.length);
+    }
+    if (e.target.closest('[data-act="clear-filters"]')) {
+      clearFilters();
+      return;
+    }
 
     const filterToggle = e.target.closest('[data-act="toggle-filters"]');
     if (filterToggle) {
@@ -217,13 +286,23 @@ export async function render(root) {
     const card = e.target.closest('[data-open]');
     if (card) {
       state.scroll = root.scrollTop;
+      state.focusId = card.dataset.open;
       location.hash = `#/anime/${card.dataset.open}`;
     }
+  });
+  page.addEventListener('keydown', (e) => {
+    if (e.target.closest('#q')) return;
+    const card = e.target.closest('.card[data-open]');
+    if (!card || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    state.scroll = root.scrollTop;
+    state.focusId = card.dataset.open;
+    location.hash = `#/anime/${card.dataset.open}`;
   });
 
   // Автоподгрузка, когда долистал до низа
   const onScroll = () => {
-    if (!state.done && !state.loading && root.scrollTop + root.clientHeight > root.scrollHeight - 600) load(false);
+    if (!state.error && !state.done && !state.loading && root.scrollTop + root.clientHeight > root.scrollHeight - 600) load(false);
   };
   root.addEventListener('scroll', onScroll);
 
@@ -232,10 +311,12 @@ export async function render(root) {
     drawItems(state.items, false);
     drawBelow();
     root.scrollTop = state.scroll;
+    restoreCatalogFocus();
   } else {
     root.scrollTop = 0;
     load(true);
   }
+  syncClearButton();
 
   // Вызовется при уходе со страницы
   return () => {
@@ -249,7 +330,8 @@ export async function render(root) {
 export function resetCatalog() {
   state.items = [];
   state.franchises = new Map();
-  state.order = null;
   state.page = 1;
   state.done = false;
+  state.error = null;
+  state.focusId = null;
 }

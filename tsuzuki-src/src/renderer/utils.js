@@ -17,10 +17,12 @@ export function esc(value) {
 // Задержка вызова: функция сработает, только когда пользователь перестанет печатать
 export function debounce(fn, ms) {
   let t;
-  return (...args) => {
+  const wrapped = (...args) => {
     clearTimeout(t);
     t = setTimeout(() => fn(...args), ms);
   };
+  wrapped.cancel = () => clearTimeout(t);
+  return wrapped;
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

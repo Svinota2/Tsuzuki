@@ -16,6 +16,60 @@ import { setPlaying } from '../api/presence.js'; // ДОБАВЛЕНО В 1.6.3:
 // Кеш ответов Kodik: id тайтла + токен → список озвучек
 const cache = new Map();
 const VOICE_USAGE_KEY = 'tsuzuki.kodik.voice-usage.v1';
+const KODIK_POSITIONS_KEY = 'tsuzuki.kodik.positions.v1';
+const KODIK_POSITIONS_MAX = 20;
+
+function readKodikPositions() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(KODIK_POSITIONS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+
+// Локальная история позиций Kodik: до 20 записей на тайтл, ключ — озвучка + сезон + серия.
+// Хранилище отдельное от облачной карточки «Продолжить», поэтому старые клиенты его не затирают.
+function getKodikPosition(titleId, tr, season, episode) {
+  const rows = readKodikPositions()[String(titleId)];
+  if (!Array.isArray(rows)) return null;
+  return rows.find((row) => String(row.tr) === String(tr)
+    && Number(row.season) === Number(season) && Number(row.episode) === Number(episode)) || null;
+}
+
+function saveKodikPosition(titleId, tr, trTitle, season, episode, positionMs, durationMs) {
+  const time = Number(positionMs);
+  if (!Number.isFinite(time) || time < 1000) return null;
+  const duration = Number(durationMs);
+  const row = {
+    tr: String(tr),
+    trTitle: String(trTitle || ''),
+    season: Number(season) || 0,
+    episode: Number(episode) || 0,
+    positionMs: Math.max(0, Math.round(time)),
+    durationMs: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0,
+    updatedAt: Date.now(),
+  };
+  if (row.durationMs) row.positionMs = Math.min(row.positionMs, row.durationMs);
+  try {
+    const all = readKodikPositions();
+    const key = String(titleId);
+    const previous = Array.isArray(all[key]) ? all[key] : [];
+    const rows = [row, ...previous.filter((old) => !(String(old.tr) === row.tr
+      && Number(old.season) === row.season && Number(old.episode) === row.episode))]
+      .sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt))
+      .slice(0, KODIK_POSITIONS_MAX);
+    all[key] = rows;
+    localStorage.setItem(KODIK_POSITIONS_KEY, JSON.stringify(all));
+  } catch { /* localStorage может быть недоступен */ }
+  return row;
+}
+
+function fmtPosition(ms) {
+  const total = Math.max(0, Math.round(Number(ms) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
 
 function voiceUsage() {
   try { return JSON.parse(localStorage.getItem(VOICE_USAGE_KEY) || '{}') || {}; }
@@ -61,7 +115,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     } catch (err) {
       root.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>Не удалось загрузить тайтл:<br>
         <span class="faint">${esc(err.message)}</span><br><br>
-        <a class="btn btn-ghost" href="#/anime/${esc(id)}">Назад</a></div>`;
+<a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад</a></div>`;
       return;
     }
   }
@@ -78,7 +132,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     root.innerHTML = `<div class="empty"><div class="empty-big">⏳</div>
       <b>${esc(titleOf(anime))}</b> ещё не вышел.<br>
       <span class="faint">Онлайн-просмотр появится после премьеры.</span><br><br>
-      <a class="btn btn-ghost" href="#/anime/${esc(id)}">Назад к тайтлу</a></div>`;
+<a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад к тайтлу</a></div>`;
     return;
   }
 
@@ -105,7 +159,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
         : 'Возможно, для него ещё нет озвучек или он привязан к другому id Shikimori.'}</span><br><br>
       ${manual ? `<a class="btn btn-ghost" href="#/add/${esc(id)}">Редактировать запись</a>` : ''}
       <a class="btn" href="#/streams/${esc(id)}">Другие плееры</a>
-      <a class="btn btn-ghost" href="#/anime/${esc(id)}">Назад к тайтлу</a></div>`;
+<a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад к тайтлу</a></div>`;
     return;
   }
 
@@ -180,9 +234,9 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     <div class="player-page watch-page ts-player">
       <section class="player-main" aria-label="Просмотр">
         <header class="player-top">
-          <a class="btn btn-sm btn-ghost ts-player-back" href="#/anime/${esc(id)}">← К тайтлу</a>
+<a class="btn btn-sm btn-ghost ts-player-back" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">← К тайтлу</a>
           <div class="ts-player-title"><span>KODIK · ОНЛАЙН</span>
-            <h1 class="t ttl"><a href="#/anime/${esc(id)}">${esc(titleOf(anime))}</a></h1>
+<h1 class="t ttl"><a href="#/anime/${esc(id)}" data-back-title="${esc(id)}">${esc(titleOf(anime))}</a></h1>
           </div>
           <a class="btn btn-sm btn-ghost ts-player-source" href="#/streams/${esc(id)}">Другие источники</a>
         </header>
@@ -221,6 +275,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <span class="faint grow" id="kodik-download-status" role="status"></span>
         </div>
         <p class="gesture-hint" hidden></p>
+        <div class="ts-resume-bar" data-resume-bar hidden>
+          <span data-resume-text></span>
+          <button type="button" class="btn btn-sm btn-accent" data-act="resume">Продолжить</button>
+        </div>
         <button type="button" class="btn" data-native-fallback hidden>Открыть встроенный Kodik</button>
       </section>
 
@@ -259,7 +317,28 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   let playbackMode = 'loading';
   let requestVersion = 0;
   let streamGeneration = 0;
+  let nativeRequest = 0;
   let disposed = false;
+  const resumeBar = page.querySelector('[data-resume-bar]');
+  const resumeText = page.querySelector('[data-resume-text]');
+  const resumeButton = page.querySelector('[data-act="resume"]');
+  function currentLocalPosition() {
+    if (!currentTr || !currentEp) return null;
+    return getKodikPosition(id, trKey(currentTr), currentEp.season, currentEp.episode);
+  }
+  function drawResumeBar() {
+    if (!resumeBar) return;
+    const saved = currentLocalPosition();
+    const position = Number(saved?.positionMs);
+    const duration = Number(saved?.durationMs);
+    const show = Number.isFinite(position) && position > 1000
+      && (!(duration > 0) || position < duration - 1000);
+    resumeBar.hidden = !show;
+    if (show) {
+      resumeText.textContent = `Остановились на ${fmtPosition(position)}${duration > 0 ? ' · ' + fmtPosition(duration) : ''}`;
+      resumeButton.dataset.resumeMs = String(position);
+    }
+  }
   function setPlaybackMode(mode) {
     playbackMode = mode;
     page.dataset.playback = mode;
@@ -273,6 +352,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       : 'Двойной тап или щелчок по краям перематывает на 10 с. По центру — пауза.';
     page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
     page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
+    drawResumeBar();
   }
   let kodikPlayer = null;
   let kodikQualities = [];
@@ -365,6 +445,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       durationMs: Math.max(0, Math.round(playback.duration)),
       progressAt: now,
     });
+    saveKodikPosition(id, trKey(currentTr), currentTr.title, currentEp.season, currentEp.episode, playback.time, playback.duration);
+    drawResumeBar();
     lastProgressSave = Date.now();
   }
 
@@ -606,21 +688,61 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const quality = kodikQualities[kodikQuality] || kodikQualities[0];
     if (!quality || !window.api?.openDirectVideo) return;
     const label = `${titleOf(anime)} · ${currentTr.title}${movie ? '' : ' · серия ' + currentEp.episode}`;
-    const version = requestVersion;
-    const saved = store.getOnlineState(id);
+    const seq = ++nativeRequest;
+    const startVersion = requestVersion;
+    const startKey = watchProgressKey;
+    const startTr = currentTr;
+    const startEp = currentEp;
+    const localSaved = getKodikPosition(id, trKey(startTr), startEp.season, startEp.episode);
+    const cloudSaved = store.getOnlineState(id);
+    const startPosition = localSaved?.positionMs
+      || (cloudSaved?.episodeKey === startKey ? Number(cloudSaved.positionMs) || 0 : 0);
     const result = await window.api.openDirectVideo(quality.url, {
       trackProgress: true,
-      positionMs: saved?.episodeKey === watchProgressKey ? Number(saved.positionMs) || 0 : 0,
+      positionMs: startPosition,
       title: label,
       qualities: kodikQualities.map(({ label, url }) => ({ label, url })),
     });
-    if (disposed || version !== requestVersion || playbackMode !== 'native' || !result) return;
-    if (result.durationMs > 0 && Number.isFinite(result.positionMs) && result.positionMs >= 0) {
-      store.setOnlineState(id, { positionMs: Math.min(result.positionMs, result.durationMs),
-        durationMs: result.durationMs, progressAt: new Date().toISOString() });
+    // Поздний ответ от старого запуска/серии/озвучки не должен менять позицию и UI.
+    if (disposed || seq !== nativeRequest || startVersion !== requestVersion || startKey !== watchProgressKey
+      || startTr !== currentTr || startEp !== currentEp || playbackMode !== 'native' || !result) return;
+    const resultDuration = Number(result.durationMs);
+    const resultPosition = Number(result.positionMs);
+    if (resultDuration > 0 && Number.isFinite(resultPosition) && resultPosition >= 0) {
+      const now = new Date().toISOString();
+      const position = Math.min(resultPosition, resultDuration);
+      saveKodikPosition(id, trKey(currentTr), currentTr.title, currentEp.season, currentEp.episode, position, resultDuration);
+      store.setOnlineState(id, {
+        tr: trKey(currentTr), trTitle: currentTr.title,
+        season: currentEp.season, episode: currentEp.episode,
+        title: titleOf(anime), poster: anime.poster?.mainUrl || '',
+        kind: anime.kind, animeStatus: anime.status,
+        episodeKey: watchProgressKey, sourceKey: watchSourceKey, sourceKind: 'kodik',
+        positionMs: position, durationMs: resultDuration, progressAt: now,
+      });
+      pendingSeekMs = position;
+      drawResumeBar();
     }
     if (result.error) kodikFallback(currentEp.link);
   }
+
+  page.querySelectorAll('[data-act="resume"]').forEach((button) => button.addEventListener('click', async () => {
+    const savedCurrent = currentLocalPosition();
+    if (!savedCurrent || !(Number(savedCurrent.positionMs) > 1000)) return;
+    if (playbackMode === 'native' || window.api?.manualInstall) {
+      await openNative();
+      return;
+    }
+    pendingSeekMs = Number(savedCurrent.positionMs);
+    progressStarted = true;
+    if (playbackMode === 'inline') {
+      applyPendingSeek();
+      try {
+        if (kodikPlayer?.play) await kodikPlayer.play();
+        else await kodikVideoEl.play();
+      } catch { /* автовоспроизведение может требовать жест */ }
+    }
+  }));
 
   async function loadKodikAdFree(link, version) {
     if (disposed || version !== requestVersion) return;
@@ -697,8 +819,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     watchSourceKey = makeSourceKey(tr);
     const saved = store.getOnlineState(id);
     const sameEpisode = saved && saved.episodeKey === watchProgressKey && saved.sourceKey === watchSourceKey;
-    pendingSeekMs = sameEpisode && Number.isFinite(Number(saved.positionMs)) && Number(saved.positionMs) > 1000
-      ? Number(saved.positionMs) : null;
+    const localSaved = getKodikPosition(id, trKey(tr), currentEp.season, currentEp.episode);
+    const savedPosition = localSaved?.positionMs
+      ?? (sameEpisode && Number.isFinite(Number(saved.positionMs)) ? Number(saved.positionMs) : null);
+    pendingSeekMs = Number(savedPosition) > 1000 ? Number(savedPosition) : null;
     userSeeked = false;
     progressStarted = false;
     progressLoaded = false;
@@ -716,9 +840,9 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       episodeKey: watchProgressKey,
       sourceKey: watchSourceKey,
       sourceKind: 'kodik',
-      positionMs: sameEpisode ? saved.positionMs : null,
-      durationMs: sameEpisode ? saved.durationMs : null,
-      progressAt: sameEpisode ? saved.progressAt : new Date().toISOString(),
+      positionMs: savedPosition,
+      durationMs: localSaved?.durationMs || (sameEpisode ? saved.durationMs : null),
+      progressAt: localSaved ? new Date(localSaved.updatedAt).toISOString() : (sameEpisode ? saved.progressAt : new Date().toISOString()),
     });
 
     loading.style.display = 'flex';
@@ -728,6 +852,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     drawTranslations();
     drawEpisodes();
     drawBar();
+    drawResumeBar();
     if (restoreTranslation && !phone) translationsEl.querySelector('.current:not([hidden])')?.focus({ preventScroll: true });
     if (restoreEpisode && !phone) episodesEl.querySelector('.current')?.focus({ preventScroll: true });
     if (!phone) page.querySelector('.file.current:not([hidden])')?.scrollIntoView({ block: 'nearest' });
@@ -865,6 +990,6 @@ function errorHtml(id, message) {
     <br><br>
     <a class="btn btn-accent" href="#/settings">Открыть настройки</a>
     <a class="btn" href="#/streams/${esc(id)}">Другие плееры</a>
-      <a class="btn btn-ghost" href="#/anime/${esc(id)}">Назад к тайтлу</a>
+      <a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад к тайтлу</a>
   </div>`;
 }

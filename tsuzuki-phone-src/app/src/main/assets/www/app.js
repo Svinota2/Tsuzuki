@@ -65,6 +65,7 @@ const DEFAULT_LOADER = ROUTES.home;
 let root = document.getElementById('view');
 let cleanup = null; // функция, которую текущий раздел просит вызвать при уходе
 let navToken = 0;
+let previousRoute = null;
 
 // Android: не даём WebView самовольно открыть клавиатуру при смене раздела.
 let lastMobilePointerAt = 0;
@@ -105,6 +106,20 @@ async function navigate() {
   const [requestedName, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   const name = requestedName || 'home';
   const loadView = ROUTES[name] || DEFAULT_LOADER;
+
+  // Игрок открывается из карточки тайтла одной записью истории: переключение
+  // серий и озвучек использует replaceState, поэтому «К тайтлу» должен
+  // возвращать именно на тайтл, а не создавать петлю «тайтл → плеер → назад».
+  const routeId = String(params[0] || '');
+  const playerRoutes = ['watch', 'player', 'streams'];
+  try {
+    if (previousRoute?.name === 'anime' && playerRoutes.includes(name) && previousRoute.id === routeId) {
+      sessionStorage.setItem('tsuzuki.titleReturn', JSON.stringify({ id: routeId }));
+    } else if (previousRoute && !playerRoutes.includes(previousRoute.name)) {
+      sessionStorage.removeItem('tsuzuki.titleReturn');
+    }
+  } catch { /* private mode */ }
+  previousRoute = { name, id: routeId };
 
   // ДОБАВЛЕНО В 1.8.4: при переходе убираем фокус с поля — иначе на телефоне
   // остаётся открытая клавиатура поверх раздела.
@@ -233,7 +248,23 @@ async function start() {
   // ДОБАВЛЕНО В 1.4: проверяем достижения при запуске и после изменений
   onChange(runAchievements);
   setTimeout(runAchievements, 1500);
-  window.addEventListener('hashchange', navigate);
+window.addEventListener('hashchange', navigate);
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest?.('a[data-back-title]');
+  if (!link) return;
+  event.preventDefault();
+  const id = link.dataset.backTitle;
+  let marker = null;
+  try { marker = JSON.parse(sessionStorage.getItem('tsuzuki.titleReturn') || 'null'); } catch { /* ignore */ }
+  if (marker && String(marker.id) === String(id) && history.length > 1) {
+    try { sessionStorage.removeItem('tsuzuki.titleReturn'); } catch { /* ignore */ }
+    history.back();
+    return;
+  }
+  // Прямой вход в плеер: заменяем запись, чтобы «Назад» с тайтла не вернул в плеер.
+  location.replace(`#/anime/${encodeURIComponent(id)}`);
+});
   window.addEventListener('unhandledrejection', (e) => toast(e.reason?.message || 'Ошибка', 'error'));
   if (!location.hash) {
     // Landing is not a second history entry: Android TV's Back can leave the app.

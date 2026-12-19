@@ -48,7 +48,7 @@ export function cardHtml(anime, { showPlus = false, stack = 0 } = {}) {
   const epInfo = entry ? ` · ${watched}${total ? '/' + total : ''} эп.` : (anime.episodes ? ` · ${anime.episodes} эп.` : '');
 
   return `
-    <div class="card ${stack ? 'stacked' : ''}" data-open="${anime.id}" title="${esc(title)}">
+    <div class="card ${stack ? 'stacked' : ''}" data-open="${anime.id}" title="${esc(title)}" tabindex="0" role="link">
       <div class="card-poster">
         ${stack ? `<span class="card-stack" title="Ещё ${stack} из этой франшизы (сезоны, фильмы, OVA) — список на странице тайтла">+${stack} ${plural(stack, ['часть', 'части', 'частей'])}</span>` : ''}
         ${poster ? `<img src="${esc(poster)}" loading="lazy" alt="">` : ''}

@@ -1,0 +1,350 @@
+/* Tsuzuki · TV. Applied only to the 10-foot renderer.
+   Keep the app's fixed 1280px WebView viewport and native player independent. */
+body.ts-tv-v2 {
+  --tv-ink: #100e19;
+  --tv-side: #161222;
+  --tv-surface: #211a32;
+  --tv-raised: #2e2445;
+  --tv-stroke: #49385f;
+  --tv-text: #f7f3ff;
+  --tv-dim: #c6bcd7;
+  --tv-lilac: #ddc5ff;
+  --tv-on-lilac: #251137;
+  --tv-focus: #eedcff;
+  --tv-inset-x: 40px;
+  --tv-inset-y: 26px;
+  color: var(--tv-text);
+  background: var(--tv-ink);
+}
+:root[data-theme="light"] body.ts-tv-v2 {
+  --tv-ink: #f7f2fe;
+  --tv-side: #f2eaf9;
+  --tv-surface: #fffaff;
+  --tv-raised: #eaddf4;
+  --tv-stroke: #c5afd9;
+  --tv-text: #261937;
+  --tv-dim: #67577d;
+  --tv-lilac: #663d97;
+  --tv-on-lilac: #fff;
+  --tv-focus: #552585;
+}
+body.ts-tv-v2 .sidebar {
+  flex: 0 0 231px;
+  box-sizing: border-box;
+  width: 231px;
+  min-width: 231px;
+  padding: 29px 15px 25px 26px;
+  background: var(--tv-side);
+  border-right: 1px solid var(--tv-stroke);
+}
+body.ts-tv-v2 .logo { padding: 4px 11px 26px; }
+body.ts-tv-v2 .logo-mark { width: 39px; height: 39px; }
+body.ts-tv-v2 .logo-text {
+  color: var(--tv-text);
+  font-size: 25px;
+  letter-spacing: -.025em;
+}
+body.ts-tv-v2 .nav { gap: 5px; }
+body.ts-tv-v2 .nav a {
+  box-sizing: border-box;
+  min-height: 47px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  color: var(--tv-dim);
+  font-size: 17px;
+  transform: none;
+  transition: none;
+}
+body.ts-tv-v2 .nav a .nav-ico,
+body.ts-tv-v2 .nav a .nav-ico svg { width: 22px; height: 22px; }
+body.ts-tv-v2 .nav a.active,
+body.ts-tv-v2 .nav a:hover,
+body.ts-tv-v2 .nav a:focus { color: var(--tv-text); background: var(--tv-raised); }
+body.ts-tv-v2 .nav a.active { box-shadow: inset 3px 0 var(--tv-lilac); }
+body.ts-tv-v2 .nav a.active .nav-ico,
+body.ts-tv-v2 .nav a.active .nav-ico svg { color: var(--tv-lilac); stroke: var(--tv-lilac); }
+body.ts-tv-v2 .sidebar-foot { color: var(--tv-dim); font-size: 14px; }
+body.ts-tv-v2 .content {
+  min-width: 0;
+  background: var(--tv-ink);
+  overscroll-behavior: contain;
+  scroll-padding: 25px var(--tv-inset-x);
+}
+body.ts-tv-v2 .page { padding: var(--tv-inset-y) var(--tv-inset-x) 45px 31px; }
+body.ts-tv-v2 .page-title { color: var(--tv-text); font-size: 34px; }
+body.ts-tv-v2 .page .card-title { font-size: 17px; }
+body.ts-tv-v2 .page .card-meta { font-size: 14px; color: var(--tv-dim); }
+body.ts-tv-v2 .catalog-page .grid,
+body.ts-tv-v2 .content .ts-library-grid { gap: 25px 16px; }
+body.ts-tv-v2 .catalog-page .toolbar { margin-bottom: 22px; }
+body.ts-tv-v2 .catalog-page .input,
+body.ts-tv-v2 .catalog-page .select,
+body.ts-tv-v2 .catalog-page .btn { min-height: 46px; font-size: 17px; }
+
+/* Home header and content rows. Both focus rings and previews stay in title-safe bounds. */
+body.ts-tv-v2 .ts-home {
+  box-sizing: border-box;
+  max-width: 1530px;
+  min-height: 100%;
+  margin: 0 auto;
+  background: radial-gradient(ellipse at 33% -26%, var(--tv-raised), transparent 68%);
+}
+body.ts-tv-v2 .ts-home-head,
+body.ts-tv-v2 .ts-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+body.ts-tv-v2 .ts-home-head { min-height: 54px; margin: 0 0 10px; }
+body.ts-tv-v2 .ts-home-head h1,
+body.ts-tv-v2 .ts-wordmark {
+  margin: 0;
+  color: var(--tv-text);
+  font: 800 43px/1.07 var(--font-display);
+  letter-spacing: -.035em;
+}
+body.ts-tv-v2 .ts-wordmark { display: flex; align-items: center; gap: 11px; }
+body.ts-tv-v2 .ts-wordmark img { width: 43px; height: 43px; border-radius: 12px; }
+body.ts-tv-v2 .ts-section { margin: 0 0 14px; }
+body.ts-tv-v2 .ts-section-head { min-height: 44px; margin: 0 0 5px; }
+body.ts-tv-v2 .ts-section-head h2,
+body.ts-tv-v2 .ts-room h2 {
+  margin: 0;
+  color: var(--tv-text);
+  font: 750 25px/1.18 var(--font-display);
+  letter-spacing: -.015em;
+}
+body.ts-tv-v2 .ts-section-head a {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 43px;
+  padding: 1px 9px;
+  border-radius: 10px;
+  color: var(--tv-lilac);
+  font-size: 17px;
+  font-weight: 650;
+  text-decoration: none;
+}
+body.ts-tv-v2 .ts-search,
+body.ts-tv-v2 .ts-room > a,
+body.ts-tv-v2 .ts-room-icon {
+  display: inline-flex;
+  flex: 0 0 49px;
+  width: 49px;
+  height: 49px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--tv-stroke);
+  border-radius: 13px;
+  color: var(--tv-lilac);
+  background: var(--tv-raised);
+  text-decoration: none;
+}
+body.ts-tv-v2 .ts-search svg,
+body.ts-tv-v2 .ts-room-icon svg { width: 23px; height: 23px; }
+body.ts-tv-v2 .ts-resume-list,
+body.ts-tv-v2 .ts-rail {
+  display: flex;
+  gap: 15px;
+  overflow-x: auto;
+  padding: 5px 5px 8px;
+  margin: 0 -5px;
+  scroll-padding: 5px;
+  scrollbar-width: none;
+}
+body.ts-tv-v2 .ts-resume-list::-webkit-scrollbar,
+body.ts-tv-v2 .ts-rail::-webkit-scrollbar { display: none; }
+body.ts-tv-v2 .ts-resume {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 408px;
+  align-items: center;
+  gap: 17px;
+  min-height: 156px;
+  padding: 10px 19px 10px 12px;
+  border: 1px solid var(--tv-stroke);
+  border-radius: 20px;
+  color: var(--tv-text);
+  background: linear-gradient(130deg,var(--tv-raised),var(--tv-surface) 73%);
+}
+body.ts-tv-v2 .ts-resume:only-child:first-child { flex-basis: 513px; }
+body.ts-tv-v2 .ts-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 13px;
+  background: linear-gradient(155deg,var(--tv-stroke),var(--tv-surface));
+}
+/* Padding ratio keeps older Android WebView versions from collapsing lazy artwork. */
+body.ts-tv-v2 .ts-art::before { content: ''; display: block; padding-top: 150%; }
+body.ts-tv-v2 .ts-art img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+body.ts-tv-v2 .ts-resume-art { width: 86px; flex: 0 0 86px; }
+body.ts-tv-v2 .ts-resume-content { flex: 1; min-width: 0; padding-right: 28px; }
+body.ts-tv-v2 .ts-kicker { color: var(--tv-dim); font-size: 14px; font-weight: 660; }
+body.ts-tv-v2 .ts-resume h3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 5px 0 9px;
+  color: var(--tv-text);
+  font-size: 24px;
+  line-height: 1.12;
+  overflow-wrap: break-word;
+}
+body.ts-tv-v2 .ts-meter { display: block; margin: 0 0 8px; color: var(--tv-dim); font-size: 14px; }
+body.ts-tv-v2 .ts-meter progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 0 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tv-stroke);
+  accent-color: var(--tv-lilac);
+  appearance: none;
+}
+body.ts-tv-v2 .ts-meter progress::-webkit-progress-bar { background: var(--tv-stroke); }
+body.ts-tv-v2 .ts-meter progress::-webkit-progress-value { background: var(--tv-lilac); }
+body.ts-tv-v2 .ts-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 45px;
+  padding: 0 14px;
+  border-radius: 11px;
+  color: var(--tv-on-lilac);
+  background: var(--tv-lilac);
+  font-size: 17px;
+  font-weight: 800;
+  text-decoration: none;
+}
+body.ts-tv-v2 .ts-play svg { width: 20px; height: 20px; }
+body.ts-tv-v2 .ts-hide {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 37px;
+  min-height: 37px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--tv-dim);
+  background: transparent;
+  font-size: 23px;
+}
+body.ts-tv-v2 .ts-room {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0 0 12px;
+  padding: 8px 13px;
+  border: 1px solid var(--tv-stroke);
+  border-radius: 18px;
+  background: var(--tv-surface);
+}
+body.ts-tv-v2 .ts-room h2 { font-size: 20px; }
+body.ts-tv-v2 .ts-room p { margin: 3px 0 0; color: var(--tv-dim); font-size: 16px; }
+body.ts-tv-v2 .ts-room > a { margin-left: auto; font-size: 28px; line-height: 1; }
+body.ts-tv-v2 .ts-poster-card {
+  display: block;
+  flex: 0 0 125px;
+  min-width: 0;
+  border-radius: 13px;
+  color: var(--tv-text);
+  font-size: 16px;
+  line-height: 1.22;
+  font-weight: 650;
+  text-decoration: none;
+}
+body.ts-tv-v2 .ts-poster-card > span:last-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 6px 6px 5px;
+  overflow-wrap: break-word;
+}
+body.ts-tv-v2 .ts-airing-note { color: var(--tv-dim); font-size: 17px; }
+body.ts-tv-v2 .ts-airing-note button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--tv-stroke);
+  border-radius: 10px;
+  color: var(--tv-text);
+  background: var(--tv-raised);
+  font-size: 17px;
+}
+body.ts-tv-v2 .ts-updates,
+body.ts-tv-v2 .ts-profile-list { display: flex; flex-wrap: wrap; gap: 9px; }
+body.ts-tv-v2 .ts-updates a,
+body.ts-tv-v2 .ts-profile-list a {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 48%;
+  min-height: 55px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  padding: 9px 13px;
+  border: 1px solid var(--tv-stroke);
+  border-radius: 14px;
+  color: var(--tv-text);
+  background: var(--tv-surface);
+  font-size: 17px;
+  text-decoration: none;
+}
+body.ts-tv-v2 .ts-updates b,
+body.ts-tv-v2 .ts-profile-list b { color: var(--tv-lilac); }
+body.ts-tv-v2 .ts-profile-list a { min-height: 74px; }
+body.ts-tv-v2 .ts-profile-list small { display: block; margin-top: 4px; color: var(--tv-dim); font-size: 15px; }
+
+/* Detail screen: more visual weight for playback; preserve existing secondary actions. */
+body.ts-tv-v2 .anime-page { color: var(--tv-text); }
+body.ts-tv-v2 .anime-page .hero {
+  background: linear-gradient(125deg, var(--tv-raised), var(--tv-ink) 74%);
+}
+body.ts-tv-v2 .anime-page .hero-bg { opacity: .24; }
+body.ts-tv-v2 .anime-page .hero-fade { background: linear-gradient(to bottom, transparent 38%, var(--tv-ink)); }
+body.ts-tv-v2 .anime-page .hero-inner { padding: 34px var(--tv-inset-x) 27px 31px; }
+body.ts-tv-v2 .anime-page .hero-poster { width: 202px; border-radius: 18px; }
+body.ts-tv-v2 .anime-page .anime-title { color: var(--tv-text); font-size: 40px; }
+body.ts-tv-v2 .anime-page .anime-sub,
+body.ts-tv-v2 .anime-page .meta-row,
+body.ts-tv-v2 .anime-page .section .muted { color: var(--tv-dim); font-size: 16px; }
+body.ts-tv-v2 .anime-page .section { padding-inline: 31px var(--tv-inset-x); }
+body.ts-tv-v2 .anime-page .actions .btn,
+body.ts-tv-v2 .anime-page .actions .select { min-height: 46px; font-size: 17px; }
+body.ts-tv-v2 .anime-page .actions .btn-online {
+  border-color: transparent;
+  color: var(--tv-on-lilac);
+  background: var(--tv-lilac);
+  box-shadow: 0 10px 24px rgba(0,0,0,.24);
+}
+body.ts-tv-v2 .anime-page .actions .ts-together {
+  border-color: var(--tv-stroke);
+  color: var(--tv-text);
+  background: var(--tv-raised);
+  text-decoration: none;
+}
+/* Do not rely on hover or box-shadows alone; the D-pad focus ring has a physical pixel gap. */
+body.ts-tv-v2 .ts-home a:focus,
+body.ts-tv-v2 .ts-home button:focus,
+body.ts-tv-v2 .anime-page a:focus,
+body.ts-tv-v2 .anime-page button:focus,
+body.ts-tv-v2 .anime-page select:focus,
+body.ts-tv-v2 .sidebar a:focus,
+body.ts-tv-v2 .catalog-page .btn:focus,
+body.ts-tv-v2 .catalog-page .input:focus,
+body.ts-tv-v2 .catalog-page .select:focus { outline: 3px solid var(--tv-focus); outline-offset: 3px; }
+body.ts-tv-v2 .sidebar a:focus { outline-offset: -3px; }
+body.ts-tv-v2 .card:focus .card-poster { outline-color: var(--tv-focus); }
+body.ts-tv-v2 .ep:focus,
+body.ts-tv-v2 .tab:focus { outline-color: var(--tv-focus); }
+body.ts-tv-v2 .ts-resume:focus-within,
+body.ts-tv-v2 .ts-room:focus-within { border-color: var(--tv-lilac); }

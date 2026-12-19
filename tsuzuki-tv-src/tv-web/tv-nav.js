@@ -187,6 +187,51 @@
       return;
     }
 
+    // Модальный выбор плеера: фокус не уходит в фон, OK нажимает выбранный
+    // источник, Back/Escape закрывает и возвращает фокус на исходную карточку.
+    var chooser = document.querySelector('.watch-chooser.open');
+    if (chooser) {
+      if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
+        e.preventDefault();
+        e.stopPropagation();
+        var closeButton = chooser.querySelector('.wc-close');
+        if (closeButton) closeButton.click();
+        return;
+      }
+      if (dir) {
+        e.preventDefault();
+        e.stopPropagation();
+        var activeOption = chooser.contains(el) && el ? el : chooser.querySelector('.wc-option:not(:disabled)');
+        var nextOption = activeOption ? (findNext(activeOption, dir, chooser) || activeOption) : null;
+        if (nextOption) focusEl(nextOption);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        var inChooser = chooser.contains(el) && el && el !== chooser ? el : null;
+        if (!inChooser) {
+          var firstOption = chooser.querySelector('.wc-option:not(:disabled)');
+          if (firstOption) focusEl(firstOption);
+          return;
+        }
+        if (inChooser.tagName === 'BUTTON' || inChooser.tagName === 'A') inChooser.click();
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        var tabStops = candidates(chooser);
+        if (!tabStops.length) return;
+        var tabIndex = tabStops.indexOf(el);
+        var tabNext = tabStops[(tabIndex + (e.shiftKey ? -1 : 1) + tabStops.length) % tabStops.length];
+        if (tabNext) focusEl(tabNext);
+        return;
+      }
+      return;
+    }
+
     // Пульт: кнопка «Меню» → контекстное меню (правый клик)
     if (e.key === 'ContextMenu' || e.keyCode === 82 /* KEYCODE_MENU в WebView */) {
       if (el && el !== document.body) {
@@ -210,7 +255,13 @@
       longPressFired = false;
       if (el.matches('input[type="checkbox"]')) { el.click(); e.preventDefault(); return; }
       if (el.matches('.check-row')) { var cb = el.querySelector('input'); if (cb) cb.click(); e.preventDefault(); return; }
-      if (!NATIVE.test(el.tagName)) { el.click(); e.preventDefault(); }
+      // OK на пульте обязан срабатывать и для нативных кнопок/ссылок: в WebView
+      // и при синтетических keydown не полагаемся на default-клик браузера.
+      if (el.matches('button, a[href], [role="button"]') || !NATIVE.test(el.tagName)) {
+        e.preventDefault();
+        e.stopPropagation();
+        el.click();
+      }
       return;
     }
 

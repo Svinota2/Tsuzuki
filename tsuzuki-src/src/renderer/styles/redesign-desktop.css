@@ -46,14 +46,17 @@ body.ts-desktop-v2 {
   padding: 28px 16px 19px;
   background: color-mix(in srgb, var(--d-side) 95%, transparent);
   border-color: var(--d-border);
+  overflow-x: clip;
 }
 .ts-desktop-v2 .sidebar .logo { padding: 0 10px 24px; }
 .ts-desktop-v2 .sidebar .logo-text { color: var(--d-text); font-size: 23px; letter-spacing: -.05em; }
-.ts-desktop-v2 .sidebar .logo-mark { width: 36px; height: 36px; }
-.ts-desktop-v2 .sidebar .nav { min-height: 0; overflow-y: auto; gap: 5px; }
+.ts-desktop-v2 .sidebar .logo-mark { width: 36px; height: 36px; background: transparent; border: 0; }
+.ts-desktop-v2 .sidebar .logo-diamond { width: 18px; height: 18px; background: var(--d-accent, var(--accent)); }
+.ts-desktop-v2 .sidebar .nav { min-height: 0; overflow-y: auto; overflow-x: hidden; gap: 5px; }
 .ts-desktop-v2 .sidebar .nav a {
   position: relative; flex: 0 0 auto; border-radius: 12px;
   min-height: 41px; padding: 8px 11px; gap: 11px; color: var(--d-muted);
+  box-sizing: border-box; max-width: 100%;
 }
 .ts-desktop-v2 .sidebar .nav a:hover { color: var(--d-text); background: var(--d-raised); }
 .ts-desktop-v2 .sidebar .nav a.active {

@@ -19,6 +19,11 @@ export function attachSeekGestures(target, options) {
     clearTimeout(timer);
     down = last = null;
   }
+  function cancel(){
+    // Отменённый жест (pointercancel, уход курсора, потеря захвата) не оставляет
+    // «первый тап» для следующей пары: иначе поздний ±10 сработал бы после отмены.
+    reset();
+  }
   function start(e){
     if (e.isPrimary === false || e.button !== 0 || !surface(e)) return reset();
     const rect = target.querySelector('video').getBoundingClientRect();
@@ -33,7 +38,7 @@ export function attachSeekGestures(target, options) {
     move(e);
     const tap = down;
     down = null;
-    if (!tap || tap.id!==e.pointerId || performance.now()-tap.at>330 || !surface(e)) return;
+    if (!tap || tap.id!==e.pointerId || performance.now()-tap.at>330 || !surface(e)) { reset(); return; }
     if (last && tap.at-last.at<340 && tap.kind===last.kind && tap.zone===last.zone &&
         Math.hypot(tap.x-last.x,tap.y-last.y)<52) {
       reset();
@@ -67,7 +72,9 @@ export function attachSeekGestures(target, options) {
   function block(e) {
     if (surface(e)) {e.preventDefault(); e.stopImmediatePropagation();}
   }
-  const events={pointerdown:start,pointermove:move,pointerup:finish,pointercancel:reset,
+  const events={pointerdown:start,pointermove:move,pointerup:finish,pointercancel:cancel,
+    pointerleave:e=>{ if (down) cancel(); },
+    lostpointercapture:e=>{ if (down) cancel(); },
     click:block,dblclick:block,touchend:e=>{
       if(e.changedTouches.length && surface({target:e.target,clientY:e.changedTouches[0].clientY})){
         e.preventDefault();e.stopImmediatePropagation();

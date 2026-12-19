@@ -153,3 +153,20 @@
   box-shadow:0 0 0 3px #8f53df;
 }
 .ts-tv-v2 .ts-player :is(.player-top,.player-bar,.kodik-tools) .btn { min-height:48px; }
+/* 2.1.2: позиция Kodik из локальной истории — время и «Продолжить» */
+.ts-resume-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #333);
+  border-radius: 12px;
+  background: var(--panel-2, #1e1e27);
+  color: var(--text-2, #cfcfd8);
+  font-size: 13px;
+}
+.ts-resume-bar[hidden] { display: none; }
+.ts-resume-bar [data-resume-text] { min-width: 0; overflow-wrap: anywhere; }
+.ts-resume-bar .btn { flex: 0 0 auto; }

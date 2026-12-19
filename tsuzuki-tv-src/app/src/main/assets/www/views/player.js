@@ -13,14 +13,14 @@ export async function render(root, [id, indexStr = '0']) {
   const entry = store.getEntry(id);
   if (!entry?.folder) {
     root.innerHTML = `<div class="empty"><div class="empty-big">▶</div>Для этого тайтла не выбрана папка с сериями.<br><br>
-      <a class="btn" href="#/anime/${esc(id)}">Открыть страницу аниме</a></div>`;
+<a class="btn" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Открыть страницу аниме</a></div>`;
     return;
   }
 
   const files = await window.api.listVideos(entry.folder);
   if (!files.length) {
     root.innerHTML = `<div class="empty"><div class="empty-big">∅</div>В папке нет видеофайлов:<br><span class="faint">${esc(entry.folder)}</span><br><br>
-      <a class="btn" href="#/anime/${esc(id)}">Назад</a></div>`;
+<a class="btn" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад</a></div>`;
     return;
   }
 
@@ -36,8 +36,8 @@ export async function render(root, [id, indexStr = '0']) {
     <div class="player-page">
       <div class="player-main">
         <div class="player-top">
-          <a class="btn btn-sm btn-ghost" href="#/anime/${esc(id)}">← К тайтлу</a>
-          <a class="t ttl" id="ptitle" href="#/anime/${esc(id)}" title="Открыть страницу тайтла"></a>
+<a class="btn btn-sm btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">← К тайтлу</a>
+<a class="t ttl" id="ptitle" href="#/anime/${esc(id)}" title="Открыть страницу тайтла" data-back-title="${esc(id)}"></a>
         </div>
         <div class="player-video"><video id="video" controls autoplay></video>
           <div class="tap-seek" id="local-tap-seek" aria-hidden="true">

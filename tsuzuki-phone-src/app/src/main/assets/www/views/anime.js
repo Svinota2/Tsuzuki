@@ -405,6 +405,8 @@ export async function render(root, [id]) {
       toast('Тайтл или серия ещё не вышли', 'error');
       return;
     }
+    const opener = document.activeElement && document.activeElement !== document.body
+      && typeof document.activeElement.focus === 'function' ? document.activeElement : null;
     document.querySelector('.watch-chooser')?.remove();
     const folder = store.getEntry(id)?.folder;
     const hasFiles = !!folder && files.length > 0;
@@ -441,12 +443,31 @@ export async function render(root, [id]) {
         <a class="btn btn-ghost wc-all" href="#/streams/${esc(id)}">Все плееры и ссылки</a>
       </div>`;
     document.body.appendChild(el);
-    requestAnimationFrame(() => el.classList.add('open'));
-    const close = () => {
+    requestAnimationFrame(() => {
+      el.classList.add('open');
+      el.querySelector('.wc-option:not(:disabled)')?.focus({ preventScroll: true });
+    });
+    const previousCloseTsStudio = window.closeTsStudio;
+    let closed = false;
+    const restoreOpener = () => {
+      if (opener && opener.isConnected && typeof opener.focus === 'function') {
+        opener.focus({ preventScroll: true });
+        opener.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+    const close = (restore = true) => {
+      if (closed) return;
+      closed = true;
       el.classList.remove('open');
       setTimeout(() => el.remove(), 180);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('hashchange', closeStudio);
+      if (window.closeTsStudio === closeStudio) window.closeTsStudio = previousCloseTsStudio;
+      if (restore) requestAnimationFrame(restoreOpener);
     };
+    const closeStudio = () => { close(); return true; };
+    window.closeTsStudio = closeStudio;
+    window.addEventListener('hashchange', closeStudio);
     const onKey = (event) => { if (event.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
     el.addEventListener('click', (event) => {
@@ -454,7 +475,7 @@ export async function render(root, [id]) {
       const button = event.target.closest('[data-wc-source]');
       if (!button || button.disabled) return;
       const source = button.dataset.wcSource;
-      close();
+      close(false);
       if (source === 'kodik') {
         location.hash = episode ? `#/watch/${id}//auto/${episode}` : `#/watch/${id}`;
         return;
@@ -634,7 +655,9 @@ export async function render(root, [id]) {
         return;
       }
 
-      if (d.ep && e.detail === 1) {
+      // detail=0 приходит от клавиатуры/пульта (OK), detail=1 — от мыши/тапа;
+      // второй клик двойного нажатия (detail=2) сюда не попадает.
+      if (d.ep && e.detail <= 1) {
         const n = Number(d.ep);
         if (t.disabled) return;
         if (e.altKey) {

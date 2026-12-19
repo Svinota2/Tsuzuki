@@ -99,13 +99,18 @@ public class DirectVideoActivity extends Activity {
             @Override public boolean onTouch(View view, MotionEvent e) {
                 int action = e.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
+                    handler.removeCallbacks(singleTap);
                     x = e.getX(); y = e.getY(); valid = true;
                     return true;
                 }
                 if (action == MotionEvent.ACTION_CANCEL || e.getPointerCount() != 1 ||
                         Math.hypot(e.getX()-x, e.getY()-y) > config.getScaledTouchSlop() ||
                         e.getEventTime()-e.getDownTime() > delay) {
+                    // Отменённый жест не оставляет lastUp/таймер одиночного тапа:
+                    // следующий тап не должен сложиться с ним в двойной ±10 с.
                     valid = false;
+                    lastUp = -1;
+                    handler.removeCallbacks(singleTap);
                     return true;
                 }
                 if (action != MotionEvent.ACTION_UP || !valid) return true;
@@ -361,7 +366,7 @@ public class DirectVideoActivity extends Activity {
             seekBar.setProgress((int) Math.min(1000, position * 1000 / duration));
         }
         timeLabel.setText(format(position / 1000) + "  ·  " + (duration > 0 ? format(duration / 1000) : "--:--"));
-        updateSkipButton(position / 1000);
+        updateSkipButton(position / 1000, duration / 1000);
     }
 
     private String format(long totalSeconds) {
@@ -372,10 +377,11 @@ public class DirectVideoActivity extends Activity {
         return hours + String.format(Locale.ROOT, "%02d:%02d", restMinutes, seconds);
     }
 
-    private void updateSkipButton(long positionSeconds) {
+    private void updateSkipButton(long positionSeconds, long durationSeconds) {
         if (skipOpening == null) return;
-        boolean inOpening = openingStop > openingStart
-                && openingStart >= 0 && positionSeconds >= openingStart
+        boolean intervalValid = durationSeconds > 0 && openingStart >= 0 && openingStop > openingStart
+                && openingStop <= durationSeconds;
+        boolean inOpening = intervalValid && positionSeconds >= openingStart
                 && positionSeconds < openingStop;
         skipOpening.setVisibility(inOpening ? View.VISIBLE : View.GONE);
     }
@@ -501,9 +507,12 @@ public class DirectVideoActivity extends Activity {
     }
 
     private void skipOpening() {
-        if (player == null || openingStart < 0 || openingStop <= openingStart ||
-                player.getCurrentPosition() < openingStart * 1000L || player.getCurrentPosition() >= openingStop * 1000L) return;
-        player.seekTo(openingStop * 1000L);
+        if (player == null || openingStart < 0 || openingStop <= openingStart) return;
+        long durationMs = player.getDuration();
+        long positionMs = player.getCurrentPosition();
+        if (durationMs <= 0 || openingStop * 1000L > durationMs ||
+                positionMs < openingStart * 1000L || positionMs >= openingStop * 1000L) return;
+        player.seekTo(Math.min(durationMs, openingStop * 1000L));
         showOverlayTemporarily();
     }
 

@@ -94,7 +94,10 @@ async function resolveKodikVideo(rawLink) {
     const src = rows && rows[0] && rows[0].src;
     if (!src) continue;
     try {
-      const url = rot18decode(src);
+      let url = rot18decode(src).trim();
+      // Kodik теперь отдаёт protocol-relative ссылки //cloud....mp4:hls:manifest.m3u8
+      if (url.startsWith('//')) url = 'https:' + url;
+      if (url.startsWith('http://')) url = 'https://' + url.slice(7);
       if (/^https:\/\//.test(url)) qualities.push({ label: `${label}p`, url, size: Number(label) || 0 });
     } catch { /* пропускаем битое качество */ }
   }

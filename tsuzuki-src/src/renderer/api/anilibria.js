@@ -116,9 +116,10 @@ export function episodeQualities(episode) {
 }
 
 export function episodeOpening(episode) {
-  const start = Number(episode?.opening?.start) || 0;
-  const stop = Number(episode?.opening?.stop) || 0;
-  return stop > start ? { start, stop } : null;
+  const start = Number(episode?.opening?.start);
+  const stop = Number(episode?.opening?.stop);
+  if (!Number.isFinite(start) || !Number.isFinite(stop) || start < 0 || stop <= start) return null;
+  return { start, stop };
 }
 
 export function episodeLabel(episode) {
