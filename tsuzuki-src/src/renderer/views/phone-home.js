@@ -38,16 +38,16 @@ function watchingCard(item) {
 
 export async function render(root) {
   root.innerHTML = `<div class="page ts-home">
-    <header class="ts-home-head"><h1 class="ts-wordmark"><img src="icon.png" alt="">Tsuzuki</h1>
+    <header class="ts-home-head"><h1 class="ts-wordmark"><svg class="brand-gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 23 12 12 23 1 12Z"/></svg>Tsuzuki</h1>
       <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
       <a class="ts-search" href="#/catalog" aria-label="Поиск аниме">${icon('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>')}</a></header>
-    <div data-ts-continue></div>
-    <div data-ts-news></div>
     <section class="ts-room">
       <div class="ts-room-icon">${icon('<rect x="3" y="5" width="18" height="13" rx="3"/><path d="m10 9 5 2.5-5 2.5zM9 21h6"/>')}</div>
-      <div><h2>Смотреть вместе</h2><p>Приватные комнаты с друзьями</p></div>
+      <div><h2>Смотреть вместе</h2><p>Создай комнату на троих или прими приглашение</p></div>
       <a href="#/watch-party" aria-label="Открыть комнаты">→</a>
     </section>
+    <div data-ts-continue></div>
+    <div data-ts-news></div>
     <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь ›')}</div>
       <div data-ts-airing><p role="status">Загружаем тайтлы…</p></div>
     </section>
@@ -75,8 +75,8 @@ export async function render(root) {
     const queue = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter((item) => !isBlocked(item.id)) : [];
     const continueHtml = queue.length ? `<section class="ts-section">
       <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История ›')}</div>
-      <div class="ts-resume-list">${queue.map(watchingCard).join('')}</div>
-    </section>` : '';
+      <div class="ts-resume-list">${queue.slice(0, 6).map(watchingCard).join('')}</div>
+    </section>` : (CONFIG.SHOW_CONTINUE ? `<section class="start-picks"><h2>Что посмотрим?</h2><p>Начни серию, и здесь появится продолжение.</p><a href="#/catalog">Выбрать аниме →</a> · <a href="#/library">Библиотека</a></section>` : '');
     lastContinue = replaceIfChanged(continueSlot, continueHtml, lastContinue);
     const updates = CONFIG.SHOW_NEWS ? getNews().filter((n) => !isBlocked(n.id)).slice(0, 4) : [];
     const newsHtml = updates.length ? `<section class="ts-section">
@@ -111,6 +111,7 @@ export async function render(root) {
 
 export function renderProfile(root) {
   const rows = [
+    ['watch-party','Смотреть вместе','Комнаты и приглашения'],
     ['account','Аккаунт и синхронизация','Tsuzuki и облачная библиотека'],
     ['history','История просмотра','Недавние тайтлы и серии'],
     ['stats','Статистика','Твой прогресс в цифрах'],

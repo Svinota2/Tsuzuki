@@ -3,7 +3,7 @@ import { releaseEpisodes, releaseTitle, searchReleases } from '../api/anilibria.
 import { planRoomPlayback } from './plan-room-playback.js';
 import { loadScript, roomRequest, roomRpc, subscribeRoom } from './transport.js';
 
-const optInKey = 'tsuzuki.watch-beta.';
+
 const closed = new Set(['not a member', 'room_closed']);
 
 function element(tag, text) {
@@ -32,7 +32,7 @@ function episodeUrl(episode) {
 export function mountWatchParty(root) {
   root.classList.add('watch-beta');
   root.innerHTML = `
-    <h2>Смотреть вместе</h2>
+    <header class="party-intro"><h2>Смотреть вместе</h2><p>Выбери серию и пригласи до двух друзей. Пауза и перемотка ведущего общие для всех.</p></header>
     <p class="wb-status" data-status role="status"></p>
     <form class="wb-box" data-auth hidden>
       <label>Логин Tsuzuki <input name="login" required autocomplete="username"></label>
@@ -41,7 +41,7 @@ export function mountWatchParty(root) {
     </form>
     <section class="wb-box" data-settings hidden>
       <div class="wb-row"><span data-account></span><button type="button" data-logout>Выйти</button></div>
-      <label class="wb-toggle"><input data-enabled type="checkbox"> Включить «Смотреть вместе»</label>
+
     </section>
     <section class="wb-box" data-lobby hidden>
       <h3>Комнаты и приглашения</h3>
@@ -50,7 +50,7 @@ export function mountWatchParty(root) {
         <button type="button" data-refresh>Обновить приглашения</button>
       </div>
       <form data-search>
-        <label>Аниме на AniLibria <input name="query" type="search" required maxlength="100"></label>
+        <label>Создать комнату · поиск на AniLibria <input name="query" type="search" required maxlength="100"></label>
         <button>Найти</button>
       </form>
       <div class="wb-list" data-releases></div>
@@ -118,24 +118,25 @@ export function mountWatchParty(root) {
   let renderedMessages = '';
   let pollCount = 0;
 
-  const enabled = () => allowed && q('enabled').checked;
+  const enabled = () => allowed;
   const isHost = () => snapshot?.members.some(p => p.login === login && p.status === 'active' && p.role === 'host');
 
   async function account() {
     const me = await api('me');
     if (disposed) return;
+    allowed = false;
     login = me.login;
     q('auth').hidden = Boolean(login);
     q('settings').hidden = !login;
     q('lobby').hidden = true;
-    q('enabled').checked = false;
-    q('enabled').disabled = true;
+
+
     if (!login) { tell('Войдите в аккаунт Tsuzuki.'); return; }
     q('account').textContent = login;
     allowed = await roomRpc('beta_enabled') === true;
     if (disposed) return;
-    q('enabled').disabled = !allowed;
-    q('enabled').checked = allowed && localStorage.getItem(optInKey + login) === '1';
+
+
     tell(allowed ? '' : 'Смотреть вместе сейчас недоступно для этого аккаунта.');
     if (enabled()) await lobby();
   }
@@ -155,7 +156,7 @@ export function mountWatchParty(root) {
         ...state.rooms.map(room => control('Вернуться в комнату ' + (room.login || ''),
           () => run(() => enter(room.id)))),
       ];
-      q('invites').replaceChildren(...(rows.length ? rows : [element('span', 'Приглашений пока нет.')]));
+      q('invites').replaceChildren(...(rows.length ? rows : [element('span', 'Пока нет приглашений. Найди аниме ниже или сравни планы с другом.')]));
     } finally { lobbyBusy = false; }
   }
 
@@ -175,9 +176,6 @@ export function mountWatchParty(root) {
   function setClock(serverAt, sent) {
     const server = Date.parse(serverAt);
     if (Number.isFinite(server)) offset = server - (sent + Date.now()) / 2;
-  }
-  function rememberRoom(enabledValue) {
-    localStorage.setItem(optInKey + login, enabledValue ? '1' : '0');
   }
   function resetPlayback() {
     ready = false;
@@ -406,14 +404,6 @@ export function mountWatchParty(root) {
   q('play').onclick = () => run(() => command(snapshot.room.state === 'playing' ? 'paused' : 'playing', video.currentTime));
   q('seek').onchange = () => run(() => command(snapshot.room.state, Number(q('seek').value)));
   q('mute').onclick = () => { video.muted = !video.muted; q('mute').textContent = video.muted ? 'Включить звук' : 'Выключить звук'; };
-  q('enabled').onchange = () => run(async () => {
-    if (!q('enabled').checked && roomId) {
-      try { await leave(); } catch (error) { q('enabled').checked = true; throw error; }
-    }
-    rememberRoom(q('enabled').checked);
-    q('lobby').hidden = !enabled();
-    if (enabled()) await lobby();
-  });
   q('logout').onclick = () => run(async () => {
     if (roomId) await leave();
     await api('logout', 'POST', {});

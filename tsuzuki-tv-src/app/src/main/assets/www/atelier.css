@@ -129,3 +129,18 @@
 @media(max-width:360px){[data-atelier] body.ts-phone-v2 .ts-wordmark img{display:none}.bottomnav a{font-size:9px}}
 @media(max-width:1180px){[data-atelier] .topbar .telegram-chip{display:none}}
 @media(max-width:1050px){[data-atelier] .topnav a{padding-inline:5px}}
+.ts-wordmark .brand-gem {width:1em;height:1em;color:var(--accent);flex:none}
+.ts-home .ts-room {position:relative;isolation:isolate;cursor:pointer}
+.ts-home .ts-room:has(>a:focus-visible) {outline:3px solid var(--accent)}
+.ts-home .ts-room > a:after {content:"";position:absolute;inset:0;z-index:2}
+.ts-home .ts-room > a {position:static!important;transform:none!important;flex-shrink:0}
+.ts-desktop-v2 .ts-home .ts-room > a {align-self:flex-end;margin-left:auto}
+.start-picks,.watch-beta .party-intro {padding:clamp(16px,3vw,30px);border-radius:20px;background:linear-gradient(120deg,var(--at-tint,transparent),transparent),var(--panel);border:1px solid var(--border)}
+.start-picks h2,.watch-beta .party-intro h2 {margin:0;font-size:clamp(20px,3vw,28px)}
+.start-picks p,.watch-beta .party-intro p {line-height:1.55;color:var(--muted);max-width:52ch}
+.start-picks a {color:var(--accent);display:inline-block;padding-block:10px;font-weight:650}
+.watch-beta [data-lobby] form {padding-top:16px;border-top:1px solid var(--border)}
+.watch-beta [data-lobby] input {min-height:44px}
+.watch-beta .wb-status:empty {display:none}
+.account-cloud-card {content-visibility:auto;contain-intrinsic-size:auto 130px}
+

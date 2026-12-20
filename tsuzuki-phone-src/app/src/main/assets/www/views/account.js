@@ -243,7 +243,13 @@ export async function render(root) {
     return panel;
   }
 
+  let revision=0;
   async function library() {
+    const current=++revision;
+    const owner=login;
+    const rows=await request('library');
+    if(current!==revision || !page.isConnected || !login || login!==owner) return;
+    syncBadge.textContent='Автосинхронизация';
     box.className='box account-box';
     box.replaceChildren();
     const profile=element('div',null,'account-profile');
@@ -272,7 +278,6 @@ export async function render(root) {
     }
     box.append(profile);
 
-    const rows=await request('library');
     const stats=element('div',null,'account-stats');
     stats.append(
       stat(rows.length,'в облаке'),
@@ -328,7 +333,7 @@ export async function render(root) {
       };
       const counter=element('span','Серий: '+a.watched,'account-count');
       const actions=element('div',null,'account-cloud-actions');
-      const adjust=async delta=>{await request('library','PATCH',{id:a.id,delta});await library();};
+      const adjust=async delta=>{await request('library','PATCH',{id:a.id,delta});a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;};
       actions.append(button('−',()=>adjust(-1),'btn btn-sm'),counter,button('+',()=>adjust(1),'btn btn-sm'));
       meta.append(select,actions);
       content.append(meta);
@@ -348,16 +353,12 @@ export async function render(root) {
     feedback.textContent=e.message;
   }
 
-  // ИЗМЕНЕНО В 1.9.9: не перерисовываем облачный список, пока пользователь
-  // открыл выпадающий список/кнопку — иначе сбивается выбор.
   const refreshFromCloud=()=>{
-    const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest('.account-box');
-    if(login && !document.hidden && !focused) library().catch(()=>{});
+    if(login) syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';
   };
-  const syncTimer=setInterval(refreshFromCloud,3000);
   window.addEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   return ()=>{
-    clearInterval(syncTimer);
+    revision++;
     window.removeEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   };
 }
