@@ -57,12 +57,12 @@
 
 | Устройство | Файл |
 |---|---|
-| 💻 Windows 10/11 | `Tsuzuki-Setup.exe` — установщик, обновляется сам |
-| 💻 Windows без установки | `Tsuzuki-win-x64.zip` |
-| 🐧 Linux (Ubuntu, Debian, Mint) | `Tsuzuki-1.9.1-amd64.deb` |
-| 🐧 Linux, любой дистрибутив | `Tsuzuki-1.9.1-linux-x64.tar.gz` |
-| 📺 Android TV и приставки | `Tsuzuki-TV.apk` |
-| 📱 Android-телефон | `Tsuzuki-Phone.apk` |
+| 💻 Windows 10/11 | [`Tsuzuki-Setup.exe`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Setup.exe) — установщик, обновляется сам |
+| 💻 Windows без установки | [`Tsuzuki-2.1.6-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-win.zip) |
+| 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.6-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-amd64.deb) |
+| 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.6-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-linux-x64.tar.gz) |
+| 📺 Android TV и приставки | [`Tsuzuki-TV.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-TV.apk) |
+| 📱 Android-телефон | [`Tsuzuki-Phone.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Phone.apk) |
 
 ## 🛠 Установка
 
@@ -77,9 +77,9 @@
 ### Linux
 
 ```bash
-sudo apt install ./Tsuzuki-1.9.1-amd64.deb        # Ubuntu, Debian, Mint
+sudo apt install ./Tsuzuki-2.1.6-amd64.deb        # Ubuntu, Debian, Mint
 # или портативно:
-tar xzf Tsuzuki-1.9.1-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuzuki
+tar xzf Tsuzuki-2.1.6-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuzuki
 ```
 
 ### Android TV и телефон
