@@ -3,10 +3,11 @@ import { isBlocked } from '../api/blocklist.js';
 import { getNews } from '../api/notifications.js';
 import { searchAnimes } from '../api/shikimori.js';
 import { titleOf, esc } from '../utils.js';
-import { getContinueWatching, hideContinue, onChange } from '../store.js';
+import { listEntries, getContinueWatching, hideContinue, onChange } from '../store.js';
 import { rememberAnime } from './anime.js';
 
-const link = (route, label) => `<a href="#/${route}">${label}</a>`;
+const arrow = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+const link = (route, label) => `<a href="#/${route}">${label}${arrow}</a>`;
 const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${path}</svg>`;
 
 function artwork(url, className = '') {
@@ -41,16 +42,18 @@ export async function render(root) {
     <header class="ts-home-head"><h1 class="ts-wordmark"><svg class="brand-gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 23 12 12 23 1 12Z"/></svg>Tsuzuki</h1>
       <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
       <a class="ts-search" href="#/catalog" aria-label="Поиск аниме">${icon('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>')}</a></header>
-    <section class="ts-room">
+    <a class="ts-room" href="#/watch-party">
       <div class="ts-room-icon">${icon('<rect x="3" y="5" width="18" height="13" rx="3"/><path d="m10 9 5 2.5-5 2.5zM9 21h6"/>')}</div>
-      <div><h2>Смотреть вместе</h2><p>Создай комнату на троих или прими приглашение</p></div>
-      <a href="#/watch-party" aria-label="Открыть комнаты">→</a>
-    </section>
+      <div><h2>Смотреть вместе</h2><p>Комната на троих · общий плеер и чат</p></div>
+      <span class="room-open">${arrow}</span>
+    </a>
     <div data-ts-continue></div>
+    <nav class="quick-paths" aria-label="Быстрый доступ">${link('library','Библиотека')}${link('history','История')}${link('calendar','Календарь')}</nav>
     <div data-ts-news></div>
-    <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь ›')}</div>
+    <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь')}</div>
       <div data-ts-airing><p role="status">Загружаем тайтлы…</p></div>
     </section>
+    <section class="ts-section" data-extra hidden></section>
   </div>`;
   const page = root.querySelector('.ts-home');
   const continueSlot = page.querySelector('[data-ts-continue]');
@@ -66,7 +69,7 @@ export async function render(root) {
     slot.innerHTML = next;
     if (active && window.__deviceType !== 'phone') {
       const replacement = Array.from(slot.querySelectorAll(selector)).find((el) => targetKey(el) === key)
-        || slot.querySelector('.ts-play') || page.querySelector('.ts-room > a');
+        || slot.querySelector('.ts-play') || page.querySelector('a.ts-room');
       replacement?.focus({ preventScroll: true });
     }
     return next;
@@ -74,13 +77,13 @@ export async function render(root) {
   function drawLocal() {
     const queue = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter((item) => !isBlocked(item.id)) : [];
     const continueHtml = queue.length ? `<section class="ts-section">
-      <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История ›')}</div>
+      <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История')}</div>
       <div class="ts-resume-list">${queue.slice(0, 6).map(watchingCard).join('')}</div>
-    </section>` : (CONFIG.SHOW_CONTINUE ? `<section class="start-picks"><h2>Что посмотрим?</h2><p>Начни серию, и здесь появится продолжение.</p><a href="#/catalog">Выбрать аниме →</a> · <a href="#/library">Библиотека</a></section>` : '');
+    </section>` : (CONFIG.SHOW_CONTINUE ? `<section class="start-picks"><h2>Что посмотрим?</h2><p>Начни серию, и здесь появится продолжение.</p><a href="#/catalog">Выбрать аниме</a> · <a href="#/library">Библиотека</a></section>` : '');
     lastContinue = replaceIfChanged(continueSlot, continueHtml, lastContinue);
     const updates = CONFIG.SHOW_NEWS ? getNews().filter((n) => !isBlocked(n.id)).slice(0, 4) : [];
     const newsHtml = updates.length ? `<section class="ts-section">
-      <div class="ts-section-head"><h2>Новые серии</h2>${link('library','Библиотека ›')}</div>
+      <div class="ts-section-head"><h2>Новые серии</h2>${link('library','Библиотека')}</div>
       <div class="ts-updates">${updates.map((n) => `<a href="#/anime/${encodeURIComponent(n.id)}"><span>${esc(n.title)}</span><b>+${Number(n.to) - Number(n.from)}</b></a>`).join('')}</div>
     </section>` : '';
     lastNews = replaceIfChanged(newsSlot, newsHtml, lastNews);
@@ -106,6 +109,15 @@ export async function render(root) {
   window.addEventListener('tsuzuki:news', drawLocal);
   drawLocal();
   loadAiring();
+  const extra = page.querySelector('[data-extra]');
+  const picks = listEntries('planned').filter(a=>a.id>0 && !isBlocked(a.id)).slice(0,10);
+  function shelf(items, heading) {
+    if (!page.isConnected || !items.length) return;
+    extra.hidden = false;
+    extra.innerHTML = `<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.mainUrl||a.poster?.previewUrl)}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
+  }
+  if(picks.length) shelf(picks,'Из твоих планов');
+  else searchAnimes({order:'top',status:'released'}).then(items=>shelf(items.filter(a=>!isBlocked(a.id)).slice(0,10),'Высокие оценки')).catch(()=>{});
   return () => { unsubscribe(); window.removeEventListener('tsuzuki:news', drawLocal); };
 }
 
@@ -119,5 +131,5 @@ export function renderProfile(root) {
     ['settings','Настройки','Внешний вид, Shikimori и уведомления'],
   ];
   root.innerHTML = `<div class="page ts-home ts-profile"><header class="ts-home-head"><h1>Профиль</h1></header>
-      <div class="ts-profile-list">${rows.map(([route, name, desc]) => `<a href="#/${route}"><span><strong>${name}</strong><small>${desc}</small></span><b aria-hidden="true">›</b></a>`).join('')}</div></div>`;
+      <div class="ts-profile-list">${rows.map(([route, name, desc]) => `<a href="#/${route}"><span><strong>${name}</strong><small>${desc}</small></span>${arrow}</a>`).join('')}</div></div>`;
 }

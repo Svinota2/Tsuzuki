@@ -143,4 +143,40 @@
 .watch-beta [data-lobby] input {min-height:44px}
 .watch-beta .wb-status:empty {display:none}
 .account-cloud-card {content-visibility:auto;contain-intrinsic-size:auto 130px}
+html[data-atelier] body .ts-wordmark .brand-gem {color:var(--at-swatch)!important;fill:currentColor;width:.92em;height:.92em;filter:drop-shadow(0 0 6px var(--at-tint))}
+.ts-wordmark .brand-gem path {fill:currentColor!important;stroke:none!important}
+html[data-atelier] body .ts-home a.ts-room {display:grid;grid-template-columns:42px minmax(0,1fr) 32px;align-items:center;text-decoration:none;padding:16px;gap:12px;min-height:100px;border:1px solid var(--line);background:linear-gradient(115deg,var(--at-tint),transparent),var(--panel);color:var(--text);box-sizing:border-box}
+.ts-home a.ts-room .ts-room-icon,.room-open {display:grid;place-items:center;align-self:center;color:var(--accent);border-radius:50%;background:var(--at-tint);width:40px;height:40px}
+.ts-home .room-open {width:32px;height:32px}
+.ts-home a.ts-room h2 {margin:0;font-size:18px;line-height:1.2}
+html[data-atelier] body .ts-home a.ts-room p {margin:6px 0 0;line-height:1.4;color:var(--text-2);text-shadow:none;font-size:13px}
+.ts-home .quick-paths {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;grid-column:1/-1;margin-block:12px}
+.ts-home .quick-paths a,.ts-home .ts-section-head a {display:flex;align-items:center;text-decoration:none;color:var(--accent);gap:3px}
+.ts-home .quick-paths a {min-height:48px;justify-content:space-between;padding:0 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px;color:var(--text);font-weight:600}
+.ts-home .quick-paths a:hover,.ts-home a.ts-room:hover {border-color:var(--accent)!important}
+body .ts-home svg.nav-chevron {display:block;width:18px;height:18px;flex:none;color:var(--accent)}
+.ts-home .start-picks {background:linear-gradient(90deg,var(--panel) 12%,transparent),url(shore.svg) center/cover;min-height:160px}
+.ts-home .start-picks p {max-width:24ch;color:var(--text)}
+.ts-home .start-picks a {padding:10px;background:var(--panel);border-radius:10px;font-size:14px;text-decoration:none}
+.watch-beta .party-intro {border:1px solid var(--line);padding:20px}
+.watch-beta .party-intro p {margin-bottom:0}
+.watch-beta [data-lobby] {display:grid;gap:12px;min-width:0}
+.watch-beta [data-lobby][hidden]{display:none}
+.watch-beta [data-lobby] form {border-color:var(--line);margin:0}
+.watch-beta [data-lobby] label {flex:1;min-width:0;gap:8px}
+.watch-beta :is(input,select) {min-width:0;box-sizing:border-box}
+.watch-beta .wb-list:empty {display:none}
+@media(min-width:940px){
+html[data-atelier] body.ts-desktop-v2 .ts-home a.ts-room {grid-template-columns:1fr 32px;align-content:space-between}
+.ts-desktop-v2 a.ts-room div:nth-child(2){grid-column:1/-1;grid-row:2}
+.ts-desktop-v2 a.ts-room .room-open{grid-column:2;grid-row:1}
+}
+@media(max-width:600px){
+.ts-home .quick-paths {gap:6px;margin:12px 0 22px}
+.ts-home .quick-paths a {padding:0 3px;justify-content:center;font-size:clamp(11px,3.2vw,14px)}
+.ts-home .quick-paths svg.nav-chevron {display:none}
+.watch-beta [data-lobby] form {display:grid;grid-template-columns:minmax(0,1fr)}
+.ts-home .start-picks {padding:16px}
+}
+
 
