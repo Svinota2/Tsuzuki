@@ -74,8 +74,8 @@ module.exports = {
   WINDOW: {
     width: 1360,
     height: 860,
-    minWidth: 980,
-    minHeight: 640,
+    minWidth: 640,
+    minHeight: 540,
     background: '#0f1115', // цвет фона, пока грузится интерфейс
   },
 

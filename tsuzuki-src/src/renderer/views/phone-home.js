@@ -41,14 +41,15 @@ export async function render(root) {
   root.innerHTML = `<div class="page ts-home">
     <header class="ts-home-head"><h1 class="ts-wordmark"><svg class="brand-gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 23 12 12 23 1 12Z"/></svg>Tsuzuki</h1>
       <button type="button" class="at-open" aria-label="Оформление" title="Оформление" data-studio><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7h5m6 0h9M2 17h10m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>Оформление</span></button>
-      <a class="ts-search" href="#/catalog" aria-label="Поиск аниме">${icon('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>')}</a></header>
+      <a class="ts-search" href="#/catalog/search" aria-label="Поиск аниме">${icon('<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>')}</a></header>
+    <div data-ts-continue></div>
     <a class="ts-room" href="#/watch-party">
       <div class="ts-room-icon">${icon('<rect x="3" y="5" width="18" height="13" rx="3"/><path d="m10 9 5 2.5-5 2.5zM9 21h6"/>')}</div>
       <div><h2>Смотреть вместе</h2><p>Комната на троих · общий плеер и чат</p></div>
       <span class="room-open">${arrow}</span>
     </a>
-    <div data-ts-continue></div>
-    <nav class="quick-paths" aria-label="Быстрый доступ">${link('library','Библиотека')}${link('history','История')}${link('calendar','Календарь')}</nav>
+
+
     <div data-ts-news></div>
     <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь')}</div>
       <div data-ts-airing><p role="status">Загружаем тайтлы…</p></div>
@@ -79,8 +80,10 @@ export async function render(root) {
     const continueHtml = queue.length ? `<section class="ts-section">
       <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История')}</div>
       <div class="ts-resume-list">${queue.slice(0, 6).map(watchingCard).join('')}</div>
-    </section>` : (CONFIG.SHOW_CONTINUE ? `<section class="start-picks"><h2>Что посмотрим?</h2><p>Начни серию, и здесь появится продолжение.</p><a href="#/catalog">Выбрать аниме</a> · <a href="#/library">Библиотека</a></section>` : '');
+    </section>` : '';
     lastContinue = replaceIfChanged(continueSlot, continueHtml, lastContinue);
+    const shelfNode = page.querySelector('[data-extra]');
+    if (continueHtml) page.append(shelfNode); else continueSlot.after(shelfNode);
     const updates = CONFIG.SHOW_NEWS ? getNews().filter((n) => !isBlocked(n.id)).slice(0, 4) : [];
     const newsHtml = updates.length ? `<section class="ts-section">
       <div class="ts-section-head"><h2>Новые серии</h2>${link('library','Библиотека')}</div>
@@ -114,6 +117,7 @@ export async function render(root) {
   function shelf(items, heading) {
     if (!page.isConnected || !items.length) return;
     extra.hidden = false;
+    if (!continueSlot.children.length) continueSlot.after(extra);
     extra.innerHTML = `<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.mainUrl||a.poster?.previewUrl)}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
   }
   if(picks.length) shelf(picks,'Из твоих планов');

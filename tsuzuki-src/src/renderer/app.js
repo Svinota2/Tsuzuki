@@ -159,7 +159,10 @@ async function navigate() {
     // ДОБАВЛЕНО В 1.6.2: статус в Discord — что сейчас открыто (см. api/presence.js)
     presenceOnRoute(name, params.map(decodeURIComponent), root);
     // ДОБАВЛЕНО В 1.4: плавное появление раздела и карточек
-    suppressTransientKeyboard(token);
+    if (PHONE && name === 'catalog' && params[0] === 'search') {
+      root.querySelector('#q')?.focus();
+      history.replaceState(history.state,'','#/catalog');
+    } else suppressTransientKeyboard(token);
     animateEnter();
   } catch (err) {
     if (token !== navToken) return;

@@ -28,6 +28,14 @@ function readKodikPositions() {
 
 // Локальная история позиций Kodik: до 20 записей на тайтл, ключ — озвучка + сезон + серия.
 // Хранилище отдельное от облачной карточки «Продолжить», поэтому старые клиенты его не затирают.
+function newestPosition(local, cloud, episodeKey, sourceKey) {
+  if (!cloud || cloud.episodeKey !== episodeKey || cloud.sourceKey !== sourceKey ||
+      !Number.isFinite(cloud.positionMs) || cloud.positionMs < 0) return local;
+  const updatedAt = Date.parse(cloud.progressAt || cloud.at);
+  if (!Number.isFinite(updatedAt) || (local && local.updatedAt >= updatedAt)) return local;
+  return {positionMs:cloud.positionMs,durationMs:cloud.durationMs,updatedAt};
+}
+
 function getKodikPosition(titleId, tr, season, episode) {
   const rows = readKodikPositions()[String(titleId)];
   if (!Array.isArray(rows)) return null;
@@ -348,7 +356,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     expand.textContent = mode === 'iframe' && !window.api?.manualInstall ? 'В отдельном окне ↗' : 'На весь экран ↗';
     gestureHint.hidden = !['inline','native','iframe'].includes(mode);
     gestureHint.textContent = mode === 'iframe'
-      ? 'Сериями и перемоткой управляет Kodik. Двойной тап Tsuzuki здесь недоступен.'
+      ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция и жесты Tsuzuki здесь недоступны.'
       : 'Двойной тап или щелчок по краям перематывает на 10 с. По центру — пауза.';
     page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
     page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
@@ -695,8 +703,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const startEp = currentEp;
     const localSaved = getKodikPosition(id, trKey(startTr), startEp.season, startEp.episode);
     const cloudSaved = store.getOnlineState(id);
-    const startPosition = localSaved?.positionMs
-      || (cloudSaved?.episodeKey === startKey ? Number(cloudSaved.positionMs) || 0 : 0);
+    const startPosition = newestPosition(localSaved,cloudSaved,startKey,makeSourceKey(startTr))?.positionMs ?? 0;
+
     const result = await window.api.openDirectVideo(quality.url, {
       trackProgress: true,
       positionMs: startPosition,
@@ -819,7 +827,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     watchSourceKey = makeSourceKey(tr);
     const saved = store.getOnlineState(id);
     const sameEpisode = saved && saved.episodeKey === watchProgressKey && saved.sourceKey === watchSourceKey;
-    const localSaved = getKodikPosition(id, trKey(tr), currentEp.season, currentEp.episode);
+    const localSaved = newestPosition(getKodikPosition(id, trKey(tr), currentEp.season, currentEp.episode),saved,watchProgressKey,watchSourceKey);
     const savedPosition = localSaved?.positionMs
       ?? (sameEpisode && Number.isFinite(Number(saved.positionMs)) ? Number(saved.positionMs) : null);
     pendingSeekMs = Number(savedPosition) > 1000 ? Number(savedPosition) : null;

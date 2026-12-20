@@ -263,7 +263,7 @@ body.ts-desktop-v2 {
   .ts-desktop-v2 .ts-resume-list:has(> :nth-child(3)) { grid-auto-columns: minmax(238px,56%); }
   .ts-desktop-v2 .ts-resume { padding-right: 35px; }
 }
-@media (max-width: 760px) {
+@media (max-width: 980px) {
   body.ts-desktop-v2 { --d-sidebar: 145px; --d-pad: 17px; }
   .ts-desktop-v2 .sidebar { padding-inline: 9px; }
   .ts-desktop-v2 .content > .ts-home { display: flex; flex-direction: column; }

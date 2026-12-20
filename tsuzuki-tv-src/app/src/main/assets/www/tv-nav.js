@@ -321,6 +321,9 @@
       var inContent = a && a !== document.body && document.body.contains(a) && visible(a) && !a.closest('.sidebar');
       if (inContent) return;
       var view = document.getElementById('view');
+      if (!view) return;
+      var resume = view.querySelector('.ts-home a.ts-play');
+      if (resume && visible(resume)) { markFocusable(); focusEl(resume); return; }
       var start = view.querySelector('.spinner') ? null : firstInContent();
       if (start) { markFocusable(); focusEl(start); return; }
       if (++tries < 25) setTimeout(wait, redesignedTV() ? 80 : 300);

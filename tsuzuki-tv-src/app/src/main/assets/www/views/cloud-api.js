@@ -52,10 +52,10 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
 }
 
 export async function validSession() {
-  if (refresh) return refresh;
   const session = readSession();
   if (!session) return null;
   if (session.expires_at > Date.now() / 1000 + 45) return session;
+  if (refresh) return refresh;
   const renew = async () => {
     const current = readSession();
     if (!current || current.expires_at > Date.now() / 1000 + 45) return current;
@@ -114,7 +114,7 @@ export async function api(path, method = 'GET', body) {
   if (path === 'me') {
     if (!session) return { login: null };
     try { return { login: displayLogin((await call('/auth/v1/user', { session })).email) }; }
-    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; clearSession(); return { login: null }; }
+    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; if(readSession()?.access_token === session.access_token) clearSession(); return { login: null }; }
   }
   if (path === 'logout') {
     if (session) await call('/auth/v1/logout?scope=local', { method, session });

@@ -150,6 +150,13 @@ html[data-atelier] body .ts-home a.ts-room {display:grid;grid-template-columns:4
 .ts-home .room-open {width:32px;height:32px}
 .ts-home a.ts-room h2 {margin:0;font-size:18px;line-height:1.2}
 html[data-atelier] body .ts-home a.ts-room p {margin:6px 0 0;line-height:1.4;color:var(--text-2);text-shadow:none;font-size:13px}
+body.ts-desktop-v2 .ts-home > [data-ts-continue]:empty + [data-extra]:not([hidden]){grid-column:1;grid-row:2;min-width:0}
+body.ts-desktop-v2 .ts-home > [data-extra]:not([hidden]) + a.ts-room{grid-column:2;grid-row:2;min-width:0}
+body .ts-home [data-extra][hidden]{display:none!important}
+body.ts-tv-v2 .ts-home .ts-play:focus{outline:4px solid var(--text);outline-offset:4px}
+.catalog-filters .filter-caption{display:grid;min-width:0;gap:5px;font-size:13px;color:var(--text-2)}
+.catalog-filters .filter-caption select{width:100%;min-width:0}
+@media(max-width:980px){body.ts-desktop-v2 .catalog-filters:not([hidden]){flex-wrap:wrap}body.ts-desktop-v2 .catalog-filters label{flex:1 1 124px}}
 .ts-home .quick-paths {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;grid-column:1/-1;margin-block:12px}
 .ts-home .quick-paths a,.ts-home .ts-section-head a {display:flex;align-items:center;text-decoration:none;color:var(--accent);gap:3px}
 .ts-home .quick-paths a {min-height:48px;justify-content:space-between;padding:0 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);font-size:14px;color:var(--text);font-weight:600}

@@ -505,11 +505,23 @@ export const toggleEpisode = (anime, ep) => setEpisodeWatched(anime, ep, !isWatc
 
 // Отметить все серии с 1 по n (как «досмотрел до n-й»)
 export function markUpTo(anime, n) {
+  const before = getEntry(anime.id);
+  const old = {watched:[...(before?.watched || [])],status:before?.status || '',completedAt:before?.completedAt};
   const e = ensureEntry(anime);
   e.watched = range(1, n);
+  const marked=e.watched;
   autoStatus(e);
   pushSync(e.id); // ИЗМЕНЕНО В 1.3: на синхронизацию
   touch(e);
+  const status=e.status;
+  const snapshot=JSON.stringify(marked);
+  return () => {
+    if(getEntry(e.id)!==e || e.status!==status || JSON.stringify(e.watched)!==snapshot) return false;
+    Object.assign(e,old);
+    pushSync(e.id);
+    touch(e);
+    return true;
+  };
 }
 
 // Следующая непросмотренная серия

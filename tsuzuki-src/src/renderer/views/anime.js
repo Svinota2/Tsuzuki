@@ -221,6 +221,7 @@ export async function render(root, [id]) {
     return `
       <h2>Серии <span class="muted">${touchLayout ? 'тап — смотреть, долгое нажатие — отметить до этой' : `клик — смотреть, Alt+клик — отметить/снять, правый клик — отметить все до этой${fileByEp.size ? ', двойной клик — свой файл' : ''}`}</span></h2>
       ${isUnreleased() ? '<p class="muted" style="margin:-4px 0 12px">Тайтл ещё не вышел — серии появятся после премьеры.</p>' : ''}
+      ${touchLayout && aired > 0 ? `<div class="bulk-episodes"><label>Серия <input class="input" type="number" inputmode="numeric" min="1" max="${aired}" value="1" style="width:6em"></label> <button type="button" class="btn btn-sm" data-bulk>Отметить просмотренным до этой серии</button></div>` : ''}
       <div class="episodes">${buttons}</div>
       <div class="legend">
         <span><span class="dot" style="background:var(--accent)"></span> просмотрена</span>
@@ -595,7 +596,21 @@ export async function render(root, [id]) {
   }
 
   // ДОБАВЛЕНО В 1.4: долгое нажатие на номер серии (телефон) = отметить все до этой
+  function bulkMark(n){
+    if (!Number.isInteger(n) || n<1 || n>airedEpisodes(anime)) return toast('Укажи номер вышедшей серии','error');
+    const undo=store.markUpTo(anime,n);
+    document.querySelector('.bulk-undo')?.remove();
+    const bar=document.createElement('div');
+    bar.className='bulk-undo box';
+    bar.style.cssText='position:fixed;bottom:calc(90px + env(safe-area-inset-bottom));left:5%;width:90%;z-index:9999;padding:12px;background:var(--panel);color:var(--text);border-radius:14px';
+    bar.setAttribute('role','status');
+    bar.innerHTML='Отмечены серии 1–'+n+' <button class="btn btn-sm">Отменить</button>';
+    document.body.append(bar);
+    bar.querySelector('button').onclick=()=>{bar.remove();if(!undo())toast('Список уже изменился','error');};
+    setTimeout(()=>bar.remove(),8000);
+  }
   function bindLongPress(page) {
+    page.querySelector('[data-bulk]')?.addEventListener('click',()=>bulkMark(Number(page.querySelector('.bulk-episodes input').value)));
     page.querySelectorAll('[data-ep]').forEach((b) => {
       let timer = null;
       let long = false;
@@ -604,8 +619,9 @@ export async function render(root, [id]) {
         timer = setTimeout(() => {
           long = true;
           const n = Number(b.dataset.ep);
-          store.markUpTo(anime, n);
-          toast(`Отмечены серии 1–${n}`, 'ok');
+          if (!window.confirm('Отметить серии 1–'+n+' просмотренными?')) return;
+          bulkMark(n);
+
         }, 600);
       };
       const stop = () => clearTimeout(timer);
@@ -723,6 +739,7 @@ export async function render(root, [id]) {
 
     // правый клик — отметить все серии до этой включительно
     page.addEventListener('contextmenu', (e) => {
+      if (window.__deviceType === 'phone' && e.target.closest('[data-ep]')) { e.preventDefault(); return; }
       const t = e.target.closest('[data-ep]');
       if (!t) return;
       e.preventDefault();

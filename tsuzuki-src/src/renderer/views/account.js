@@ -85,7 +85,7 @@ export async function render(root) {
       notify:text=>{feedback.textContent=text;},
       inputClass:'input',
       buttonClass:'btn',
-      async onLogin(email){ login=email; await library(); syncNow(); }
+      async onLogin(email){ login=email; syncNow(); await openProfile(); }
     });
   }
 
@@ -244,6 +244,25 @@ export async function render(root) {
   }
 
   let revision=0;
+  async function openProfile(){
+    box.className='box account-box';
+    box.replaceChildren(element('h3',login),element('p','Вход выполнен. Загружаем библиотеку…','muted'));
+    const owner=login;
+    try { await library(); }
+    catch(error){
+      if(!page.isConnected || login!==owner) return;
+      if(error.status===401){
+        login=null;
+        form();
+        feedback.textContent='Сессия истекла. Войди ещё раз.';
+        return;
+      }
+      box.replaceChildren(element('h3',owner),
+        element('p','Вход выполнен. Не удалось загрузить библиотеку. '+error.message,'muted'),
+        button('Повторить загрузку',openProfile),
+        button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
+    }
+  }
   async function library() {
     const current=++revision;
     const owner=login;
@@ -347,10 +366,9 @@ export async function render(root) {
   form();
   try {
     const me=await request('me');
-    if(me.login){ login=me.login; await library(); }
+    if(!login && me.login && page.isConnected){ login=me.login; await openProfile(); }
   } catch(e) {
-    form();
-    feedback.textContent=e.message;
+    if(!login && page.isConnected) feedback.textContent=e.message;
   }
 
   const refreshFromCloud=()=>{

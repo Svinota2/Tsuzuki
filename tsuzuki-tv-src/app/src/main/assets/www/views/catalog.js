@@ -59,17 +59,17 @@ export async function render(root) {
       <h1 class="page-title">Каталог</h1>
       ${['phone', 'tv'].includes(window.__deviceType) ? '<div class="ts-catalog-links"><a href="#/manga">Манга ›</a><a href="#/discover">Для тебя ›</a></div>' : ''}
       <div class="toolbar catalog-toolbar">
-        <input class="input search" id="q" placeholder="Название аниме на русском, английском или японском…" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
+        <input class="input search" id="q" type="search" enterkeyhint="search" aria-label="Поиск аниме" placeholder="Название аниме" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
         <label class="catalog-sort"><span>Сортировать</span><select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select></label>
         <button type="button" class="btn catalog-filter-toggle" data-act="toggle-filters" aria-expanded="false">Фильтры</button>
         <button type="button" class="btn btn-ghost catalog-clear" data-act="clear-filters" id="clear-filters">Очистить</button>
         <div class="catalog-filters" id="catalog-filters">
-          <select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select>
-          <select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select>
+          <label class="filter-caption">Тип<select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select></label>
+          <label class="filter-caption">Статус<select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select></label>
           <details class="genre-filter"><summary class="btn" id="genre-label">Жанры${state.genre ? " · " + state.genre.split(",").length : ""}</summary><div id="genre" class="genre-options"></div></details>
-          <select class="select" id="year">${yearOptions(state.year)}</select>
-          <select class="select" id="season">${options(CONFIG.SEASONS, state.season, 'Любой сезон')}</select>
-          <select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select>
+          <label class="filter-caption">Год<select class="select" id="year">${yearOptions(state.year)}</select></label>
+          <label class="filter-caption">Сезон<select class="select" id="season">${options(CONFIG.SEASONS, state.season, 'Любой сезон')}</select></label>
+          <label class="filter-caption">Рейтинг<select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select></label>
         </div>
       </div>
       <div class="grid" id="grid"></div>
