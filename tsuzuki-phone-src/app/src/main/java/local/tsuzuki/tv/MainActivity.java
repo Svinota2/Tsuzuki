@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
 
         bridge = new NativeBridge(this, web);
         web.addJavascriptInterface(bridge, "AndroidBridge");
+        AccountHttp.install(web);
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(openAnimeUrl(getIntent()));

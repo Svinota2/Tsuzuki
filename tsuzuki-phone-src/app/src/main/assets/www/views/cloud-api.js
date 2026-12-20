@@ -17,6 +17,36 @@ function saveSession(data) {
 }
 function clearSession() { localStorage.removeItem(sessionKey); }
 
+const channel = globalThis.TsuzukiAccount;
+const pending = new Map();
+let sequence = 0;
+const networkErrors = {
+  dns: 'Не удалось найти сервер аккаунтов Tsuzuki. Попробуй другую сеть или проверь частный DNS.',
+  tls: 'Не удалось проверить сертификат сервера. Проверь дату и время телефона.',
+  timeout: 'Сервер аккаунтов Tsuzuki не ответил вовремя. Повтори попытку.',
+  network: 'Нет соединения с сервером аккаунтов Tsuzuki. Попробуй переключиться между Wi-Fi и мобильной сетью.'
+};
+if (channel) channel.onmessage = event => {
+  let packet;
+  try { packet = JSON.parse(event.data); } catch { return; }
+  pending.get(packet.id)?.(packet);
+};
+function androidRequest(path, body, session) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(()=>finish({error:'timeout'}), 23000);
+    function finish(packet) {
+      pending.delete(id);
+      clearTimeout(timer);
+      if (packet.error) return reject(Error(networkErrors[packet.error] || networkErrors.network));
+      resolve({status:packet.status,ok:packet.status>=200 && packet.status<300,text:async()=>packet.text});
+    }
+    pending.set(id,finish);
+    try { channel.postMessage(JSON.stringify({id,path,body,key:publishableKey,token:session?.access_token})); }
+    catch { finish({error:'network'}); }
+  });
+}
+
 async function call(path, { method = 'GET', body, session, prefer } = {}) {
   if (!configured) throw Error('Облачные аккаунты ещё не подключены.');
   const headers = { apikey: publishableKey };
@@ -24,6 +54,12 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
   if (body) headers['Content-Type'] = 'application/json';
   if (prefer) headers.Prefer = prefer;
   let response;
+  const native = channel && projectUrl === 'https://auqfgnvoigtvooqhcfsi.supabase.co' &&
+    ((method === 'POST' && path === '/auth/v1/token?grant_type=password') ||
+     (method === 'GET' && (path === '/auth/v1/user' || path.startsWith('/rest/v1/tsuzuki_library?select='))));
+  if (native) {
+    response = await androidRequest(path,body,session);
+  } else {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -32,12 +68,16 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
       signal: controller.signal, body: body && JSON.stringify(body)
     });
   } catch {
-    throw Error('Не удалось подключиться к аккаунту Tsuzuki. Проверьте интернет.');
+    throw Error(controller.signal.aborted ? networkErrors.timeout : networkErrors.network);
   } finally {
     clearTimeout(timer);
   }
+  }
   const raw = await response.text();
-  const data = raw ? JSON.parse(raw) : null;
+  let data;
+  try { data = raw ? JSON.parse(raw) : null; }
+  catch { throw Error('Сервер аккаунтов вернул неожиданный ответ (HTTP ' + response.status + ').'); }
+  if (response.status >= 500) throw Error('Сервис аккаунтов временно недоступен (HTTP ' + response.status + ').');
   if (!response.ok) {
     const messages = {
       invalid_credentials: 'Проверьте логин и пароль.',
@@ -52,10 +92,10 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
 }
 
 export async function validSession() {
-  if (refresh) return refresh;
   const session = readSession();
   if (!session) return null;
   if (session.expires_at > Date.now() / 1000 + 45) return session;
+  if (refresh) return refresh;
   const renew = async () => {
     const current = readSession();
     if (!current || current.expires_at > Date.now() / 1000 + 45) return current;
@@ -114,7 +154,7 @@ export async function api(path, method = 'GET', body) {
   if (path === 'me') {
     if (!session) return { login: null };
     try { return { login: displayLogin((await call('/auth/v1/user', { session })).email) }; }
-    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; clearSession(); return { login: null }; }
+    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; if(readSession()?.access_token === session.access_token) clearSession(); return { login: null }; }
   }
   if (path === 'logout') {
     if (session) await call('/auth/v1/logout?scope=local', { method, session });
