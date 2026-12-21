@@ -1,3 +1,4 @@
+import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
 // ============================================================
 //  ПЛЕЕР для своих файлов.
 //  Запоминает место, отмечает серию на CONFIG.AUTO_MARK_PERCENT %,
@@ -49,6 +50,8 @@ export async function render(root, [id, indexStr = '0']) {
         <div class="player-bar">
           <button class="btn btn-sm" id="prev">⏮ Пред.</button>
           <button class="btn btn-sm" id="next">След. ⏭</button>
+          <button class="btn btn-sm btn-accent" id="skip-local-intro" hidden>Пропустить опенинг</button>
+          <details id="intro-editor"><summary>Метки опенинга</summary><button class="btn btn-sm" id="op-start">Начало здесь</button> <button class="btn btn-sm" id="op-end">Конец здесь</button> <button class="btn btn-sm" id="op-reset">Сбросить</button><span id="op-status" aria-live="polite"></span></details>
           <button class="btn btn-sm" id="mark"></button>
           <button class="btn btn-sm" id="mini" title="Отдельное окно без рамки, поверх всех окон">⧉ В отдельном окне</button>
           <span class="grow"></span>
@@ -74,6 +77,39 @@ export async function render(root, [id, indexStr = '0']) {
   const video = page.querySelector('#video');
   const playerVideoHost = page.querySelector('.player-video');
   const tapSeek = page.querySelector('#local-tap-seek');
+  const unbindArrows = bindArrows(playerVideoHost, () => video, {bodyFallback:true});
+  let opening = null, pendingStart = null;
+  const introButton = page.querySelector('#skip-local-intro');
+  const opStatus = page.querySelector('#op-status');
+  const markKey = () => 'tsuzuki:local-opening:v1:' + JSON.stringify([String(id),files[index].path || files[index].url, video.duration]);
+  function drawOpening() {
+    introButton.hidden = openingTarget(video,opening) === null;
+    const valid = !!vodRange(video);
+    for (const name of ['#op-start','#op-end']) page.querySelector(name).disabled = !valid || (name === '#op-end' && pendingStart === null);
+    opStatus.textContent = pendingStart !== null ? 'Начало: '+formatTime(pendingStart)+'; найди конец.' :
+      opening ? 'Сохранено: '+formatTime(opening.start)+' – '+formatTime(opening.stop) : 'Для этого файла меток нет.';
+  }
+  function selectOpening() { pendingStart=null; opening=null; introButton.hidden=true; drawOpening(); }
+  function readOpening() {
+    pendingStart=null; opening=null;
+    try {
+      const o=JSON.parse(localStorage.getItem(markKey()));
+      if(o && Number.isFinite(o.start) && Number.isFinite(o.stop) && o.start>=0 && o.stop>o.start && o.stop<=video.duration) opening=o;
+    } catch { /* local storage unavailable */ }
+    drawOpening();
+  }
+  video.addEventListener('loadedmetadata',readOpening);
+  for(const name of ['emptied','timeupdate','durationchange','seeked','progress']) video.addEventListener(name,drawOpening);
+  page.querySelector('#op-start').onclick=()=>{ if (vodRange(video)) {pendingStart=video.currentTime; drawOpening();} };
+  page.querySelector('#op-end').onclick=()=>{
+    if(!vodRange(video) || pendingStart===null) return;
+    if(video.currentTime<=pendingStart) return toast('Конец должен быть позже начала','error');
+    opening={start:pendingStart,stop:video.currentTime}; pendingStart=null;
+    try {localStorage.setItem(markKey(),JSON.stringify(opening));} catch { toast('Метка действует только до закрытия плеера','error'); }
+    drawOpening();
+  };
+  page.querySelector('#op-reset').onclick=()=>{ try {localStorage.removeItem(markKey());} catch {} selectOpening(); };
+  introButton.onclick=()=>{ const t=openingTarget(video,opening); if(t!==null) jump(video,t,{exact:true}); drawOpening(); };
   let tapSeekTimer = null;
   const showTapSeek = () => {
     if (!tapSeek) return;
@@ -82,13 +118,14 @@ export async function render(root, [id, indexStr = '0']) {
     tapSeekTimer = setTimeout(() => tapSeek.classList.remove('on'), 2200);
   };
   const seekBy = (delta) => {
-    video.currentTime = Math.max(0, Math.min((video.duration || Infinity) - 0.25, (video.currentTime || 0) + delta));
+    if (!jump(video, video.currentTime + delta)) return;
     showTapSeek();
   };
   // ИЗМЕНЕНО: скип ±10 секунд — поверх видео и с автоскрытием.
   const detachSeekGestures = attachSeekGestures(playerVideoHost || video, {
     getTime: () => video.currentTime,
-    setTime: (value) => { video.currentTime = value; },
+    duration: () => video.duration,
+    setTime: (value) => { jump(video,value); },
     toggle: () => { if (video.paused) video.play().catch(() => {}); else video.pause(); },
   });
   tapSeek?.querySelectorAll('[data-overlay-seek]').forEach((button) => {
@@ -217,6 +254,7 @@ export async function render(root, [id, indexStr = '0']) {
     index = i;
     markedThisFile = store.isWatched(id, episodeOf[i]);
     video.src = files[i].url;
+    selectOpening();
     // ДОБАВЛЕНО В 1.6.3: при возврате из мини-плеера продолжаем с того же места
     if (resumeAt > 0) {
       const at = resumeAt;
@@ -351,8 +389,6 @@ export async function render(root, [id, indexStr = '0']) {
     if (e.target.tagName === 'INPUT') return;
     switch (e.code) {
       case 'Space':      e.preventDefault(); video.paused ? video.play() : video.pause(); break;
-      case 'ArrowRight': e.preventDefault(); video.currentTime += CONFIG.SEEK_STEP_SEC; break;
-      case 'ArrowLeft':  e.preventDefault(); video.currentTime -= CONFIG.SEEK_STEP_SEC; break;
       case 'ArrowUp':    e.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); break;
       case 'ArrowDown':  e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); break;
       case 'KeyM':       video.muted = !video.muted; break;
@@ -367,6 +403,7 @@ export async function render(root, [id, indexStr = '0']) {
 
   // При уходе со страницы: запоминаем позицию, снимаем клавиши, останавливаем видео
   return () => {
+    unbindArrows();
     detachSeekGestures();
     clearTimeout(tapSeekTimer);
     if (video.currentTime > 0 && !video.ended) store.savePosition(id, files[index].name, video.currentTime);

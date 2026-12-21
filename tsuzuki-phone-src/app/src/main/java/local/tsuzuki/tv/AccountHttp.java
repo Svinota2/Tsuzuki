@@ -45,7 +45,7 @@ final class AccountHttp {
         if (!login && !path.equals("/auth/v1/user") &&
             !path.startsWith("/rest/v1/tsuzuki_library?select=")) throw new IOException();
         HttpsURLConnection c = (HttpsURLConnection) new URL(
-            "https://auqfgnvoigtvooqhcfsi.supabase.co" + path).openConnection();
+            "https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud" + path).openConnection();
         try {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);

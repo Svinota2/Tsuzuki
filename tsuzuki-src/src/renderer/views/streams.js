@@ -1,3 +1,5 @@
+import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
+import { officialSearchHtml, openOfficialSearch, allowSource } from '../components/source-notice.js';
 import { getAnime } from '../api/shikimori.js';
 import { getEntry } from '../store.js';
 import { animeFromEntry } from './anime.js';
@@ -19,20 +21,30 @@ export async function render(root, [id]) {
     return;
   }
 root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">← К тайтлу</a>
-    <h1>${esc(titleOf(anime))}</h1><h2>Выбрать плеер</h2>
+    <h1>${esc(titleOf(anime))}</h1>
+    ${officialSearchHtml()}
+    <h2>Сторонние источники</h2><p>Разрешение правообладателя на показ конкретного видео не подтверждено. <a href="#/rights">Правообладателям</a></p>
     <a class="btn btn-online" href="#/watch/${esc(id)}">Kodik</a>
     <h3>Прямая ссылка на видео</h3>
     <form id="direct-form"><input class="input" type="url" name="url" placeholder="https://…/video.mp4 или .m3u8" required><button class="btn">Воспроизвести</button></form>
     <div id="direct-player"></div>
-    <h3>AniLiberty</h3><div id="libria" class="row">Ищем релиз…</div><div id="libria-player"></div>
+    <h3>AniLiberty</h3><div id="libria" class="row"><button type="button" class="btn" data-libria-retry>Открыть AniLiberty…</button></div><div id="libria-player"></div>
   </div>`;
+  const viewRoute = location.hash;
+  const active = () => root.isConnected && viewRoute === location.hash;
+  root.querySelector('.page').addEventListener('click', event => {
+    const official = event.target.closest('[data-official-search]');
+    if (official) openOfficialSearch(official, anime);
+  });
   let directPlayer = null;
+  let directKeys, libriaKeys;
   let directSeekDetach = null;
-  root.querySelector('#direct-form').onsubmit = event => {
+  root.querySelector('#direct-form').onsubmit = async event => {
     event.preventDefault();
     let url;
     try { url = new URL(event.currentTarget.elements.url.value); } catch { return toast('Проверь ссылку', 'error'); }
     if (url.protocol !== 'https:' || !/\.(m3u8|mp4)(?:$)/i.test(url.pathname)) return toast('Нужна HTTPS-ссылка на MP4 или M3U8', 'error');
+    if (!await allowSource(root, 'direct:' + url.origin, url.host) || !active()) return;
     if (window.api.openDirectVideo) return window.api.openDirectVideo(url.href);
     const container = root.querySelector('#direct-player');
     if (directPlayer) directPlayer.dispose();
@@ -45,11 +57,14 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       directPlayer.play().catch(() => {});
     } else { element.src = url.href; element.play().catch(() => {}); }
     const directVideo = container.querySelector('video');
+    directKeys?.(); directKeys = bindArrows(container, () => directVideo, {live:() => !!directPlayer?.liveTracker?.isLive?.()});
+    container.focus({preventScroll:true});
     directSeekDetach?.();
     directSeekDetach = attachSeekGestures(container, {
       host: container,
       getTime: () => directVideo.currentTime || 0,
-      setTime: (value) => { directVideo.currentTime = value; },
+      duration: () => directVideo.duration,
+      setTime: (value) => { jump(directVideo,value,{live:!!directPlayer?.liveTracker?.isLive?.()}); },
       toggle: () => { if (directVideo.paused) directVideo.play().catch(() => {}); else directVideo.pause(); },
     });
     container.insertAdjacentHTML('beforeend', '<div class="direct-tools direct-download"><button class="btn btn-sm" data-direct-download>⤓ Скачать</button><span class="faint" data-direct-status></span></div>');
@@ -130,6 +145,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
   }
 
   async function openLibria() {
+    if (!await allowSource(root, 'libria:' + id, 'AniLiberty') || !active()) return;
     libriaSlot.innerHTML = '<div class="libria-loading"><div class="spinner"></div><span>Ищем релиз в AniLibria…</span></div>';
     try {
       const release = await findRelease([anime.name, anime.russian, anime.english, titleOf(anime)], anime.id);
@@ -203,37 +219,34 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       videoEl.src = qualities[0].url;
       videoEl.play().catch(() => {});
     }
+    const live = () => !!libriaPlayer?.liveTracker?.isLive?.();
+    libriaKeys?.(); libriaKeys = bindArrows(libriaPlayerHost, () => videoEl,{live});
+    libriaPlayerHost.focus({preventScroll:true});
     libriaSeekDetach = attachSeekGestures(libriaPlayerHost, {
       host: libriaPlayerHost,
       getTime: () => videoEl.currentTime || 0,
-      setTime: (value) => { videoEl.currentTime = value; },
+      duration: () => videoEl.duration,
+      setTime: (value) => { jump(videoEl,value,{live:live()}); },
       toggle: () => { if (videoEl.paused) videoEl.play().catch(() => {}); else videoEl.pause(); },
     });
     let libriaQuality = 0;
     const getTime = () => (libriaPlayer ? libriaPlayer.currentTime() : videoEl.currentTime);
     const setTime = (value) => { if (libriaPlayer) libriaPlayer.currentTime(value); else videoEl.currentTime = value; };
     const skipBtn = libriaPlayerHost.querySelector('[data-skip-opening]');
-    const openingValid = () => {
-      const duration = Number(libriaPlayer ? libriaPlayer.duration() : videoEl.duration);
-      return !!opening && Number.isFinite(duration) && duration > 0
-        && opening.start >= 0 && opening.stop > opening.start && opening.stop <= duration;
-    };
-    const updateSkip = () => {
-      if (!openingValid()) { skipBtn.hidden = true; return; }
-      const time = getTime();
-      skipBtn.hidden = !(time >= opening.start && time < opening.stop);
-    };
-    if (libriaPlayer) libriaPlayer.on('timeupdate', updateSkip); else videoEl.ontimeupdate = updateSkip;
+    const updateSkip = () => { skipBtn.hidden = openingTarget(videoEl,opening,live()) === null; };
+    for (const type of ['loadedmetadata','durationchange','emptied','timeupdate','seeked','progress']) videoEl.addEventListener(type,updateSkip);
+    updateSkip();
     libriaPlayerHost.onclick = (event) => {
       const seek = event.target.closest('[data-seek]');
-      if (seek) { setTime(Math.max(0, getTime() + Number(seek.dataset.seek))); return; }
-      if (event.target.closest('[data-skip-opening]') && openingValid() && !skipBtn.hidden && getTime() >= opening.start && getTime() < opening.stop) { setTime(opening.stop); return; }
+      if (seek) { jump(videoEl,getTime() + Number(seek.dataset.seek),{live:live()}); return; }
+      if (event.target.closest('[data-skip-opening]')) { const end=openingTarget(videoEl,opening,live()); if (end!==null) jump(videoEl,end,{exact:true,live:live()}); updateSkip(); return; }
       if (event.target.closest('[data-libria-download]')) {
         const quality = qualities[libriaQuality] || qualities[0];
         downloadHls(quality.url, label, libriaPlayerHost.querySelector('[data-libria-status]'));
         return;
       }
       if (event.target.closest('[data-direct-close]')) {
+        libriaKeys?.(); libriaKeys=null; libriaSeekDetach?.(); libriaSeekDetach=null;
         if (libriaPlayer) { libriaPlayer.dispose(); libriaPlayer = null; }
         libriaPlayerHost.innerHTML = '';
       }
@@ -296,17 +309,18 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       event.preventDefault();
       searchLibriaManual();
     }
-  });  openLibria();
+  }); // Do not query external catalogues on entering this page.
   // ДОБАВЛЕНО В 1.8.5: пришли из выбора плеера — прокрутим к нужному блоку
   try {
     const focus = sessionStorage.getItem('tsuzuki.streams.focus');
     if (focus) {
       sessionStorage.removeItem('tsuzuki.streams.focus');
+      if (focus === 'libria') void openLibria();
       setTimeout(() => {
         const target = focus === 'libria' ? root.querySelector('#libria') : root.querySelector('#direct-form');
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 900);
     }
   } catch { /* ignore */ }
-  return () => { if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
+  return () => { directKeys?.(); libriaKeys?.(); if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
 }

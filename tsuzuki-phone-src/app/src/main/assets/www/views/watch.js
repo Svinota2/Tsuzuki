@@ -1,3 +1,4 @@
+import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
 // ============================================================
 //  ОНЛАЙН-ПРОСМОТР (Kodik).
 //  Управляемый поток открывается в Video.js или на Android. Резерв — iframe.
@@ -7,11 +8,12 @@
 // ============================================================
 
 import { getAnime } from '../api/shikimori.js';
-import { loadKodik, kodikError } from '../api/kodik.js';
+import { loadKodik, kodikError, failureKind, within } from '../api/kodik.js';
 import * as store from '../store.js';
 import { esc, titleOf, toast, airedEpisodes, attachSeekGestures } from '../utils.js';
 import { animeFromEntry } from './anime.js';
 import { setPlaying } from '../api/presence.js'; // ДОБАВЛЕНО В 1.6.3: статус в Discord при онлайн-просмотре
+import { allowSource } from '../components/source-notice.js';
 
 // Кеш ответов Kodik: id тайтла + токен → список озвучек
 const cache = new Map();
@@ -144,6 +146,20 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     return;
   }
 
+  // Gate the actual playback route, including Resume/deep links, before the
+  // provider search, presence, player setup and episode tracking.
+  const gateRoute = location.hash;
+  if (!await allowSource(root, 'kodik:' + id, 'Kodik')) {
+    if (root.isConnected && gateRoute === location.hash) {
+      root.innerHTML = `<div class="empty"><p>Сторонний плеер не открыт.</p>
+        <a class="btn" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">К тайтлу</a>
+        <button type="button" class="btn btn-ghost" data-reconsider>Открыть Kodik…</button></div>`;
+      root.querySelector('[data-reconsider]').onclick = () => window.dispatchEvent(new Event('hashchange'));
+      root.querySelector('[data-back-title]').focus();
+    }
+    return;
+  }
+  if (!root.isConnected || gateRoute !== location.hash) return;
   const token = store.getPrefs().kodikToken || '';
   const title = titleOf(anime);
   const cacheKey = `${id}:${token}:${title}`;
@@ -151,10 +167,14 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
 
   if (!translations) {
     try {
-      translations = await loadKodik(id, token, title);
+      translations = await within(loadKodik(id, token, title));
       cache.set(cacheKey, translations);
     } catch (err) {
+      if (!root.isConnected) return;
       root.innerHTML = errorHtml(id, kodikError(err));
+      root.querySelector('[data-kodik-search-retry]')?.addEventListener('click', () => {
+        if (root.isConnected) window.dispatchEvent(new Event('hashchange'));
+      }, { once: true });
       return;
     }
   }
@@ -282,6 +302,12 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <button type="button" class="btn btn-sm btn-ghost" data-kodik-fallback title="Запасной вариант через встроенный плеер Kodik">Плеер Kodik</button>
           <span class="faint grow" id="kodik-download-status" role="status"></span>
         </div>
+        <div data-kodik-recovery hidden>
+          <p role="status" data-kodik-status></p>
+          <button type="button" class="btn btn-sm" data-kodik-retry>Повторить подключение</button>
+          <button type="button" class="btn btn-sm" data-kodik-embed>Открыть плеер Kodik</button>
+          <a class="btn btn-sm" href="#/streams/${esc(id)}">Выбрать другой источник</a>
+        </div>
         <p class="gesture-hint" hidden></p>
         <div class="ts-resume-bar" data-resume-bar hidden>
           <span data-resume-text></span>
@@ -322,6 +348,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const translationsEl = page.querySelector('#translations');
   const episodesEl = page.querySelector('#episodes');
   const search = page.querySelector('#tr-search');
+  let frameRetryTimer;
+  let framePlaying = false;
   let playbackMode = 'loading';
   let requestVersion = 0;
   let streamGeneration = 0;
@@ -342,13 +370,16 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const show = Number.isFinite(position) && position > 1000
       && (!(duration > 0) || position < duration - 1000);
     resumeBar.hidden = !show;
+    resumeButton.hidden = !['inline', 'native'].includes(playbackMode);
     if (show) {
       resumeText.textContent = `Остановились на ${fmtPosition(position)}${duration > 0 ? ' · ' + fmtPosition(duration) : ''}`;
       resumeButton.dataset.resumeMs = String(position);
     }
   }
   function setPlaybackMode(mode) {
+    clearTimeout(frameRetryTimer);
     playbackMode = mode;
+    page.querySelector('[data-kodik-recovery]').hidden = true;
     page.dataset.playback = mode;
     modeLabel.textContent = { loading: 'Загрузка', native: 'Tsuzuki · Android', inline: 'Tsuzuki', iframe: 'Kodik', error: 'Ошибка загрузки' }[mode];
     nativeStage.hidden = mode !== 'native';
@@ -366,13 +397,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   let kodikQualities = [];
   let kodikQuality = 0;
   let tapSeekTimer = null;
-  const seekBy = (delta) => {
-    if (playbackMode !== 'inline') return;
-    const clamp = (value) => Math.max(0, Number(value) || 0);
-    if (kodikPlayer) kodikPlayer.currentTime(clamp(kodikPlayer.currentTime() + delta));
-    else kodikVideoEl.currentTime = clamp(kodikVideoEl.currentTime + delta);
-    showTapSeek();
-  };
+  const ownVideo = () => onlinePlayer.querySelector('video');
+  const liveInline = () => !!kodikPlayer?.liveTracker?.isLive?.();
+  const canStep = () => playbackMode === 'inline' && progressLoaded && !disposed;
+  const detachKeys = bindArrows(onlinePlayer,ownVideo,{ready:canStep, live:liveInline,bodyFallback:true});
+  const seekBy = (delta) => { const v=ownVideo(); if (canStep() && v && jump(v,v.currentTime+delta,{live:liveInline()})) showTapSeek(); };
   const showTapSeek = () => {
     if (!tapSeek || playbackMode !== 'inline') return;
     tapSeek.classList.add('on');
@@ -386,8 +415,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     touchSingle: () => { showTapSeek(); kodikPlayer?.userActive?.(true); },
     getTime: () => (kodikPlayer ? kodikPlayer.currentTime() : kodikVideoEl.currentTime),
     setTime: (value) => {
-      if (kodikPlayer) kodikPlayer.currentTime(value);
-      else kodikVideoEl.currentTime = value;
+      if (canStep()) jump(ownVideo(), value, {live:liveInline()});
     },
     toggle: () => {
       if (kodikPlayer) { if (kodikPlayer.paused()) kodikPlayer.play().catch(() => {}); else kodikPlayer.pause(); }
@@ -541,8 +569,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     kodikTools.querySelectorAll('[data-kodik-seek]').forEach((button) => {
       button.addEventListener('click', () => {
         const delta = Number(button.dataset.kodikSeek) || 0;
-        if (kodikPlayer) kodikPlayer.currentTime(Math.max(0, kodikPlayer.currentTime() + delta));
-        else if (kodikVideoEl) kodikVideoEl.currentTime = Math.max(0, kodikVideoEl.currentTime + delta);
+        seekBy(delta);
       });
     });
     kodikTools.querySelector('[data-kodik-quality]')?.addEventListener('change', (event) => {
@@ -646,7 +673,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       }
       if (kodikPlayer.one) {
         kodikPlayer.one('error', () => {
-          if (!disposed && qualityVersion === requestVersion && generation === streamGeneration && playbackMode === 'inline' && kodikPlayer.error()) kodikFallback(currentEp.link);
+          if (!disposed && qualityVersion === requestVersion && generation === streamGeneration && playbackMode === 'inline' && kodikPlayer.error()) {
+            const err = kodikPlayer.error();
+            handleKodikFailure(err.status ? 'HTTP ' + err.status : err, currentEp.link);
+          }
         });
       }
       bindProgressEvents();
@@ -657,7 +687,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     } else {
       bindProgressEvents();
       kodikVideoEl.onerror = () => {
-        if (!disposed && generation === streamGeneration && qualityVersion === requestVersion && playbackMode === 'inline') kodikFallback(currentEp.link);
+        if (!disposed && generation === streamGeneration && qualityVersion === requestVersion && playbackMode === 'inline') handleKodikFailure(kodikVideoEl.error, currentEp.link);
       };
       kodikVideoEl.src = quality.url;
       if (autoplay) kodikVideoEl.play().catch(() => {});
@@ -668,7 +698,54 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   page.querySelector('[data-native-fallback]').onclick = () => kodikFallback(currentEp.link);
+  function showRecovery(message, retry) {
+    const hint = page.querySelector('[data-kodik-recovery]');
+    hint.hidden = false;
+    hint.querySelector('[data-kodik-status]').textContent = message;
+    hint.querySelector('[data-kodik-retry]').hidden = !retry;
+    hint.querySelector('[data-kodik-retry]').textContent = 'Повторить подключение';
+    hint.querySelector('[data-kodik-embed]').hidden = !retry;
+  }
+  function stopWithError(kind) {
+    saveWatchProgress(true);
+    ++requestVersion;
+    setPlaybackMode('error');
+    loading.style.display = 'none';
+    kodikShowTools(false);
+    iframe.hidden = true;
+    iframe.removeAttribute('src');
+    try { if (kodikPlayer) kodikPlayer.pause(); else kodikVideoEl.pause(); } catch {}
+    kodikVideoEl.style.display = 'none';
+    showRecovery(kind === 'restricted' ? 'Kodik ограничил показ этой серии.' :
+      kind === 'denied' ? 'Kodik отказал в доступе к этой серии.' :
+      'Не удалось соединиться с Kodik. Серия и озвучка сохранены.', kind === 'network');
+  }
+  const retry = page.querySelector('[data-kodik-retry]');
+  retry.onclick = () => {
+    if (disposed || !page.isConnected || retry.hidden) return;
+    if (playbackMode === 'iframe' && !framePlaying) {
+      iframe.src = currentEp.link;
+      scheduleFrameRetry();
+      return;
+    }
+    if (playbackMode !== 'error') return;
+    select(currentTr, currentTr.episodes.indexOf(currentEp));
+  };
+  page.querySelector('[data-kodik-embed]').onclick = e => {
+    if (!disposed && page.isConnected && playbackMode === 'error' && !e.currentTarget.hidden) kodikFallback(currentEp.link);
+  };
+  function scheduleFrameRetry() {
+    clearTimeout(frameRetryTimer);
+    framePlaying = false;
+    retry.hidden = true;
+    frameRetryTimer = setTimeout(() => {
+      if (disposed || !page.isConnected || playbackMode !== 'iframe' || framePlaying) return;
+      retry.textContent = 'Обновить плеер';
+      retry.hidden = false;
+    }, 10000);
+  }
   function kodikFallback(link) {
+    if (playbackMode === 'iframe' && iframe.getAttribute('src') === link) return;
     saveWatchProgress(true);
     detachSeekGestures.reset();
     requestVersion++;
@@ -680,6 +757,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (kodikVideoEl) kodikVideoEl.style.display = 'none';
     iframe.hidden = false;
     iframe.src = link;
+    showRecovery('Если видео не запускается в плеере Kodik, выбери другой источник для этого тайтла.', false);
+    scheduleFrameRetry();
     // iframe не умеет отдавать позицию — карточка остаётся ручным продолжением.
     if (currentTr && currentEp) {
       store.setOnlineState(id, {
@@ -716,7 +795,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       || startTr !== currentTr || startEp !== currentEp || playbackMode !== 'native' || !result) return;
     const resultDuration = Number(result.durationMs);
     const resultPosition = Number(result.positionMs);
-    if (resultDuration > 0 && Number.isFinite(resultPosition) && resultPosition >= 0) {
+    if (resultDuration > 0 && Number.isFinite(resultPosition) && resultPosition >= 0 && !(result.error && resultPosition === 0)) {
       const now = new Date().toISOString();
       const position = Math.min(resultPosition, resultDuration);
       saveKodikPosition(id, trKey(currentTr), currentTr.title, currentEp.season, currentEp.episode, position, resultDuration);
@@ -731,7 +810,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       pendingSeekMs = position;
       drawResumeBar();
     }
-    if (result.error) kodikFallback(currentEp.link);
+    if (result.error) handleKodikFailure(result.error, currentEp.link);
   }
 
   page.querySelectorAll('[data-act="resume"]').forEach((button) => button.addEventListener('click', async () => {
@@ -752,13 +831,21 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
   }));
 
+  function handleKodikFailure(err, link) {
+    const kind = failureKind(err);
+    if (kind === 'unknown') kodikFallback(link);
+    else stopWithError(kind);
+  }
+
   async function loadKodikAdFree(link, version) {
     if (disposed || version !== requestVersion) return;
-    if (!window.api?.kodikVideo) return kodikFallback(link);
+    // Other approved hosts are provider-selected embed URLs. The legacy native
+    // stream bridge targets kodikplayer.com; do not send these links through it.
+    if (!window.api?.kodikVideo || new URL(link).hostname !== 'kodikplayer.com') return kodikFallback(link);
     loading.style.display = 'flex';
     kodikShowTools(false);
     try {
-      const data = await window.api.kodikVideo(link);
+      const data = await within(window.api.kodikVideo(link));
       if (disposed || !page.isConnected || version !== requestVersion) return;
       if (!data || !Array.isArray(data.qualities) || !data.qualities.length) throw new Error('Kodik не отдал ссылки');
       kodikQualities = data.qualities.filter(q=>q && typeof q.url === 'string' && /^https:\/\//i.test(q.url));
@@ -775,8 +862,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       if (version === requestVersion) kodikShowTools(true);
     } catch (err) {
       if (disposed || !page.isConnected || version !== requestVersion) return;
-      kodikFallback(link);
-      toast('Открыт запасной плеер Kodik', 'error');
+      handleKodikFailure(err, link);
     }
   }
 
@@ -898,6 +984,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   };
   const onPlayback = event => {
     if (!page.isConnected || playbackMode !== 'iframe' || !iframe.getAttribute('src') || !tracked(currentEp) || event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
+    if (event.data?.key === 'kodik_player_play') { framePlaying = true; clearTimeout(frameRetryTimer); retry.hidden = true; }
     if (event.data?.key === 'kodik_player_video_ended') finished();
   };
   window.addEventListener('message', onPlayback);
@@ -968,9 +1055,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   return () => {
     saveWatchProgress(true);
     disposed = true;
+    clearTimeout(frameRetryTimer);
     requestVersion++;
     if (phone) document.removeEventListener('keydown', closeOnEscape, true);
     window.removeEventListener('beforeunload', saveOnLeave);
+    detachKeys();
     detachSeekGestures();
     clearTimeout(tapSeekTimer);
     channel?.close();
@@ -985,6 +1074,10 @@ function errorHtml(id, message) {
   const noToken = /не задан токен|нет рабочих публичных токенов|список публичных токенов/i.test(message || '');
   const badToken = /неверный токен/i.test(message || '');
   const tokenIssue = noToken || badToken;
+  const kind = failureKind(message);
+  const detail = kind === 'restricted' ? 'Kodik ограничил доступ к этому видео.' :
+    kind === 'denied' ? 'Kodik отклонил запрос.' :
+    kind === 'network' ? 'Не удалось соединиться с Kodik.' : 'Список озвучек сейчас недоступен.';
 
   return `<div class="empty">
     <div class="empty-big">${tokenIssue ? '🔑' : '⚠'}</div>
@@ -994,9 +1087,9 @@ function errorHtml(id, message) {
         ? `Для онлайн-просмотра нужен токен Kodik API.<br>
            <span class="faint">Вставь свой токен в «Настройках».<br>
            Также можно задать переменную окружения KODIK_TOKEN.</span>`
-        : `Не удалось загрузить Kodik:<br><span class="faint">${esc(message)}</span>`}
+        : `${detail}`}
     <br><br>
-    <a class="btn btn-accent" href="#/settings">Открыть настройки</a>
+    ${tokenIssue ? '<a class="btn btn-accent" href="#/settings">Открыть настройки</a>' : kind === 'network' ? '<button type="button" class="btn btn-accent" data-kodik-search-retry>Повторить подключение</button>' : ''}
     <a class="btn" href="#/streams/${esc(id)}">Другие плееры</a>
       <a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад к тайтлу</a>
   </div>`;

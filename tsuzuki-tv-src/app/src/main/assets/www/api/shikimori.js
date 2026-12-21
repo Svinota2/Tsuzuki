@@ -15,6 +15,7 @@
 //  - getAnimesByIds — сведения о многих тайтлах (импорт, дозаполнение)
 // ------------------------------------------------------------
 
+import { readGraphql } from './catalog-recovery.js';
 import { CONFIG } from '../config.js';
 import { sleep } from '../utils.js';
 import { getPrefs } from '../store.js';
@@ -57,8 +58,12 @@ const FULL_FIELDS = `
 `;
 
 async function gql(query) {
-  const res = await window.api.graphql(query);
-  if (res.errors?.length) throw new Error(res.errors.map((e) => e.message).join('; '));
+  const res = await readGraphql(query, q => window.api.graphql(q), sleep);
+  if (res.errors?.length) {
+    const err = new Error(res.errors.map(e => e.message).join('; '));
+    err.code = 'GRAPHQL_RESPONSE_ERROR';
+    throw err;
+  }
   return res.data;
 }
 

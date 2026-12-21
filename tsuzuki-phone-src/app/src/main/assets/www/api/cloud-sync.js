@@ -11,7 +11,7 @@
 import { api as request, configured } from '../views/cloud-api.js';
 import * as store from '../store.js';
 
-const SESSION_KEY = 'tsuzuki.cloud.session.v1';
+const SESSION_KEY = 'tsuzuki.cloud.tatnet.session.v1';
 const INTERVAL_MS = 1200;
 const PUSH_DEBOUNCE_MS = 120;
 const CONTINUE_EVERY_TICKS = 4;

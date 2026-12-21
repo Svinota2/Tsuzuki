@@ -1,7 +1,7 @@
 import { projectUrl, publishableKey } from './cloud-config.js';
 
 export const configured = Boolean(projectUrl && publishableKey);
-const sessionKey = 'tsuzuki.cloud.session.v1';
+const sessionKey = 'tsuzuki.cloud.tatnet.session.v1';
 let refresh;
 function readSession() {
   try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }

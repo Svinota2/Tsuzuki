@@ -1,3 +1,4 @@
+import {bindArrows} from './seek-input.js';
 // ============================================================
 //  МИНИ-ПЛЕЕР (ДОБАВЛЕНО В 1.6.3): логика окна.
 //  Управление: играть/пауза, перемотка, серии, звук, булавка
@@ -142,11 +143,10 @@ video.addEventListener('dblclick', () => {
 });
 
 // ---------- Клавиатура ----------
+bindArrows(document.getElementById('app'), () => video, {bodyFallback:true});
 document.addEventListener('keydown', (e) => {
   switch (e.code) {
     case 'Space': e.preventDefault(); video.paused ? video.play().catch(() => {}) : video.pause(); break;
-    case 'ArrowRight': e.preventDefault(); video.currentTime += 5; break;
-    case 'ArrowLeft': e.preventDefault(); video.currentTime -= 5; break;
     case 'KeyN': if (index < list.length - 1) load(index + 1, 0); break;
     case 'KeyP': if (index > 0) load(index - 1, 0); break;
     case 'KeyM': video.muted = !video.muted; drawButtons(); break;

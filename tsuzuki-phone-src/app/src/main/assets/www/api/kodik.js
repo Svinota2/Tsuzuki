@@ -7,24 +7,38 @@
 //  support@kodikres.com (или переменная окружения KODIK_TOKEN).
 // ============================================================
 
-// Kodik отдаёт ссылки на kodik.info, но у части провайдеров этот домен
-// не открывается. Тот же плеер доступен на kodikplayer.com.
+// Keep the HTTPS player URL supplied by the provider. Only path-only links
+// need a base; never try different domains after a refusal.
 const PLAYER_HOST = 'kodikplayer.com';
-const PLAYER_HOSTS = /^(kodik\.info|kodik\.biz|kodik-api\.com|kodikplayer\.com)$/i;
+const PLAYER_HOSTS = /^(?:[a-z0-9-]+\.)*(?:kodikplayer\.com|kodik\.info|kodik\.biz)$/i;
 
-// Ссылка на embed-плеер. Протокол-относительные ссылки делаем https.
 export function playerUrl(link) {
-  if (!link) return '';
-  let url = String(link).trim();
-  if (url.startsWith('//')) url = 'https:' + url;
-  if (url.startsWith('/')) url = `https://${PLAYER_HOST}${url}`;
+  if (typeof link !== 'string') return '';
+  const raw = link.trim();
+  if (!raw || /[\\\u0000-\u0020]/.test(raw)) return '';
   try {
-    const u = new URL(url);
-    if (PLAYER_HOSTS.test(u.hostname)) u.hostname = PLAYER_HOST;
-    return u.toString();
-  } catch {
-    return '';
-  }
+    const u = raw.startsWith('/') ? new URL(raw, 'https://' + PLAYER_HOST) : new URL(raw);
+    if (u.protocol !== 'https:' || !PLAYER_HOSTS.test(u.hostname) || u.username || u.password || u.port) return '';
+    return u.href;
+  } catch { return ''; }
+}
+
+// Classify only explicit evidence. A failed connection isn't a regional ban.
+export function failureKind(error) {
+  const message = String(error?.message || error || '');
+  if (/(?:\b451\b|unavailable for legal reasons|geo.?blocked|недоступно в .*стране|запрещено к просмотру в .*стране)/i.test(message)) return 'restricted';
+  if (/\b(?:401|403)\b|forbidden|отказано в доступе/i.test(message)) return 'denied';
+  if (/timeout|timed out|время ожидания|тайм.?аут|network|fetch failed|failed to fetch|ENOTFOUND|EAI_AGAIN|ERR_(?:NAME|CONNECTION|INTERNET)|UnknownHost|Unable to resolve host|connection|\b(?:408|429|50[0234])\b/i.test(message)) return 'network';
+  return 'unknown';
+}
+
+export async function within(promise, ms = 20000) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), ms);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
 // Загрузить все озвучки тайтла. animeId — id на Shikimori,

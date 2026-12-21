@@ -11,6 +11,7 @@
 //  - backfillMeta — дозаполняет франшизу и оценку Shikimori у старых записей
 // ------------------------------------------------------------
 
+import { isConnectionReset } from './api/catalog-recovery.js';
 import { initStore, onChange, countByStatus, listEntries, getPrefs, getState, setAchievements, entriesMissingMeta, applyMeta, markMetaAttempted } from './store.js';
 import { checkAchievements } from './achievements.js';
 import { applyCustom } from './custom.js';
@@ -167,6 +168,18 @@ async function navigate() {
   } catch (err) {
     if (token !== navToken) return;
     console.error(err);
+    if (isConnectionReset(err)) {
+      const shownHash = location.hash;
+      const message = err.code === 'SHIKI_CONNECTION_RESET'
+        ? 'Не удалось получить данные тайтлов от Shikimori.'
+        : 'Соединение прервалось, пока открывалась страница.';
+      root.innerHTML = `<div class="empty" role="alert"><div class="empty-big">⚠</div>${message}<br><span class="faint">Можно повторить запрос или открыть свою библиотеку.</span>
+        <div class="row" style="justify-content:center;margin-top:12px"><button type="button" class="btn btn-accent" id="retry-route">Повторить</button><a class="btn" href="#/library">Библиотека</a></div></div>`;
+      root.querySelector('#retry-route').addEventListener('click', () => {
+        if (token === navToken && location.hash === shownHash) navigate();
+      }, {once:true});
+      return;
+    }
     root.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>Что-то пошло не так:<br><span class="faint">${esc(err.message)}</span></div>`;
   }
 }

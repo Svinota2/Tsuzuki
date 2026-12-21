@@ -25,7 +25,7 @@ let libraryAccountKey = 'guest';
 
 function currentLibraryAccount() {
   try {
-    const session = JSON.parse(localStorage.getItem('tsuzuki.cloud.session.v1') || 'null');
+    const session = JSON.parse(localStorage.getItem('tsuzuki.cloud.tatnet.session.v1') || 'null');
     if (!session?.access_token) return 'guest';
     let payload = String(session.access_token).split('.')[1] || '';
     payload = payload.replace(/-/g, '+').replace(/_/g, '/');

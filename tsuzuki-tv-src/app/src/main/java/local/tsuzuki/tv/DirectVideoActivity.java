@@ -317,7 +317,8 @@ public class DirectVideoActivity extends Activity {
         playButton.requestFocus();
         playButton.setOnKeyListener((v, code, event) -> {
             if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-            if (event.getAction() == KeyEvent.ACTION_DOWN) seekBy(code == KeyEvent.KEYCODE_DPAD_LEFT ? -10000L : 10000L);
+            if (!canSeekVod()) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) seekBy(code == KeyEvent.KEYCODE_DPAD_LEFT ? -10000L : 10000L);
             return true;
         });
     }
@@ -379,7 +380,7 @@ public class DirectVideoActivity extends Activity {
 
     private void updateSkipButton(long positionSeconds, long durationSeconds) {
         if (skipOpening == null) return;
-        boolean intervalValid = durationSeconds > 0 && openingStart >= 0 && openingStop > openingStart
+        boolean intervalValid = canSeekVod() && durationSeconds > 0 && openingStart >= 0 && openingStop > openingStart
                 && openingStop <= durationSeconds;
         boolean inOpening = intervalValid && positionSeconds >= openingStart
                 && positionSeconds < openingStop;
@@ -498,8 +499,12 @@ public class DirectVideoActivity extends Activity {
         updatePlayButton();
     }
 
+    private boolean canSeekVod() {
+        return player != null && player.isCurrentMediaItemSeekable() && !player.isCurrentMediaItemLive() && player.getDuration() > 0;
+    }
+
     private void seekBy(long deltaMs) {
-        if (player == null) return;
+        if (!canSeekVod()) return;
         long target = Math.max(0, player.getCurrentPosition() + deltaMs);
         long duration = player.getDuration();
         player.seekTo(duration > 0 ? Math.min(duration, target) : target);
@@ -507,7 +512,7 @@ public class DirectVideoActivity extends Activity {
     }
 
     private void skipOpening() {
-        if (player == null || openingStart < 0 || openingStop <= openingStart) return;
+        if (!canSeekVod() || openingStart < 0 || openingStop <= openingStart) return;
         long durationMs = player.getDuration();
         long positionMs = player.getCurrentPosition();
         if (durationMs <= 0 || openingStop * 1000L > durationMs ||
@@ -629,12 +634,12 @@ public class DirectVideoActivity extends Activity {
             togglePlay();
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            seekBy(-10_000);
-            return true;
-        }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            seekBy(10_000);
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (!canSeekVod()) return super.onKeyDown(keyCode,event);
+            View focus = getCurrentFocus();
+            // With a visible menu, buttons and the scrubber keep their own D-pad input.
+            if (overlay.getVisibility() == View.VISIBLE && focus != null && focus != playButton && focus != playerView) return super.onKeyDown(keyCode,event);
+            if (event.getRepeatCount() == 0) seekBy(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -10_000 : 10_000);
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_MENU) {

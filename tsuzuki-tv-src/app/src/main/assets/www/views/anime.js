@@ -8,6 +8,7 @@
 //  - блок «Статистика Shikimori»
 // ------------------------------------------------------------
 
+import { officialSearchHtml, openOfficialSearch } from '../components/source-notice.js';
 import { titleExtras, sourceHtml } from '../components/title-extras.js';
 import { CONFIG } from '../config.js';
 import { getAnime, getFranchise, votesOf } from '../api/shikimori.js';
@@ -415,24 +416,22 @@ export async function render(root, [id]) {
     el.className = 'watch-chooser';
     el.innerHTML = `
       <div class="wc-backdrop" data-wc="close"></div>
-      <div class="wc-sheet" role="dialog" aria-modal="true" aria-label="Как смотреть">
+      <div class="wc-sheet" role="dialog" aria-modal="true" aria-label="Онлайн-просмотр">
         <div class="wc-grip"></div>
-        <div class="wc-head"><h2>Как смотреть?</h2><button class="wc-close" data-wc="close" aria-label="Закрыть">✕</button></div>
-        <p class="wc-sub">Выбери плеер — поменять можно в любой момент.</p>
+        <div class="wc-head"><h2>Онлайн-просмотр</h2><button class="wc-close" data-wc="close" aria-label="Закрыть">✕</button></div>
+        ${officialSearchHtml()}
+        <button type="button" class="btn btn-ghost wc-all" data-show-external aria-expanded="false" aria-controls="wc-third-party">Другие варианты просмотра</button>
+        <div id="wc-third-party" hidden>
+        <p class="wc-sub">Сторонние источники. Наличие прав на конкретное видео не проверено.</p>
         <div class="wc-options">
           <button class="wc-option" data-wc-source="kodik">
             <span class="wc-ico">🎙</span>
-            <span class="wc-body"><b>Kodik</b><span>онлайн с озвучками и субтитрами</span></span>
+            <span class="wc-body"><b>Kodik</b><span>сторонний видеосервис</span></span>
             <span class="wc-go">›</span>
           </button>
           <button class="wc-option" data-wc-source="libria">
             <span class="wc-ico">⚡</span>
-            <span class="wc-body"><b>AniLibria</b><span>без рекламы · ±10 с · скип опенинга</span></span>
-            <span class="wc-go">›</span>
-          </button>
-          <button class="wc-option" data-wc-source="files" ${hasFiles ? '' : 'disabled'}>
-            <span class="wc-ico">📁</span>
-            <span class="wc-body"><b>Свои файлы</b><span>${hasFiles ? 'локальные серии: ' + files.length : 'папка не выбрана'}</span></span>
+            <span class="wc-body"><b>AniLibria</b><span>сторонний видеосервис</span></span>
             <span class="wc-go">›</span>
           </button>
           <button class="wc-option" data-wc-source="direct">
@@ -441,12 +440,14 @@ export async function render(root, [id]) {
             <span class="wc-go">›</span>
           </button>
         </div>
-        <a class="btn btn-ghost wc-all" href="#/streams/${esc(id)}">Все плееры и ссылки</a>
+        <a class="btn btn-ghost wc-all" href="#/streams/${esc(id)}">Плееры и свои ссылки</a></div>
+        <button class="btn btn-ghost wc-all" data-wc-source="files" ${hasFiles ? '' : 'disabled'}>Свои файлы · ${hasFiles ? 'серий: ' + files.length : 'папка не выбрана'}</button>
+        <a class="btn btn-ghost wc-all" href="#/rights">Правообладателям</a>
       </div>`;
     document.body.appendChild(el);
     requestAnimationFrame(() => {
       el.classList.add('open');
-      el.querySelector('.wc-option:not(:disabled)')?.focus({ preventScroll: true });
+      el.querySelector('[data-official-search]')?.focus({ preventScroll: true });
     });
     const previousCloseTsStudio = window.closeTsStudio;
     let closed = false;
@@ -473,6 +474,16 @@ export async function render(root, [id]) {
     document.addEventListener('keydown', onKey);
     el.addEventListener('click', (event) => {
       if (event.target.closest('[data-wc="close"]')) return close();
+      const official = event.target.closest('[data-official-search]');
+      if (official) { openOfficialSearch(official, anime); return; }
+      const toggle = event.target.closest('[data-show-external]');
+      if (toggle) {
+        const panel = el.querySelector('#wc-third-party');
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-expanded', String(!panel.hidden));
+        if (!panel.hidden) panel.querySelector('button').focus();
+        return;
+      }
       const button = event.target.closest('[data-wc-source]');
       if (!button || button.disabled) return;
       const source = button.dataset.wcSource;

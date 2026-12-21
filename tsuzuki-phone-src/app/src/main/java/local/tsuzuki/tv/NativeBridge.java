@@ -632,8 +632,13 @@ public class NativeBridge {
             URI uri = URI.create(link);
             String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
             String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
-            if (!"https".equals(scheme) || !(host.equals("kodikplayer.com") || host.endsWith(".kodikplayer.com"))) {
-                throw new IllegalArgumentException("Плеер открывается только с kodikplayer.com");
+            // Only provider-issued HTTPS embeds already permitted by the player CSP.
+            boolean allowed = host.equals("kodikplayer.com") || host.endsWith(".kodikplayer.com")
+                    || host.equals("kodik.info") || host.endsWith(".kodik.info")
+                    || host.equals("kodik.biz") || host.endsWith(".kodik.biz");
+            if (!"https".equals(scheme) || uri.getRawUserInfo() != null
+                    || (uri.getPort() != -1 && uri.getPort() != 443) || !allowed) {
+                throw new IllegalArgumentException("Недопустимый адрес плеера Kodik");
             }
             Intent i = new Intent(activity, PlayerActivity.class);
             i.putExtra(PlayerActivity.EXTRA_URL, link);

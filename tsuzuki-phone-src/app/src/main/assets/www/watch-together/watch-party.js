@@ -1,3 +1,4 @@
+import { allowSource } from '../components/source-notice.js';
 import { api } from '../views/cloud-api.js';
 import { releaseEpisodes, releaseTitle, searchReleases } from '../api/anilibria.js';
 import { planRoomPlayback } from './plan-room-playback.js';
@@ -119,6 +120,8 @@ export function mountWatchParty(root) {
   let pollCount = 0;
 
   const enabled = () => allowed;
+  const allowRoomSource = async () => enabled() && !disposed && root.isConnected
+    && await allowSource(root, 'watch-party:anilibria', 'AniLibria для совместного просмотра') && enabled() && !disposed && root.isConnected;
   const isHost = () => snapshot?.members.some(p => p.login === login && p.status === 'active' && p.role === 'host');
 
   async function account() {
@@ -152,7 +155,7 @@ export function mountWatchParty(root) {
       setClock(state.server_at, sent);
       const rows = [
         ...state.invites.map(invite => control('Принять приглашение от ' + invite.login,
-          () => run(async () => { const joined = await roomRpc('accept', { p_invite: invite.id }); await enter(joined.room_id); }))),
+          () => run(async () => { if (!await allowRoomSource()) return; const joined = await roomRpc('accept', { p_invite: invite.id }); await enter(joined.room_id); }))),
         ...state.rooms.map(room => control('Вернуться в комнату ' + (room.login || ''),
           () => run(() => enter(room.id)))),
       ];
@@ -216,7 +219,7 @@ export function mountWatchParty(root) {
   }
 
   async function create(item) {
-    if (roomId || sending || !enabled()) return;
+    if (roomId || sending || !enabled() || !await allowRoomSource() || roomId || sending) return;
     sending = true;
     try {
       const room = await roomRpc('create', {
@@ -227,7 +230,7 @@ export function mountWatchParty(root) {
     } finally { sending = false; }
   }
   async function enter(id) {
-    if (!enabled() || disposed || roomId) return;
+    if (!enabled() || disposed || roomId || !await allowRoomSource() || roomId) return;
     await api('friends', 'POST', { p_action: 'sync' });
     if (!enabled() || disposed || roomId) return;
     roomId = id;
@@ -432,6 +435,7 @@ export function mountWatchParty(root) {
     refresh();
   });
   async function search(query) {
+    if (!await allowRoomSource()) return;
     const releases = await searchReleases(query);
     if (disposed || roomId) return;
     q('releases').replaceChildren(...(releases.length ? releases.map(release => control(releaseTitle(release), () => run(async () => {

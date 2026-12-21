@@ -44,7 +44,8 @@
         <activity
             android:name=".DirectVideoActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
             android:screenOrientation="fullSensor"
             android:theme="@style/AppTheme" />
         <activity android:name=".MangaLibActivity" android:exported="false" />

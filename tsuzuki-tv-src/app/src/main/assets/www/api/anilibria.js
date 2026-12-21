@@ -116,6 +116,8 @@ export function episodeQualities(episode) {
 }
 
 export function episodeOpening(episode) {
+  const numberLike = (v) => typeof v === 'number' || (typeof v === 'string' && v.trim() !== '');
+  if (!numberLike(episode?.opening?.start) || !numberLike(episode?.opening?.stop)) return null;
   const start = Number(episode?.opening?.start);
   const stop = Number(episode?.opening?.stop);
   if (!Number.isFinite(start) || !Number.isFinite(stop) || start < 0 || stop <= start) return null;

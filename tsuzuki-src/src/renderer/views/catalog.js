@@ -8,11 +8,12 @@
 //  - догрузка, если после чистки страница почти пустая
 // ------------------------------------------------------------
 
+import { cachedCatalog, regularCatalogKey, saveCatalog, MAX_AGE } from '../api/catalog-recovery.js';
 import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
 import { searchAnimes, getGenres } from '../api/shikimori.js';
 import { cardHtml } from '../components/card.js';
-import { esc, debounce, toast } from '../utils.js';
+import { esc, debounce } from '../utils.js';
 import { getPrefs } from '../store.js';
 import { rememberAnime } from './anime.js';
 
@@ -31,6 +32,8 @@ const state = {
   done: false,      // больше страниц нет
   loading: false,
   error: null,
+  offlineAt: 0,
+  offlineKey: '',
   focusId: null,
   focusSearchAfterLoad: false,
   scroll: 0,
@@ -72,6 +75,7 @@ export async function render(root) {
           <label class="filter-caption">Рейтинг<select class="select" id="rating">${options(CONFIG.RATINGS, state.rating, 'Любой рейтинг')}</select></label>
         </div>
       </div>
+      <div id="catalog-offline" role="status"></div>
       <div class="grid" id="grid"></div>
       <div id="below"></div>
     </div>`;
@@ -136,6 +140,7 @@ export async function render(root) {
   }
 
   function drawBelow() {
+    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : '';
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
     else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error.message || state.error)}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
     else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>Ничего не нашлось</div>`;
@@ -144,7 +149,22 @@ export async function render(root) {
   }
 
   const hasActiveFilters = () => !!(state.search || state.kind || state.status || state.genre || state.year || state.season || state.rating);
+  function queryParams() {
+    const {search,page,order,kind,status,genre,year,season,rating} = state;
+    return {search,page,order,kind,status,genre,year,season,rating};
+  }
+  const censored = () => CONFIG.HIDE_18_PLUS && !getPrefs().showAdult;
+  function discardMismatchedSnapshot() {
+    if (!state.offlineAt || (state.offlineKey === regularCatalogKey({...queryParams(), page:1}, censored()) &&
+        Date.now() >= state.offlineAt && Date.now() - state.offlineAt < MAX_AGE)) return;
+    state.items = [];
+    state.offlineAt = 0;
+    state.offlineKey = '';
+    grid.innerHTML = '';
+    drawBelow();
+  }
   function syncClearButton() {
+    discardMismatchedSnapshot();
     const button = root.querySelector('#clear-filters');
     if (button) button.disabled = !hasActiveFilters();
   }
@@ -192,6 +212,8 @@ export async function render(root) {
     if (reset) autoLoads = 0;
     state.error = null;
     if (reset) {
+      state.offlineAt = 0;
+      state.offlineKey = '';
       state.page = 1;
       state.items = [];
       state.done = false;
@@ -200,35 +222,42 @@ export async function render(root) {
     }
     state.loading = true;
     drawBelow();
+    const params = queryParams();
+    const audience = censored();
+    const key = regularCatalogKey(params, audience);
+    const isCurrent = () => root.isConnected && !state.reload && audience === censored() &&
+      Object.entries(params).every(([k,v])=>v === state[k]);
     try {
-      const items = await searchAnimes({
-        search: state.search,
-        page: state.page,
-        order: state.order,
-        kind: state.kind,
-        status: state.status,
-        genre: state.genre,
-        year: state.year,
-        season: state.season,
-        rating: state.rating,
-      });
+      let items;
+      try {
+        items = await searchAnimes(params);
+        if (!isCurrent()) return;
+        saveCatalog(key, items.filter(x => !isBlocked(x.id)));
+      } catch (failure) {
+        if (!isCurrent()) return;
+        const saved = failure.code === 'SHIKI_CONNECTION_RESET' && cachedCatalog(key);
+        if (!saved) throw failure;
+        items = saved.rows.filter(x => !isBlocked(x.id));
+        state.offlineAt = saved.at;
+        state.offlineKey = key;
+      }
       items.forEach(rememberAnime);
       state.items.push(...items);
       // конец списка определяем по тому, сколько прислал сервер (до нашей чистки)
-      state.done = (items.rawCount ?? items.length) < CONFIG.PAGE_SIZE;
+      state.done = !!state.offlineAt || (items.rawCount ?? items.length) < CONFIG.PAGE_SIZE;
       state.page++;
       drawItems(items, !reset);
       restoreCatalogFocus();
       // после чистки страница могла почти опустеть — сразу догружаем следующую
       // (не больше 5 раз подряд, чтобы не засыпать Shikimori запросами)
       autoLoads = grid.children.length < 12 ? autoLoads + 1 : 0;
-      if (!state.done && autoLoads > 0 && autoLoads <= 5) setTimeout(() => load(false), 350);
+      if (!state.done && autoLoads > 0 && autoLoads <= 5) setTimeout(() => { if (root.isConnected && !state.error && !state.loading && !state.done &&
+          Object.entries(params).every(([k,v]) => k === 'page' || v === state[k])) load(false); }, 350);
     } catch (err) {
       state.error = err;
-      toast('Не удалось загрузить каталог: ' + err.message, 'error');
     } finally {
       state.loading = false;
-      drawBelow();
+      if (root.isConnected) drawBelow();
       if (state.reload) { state.reload = false; if (root.isConnected) load(true); else window.dispatchEvent(new Event('tsuzuki:catalog-reload')); }
     }
   }
@@ -265,9 +294,10 @@ export async function render(root) {
   }
   page.addEventListener('click', (e) => {
     if (e.target.closest('#more')) return load(false);
+    if (e.target.closest('#refresh-catalog')) return load(true);
     if (e.target.closest('#retry-catalog')) {
       state.focusSearchAfterLoad = true;
-      return load(!state.items.length);
+      return load(false);
     }
     if (e.target.closest('[data-act="clear-filters"]')) {
       clearFilters();
@@ -307,6 +337,7 @@ export async function render(root) {
   root.addEventListener('scroll', onScroll);
 
   // ---------- Первый показ ----------
+  discardMismatchedSnapshot();
   if (state.items.length) {
     drawItems(state.items, false);
     drawBelow();

@@ -1,7 +1,7 @@
 import { projectUrl, publishableKey } from './cloud-config.js';
 
 export const configured = Boolean(projectUrl && publishableKey);
-const sessionKey = 'tsuzuki.cloud.session.v1';
+const sessionKey = 'tsuzuki.cloud.tatnet.session.v1';
 let refresh;
 function readSession() {
   try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }
@@ -54,7 +54,7 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
   if (body) headers['Content-Type'] = 'application/json';
   if (prefer) headers.Prefer = prefer;
   let response;
-  const native = channel && projectUrl === 'https://auqfgnvoigtvooqhcfsi.supabase.co' &&
+  const native = channel && projectUrl === 'https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud' &&
     ((method === 'POST' && path === '/auth/v1/token?grant_type=password') ||
      (method === 'GET' && (path === '/auth/v1/user' || path.startsWith('/rest/v1/tsuzuki_library?select='))));
   if (native) {
