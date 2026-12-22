@@ -1,3 +1,4 @@
+import narutoGraph from './naruto-public-graph.js';
 import snapshot from './shiki-snapshot.js';
 import { isBlocked } from './blocklist.js';
 // ============================================================
@@ -107,6 +108,17 @@ function cleanList(list, { kindChosen, statusChosen, order, search, allowMissing
 
 const snapshotTime = Date.parse(snapshot.at);
 let unavailableUntil = 0;
+let lastCatalogProblem = '';
+export function retryCatalogConnection() { unavailableUntil=0; }
+export function catalogConnectionText(error) {
+  const message=String(error?.message||'');
+  if (/(?:HTTP|Shikimori ответил)\s*(?:403|451)\b/i.test(message)) return 'Источник отклонил запрос каталога.';
+  if (/(?:HTTP|Shikimori ответил)\s*429\b/i.test(message)) return 'Источник временно ограничил число запросов.';
+  if (window.navigator?.onLine===false) return 'Устройство не подключено к интернету.';
+  if (!error) return lastCatalogProblem || 'Не удалось связаться с каталогом.';
+  if (error.code==='SHIKI_PUBLIC_TIMEOUT'||/timed? out/i.test(message)) return 'Каталог не ответил вовремя.';
+  return 'Не удалось получить ответ от каталога.';
+}
 const fallbackDelay = 18000;
 const fallbackError = new Error('Временно нет связи с Shikimori.');
 fallbackError.code = 'SHIKI_PUBLIC_TIMEOUT';
@@ -121,13 +133,16 @@ function networkUnavailable(error) {
   const msg=String(error?.message||'').replace(/^Error invoking remote method '[^']+': (?:Error: )?/i,'');
   return /^(?:Нет соединения: )?(?:Unable to resolve host|UnknownHost|Connection (?:timed out|reset|refused)|(?:Read |Connect )?timed out|Failed to fetch|Network(?: ?Error| is unreachable)|net::ERR_(?:NAME_NOT_RESOLVED|CONNECTION_RESET|TIMED_OUT)|Shikimori ответил 50[234]\b)/i.test(msg);
 }
-function availableNow(){return Date.now() >= unavailableUntil;}
+// Airplane mode: immediately use bundled metadata. An online hint only
+// re-enables requests; it never certifies that a remote service is reachable.
+function availableNow(){return window.navigator?.onLine !== false && Date.now() >= unavailableUntil;}
+window.addEventListener?.('online',()=>{ unavailableUntil=0; });
 function publicOutage(){unavailableUntil=Date.now()+fallbackDelay;}
 
 const safeGenres=new Map(snapshot.genres.map(([id,russian,kind])=>[String(id),{id,russian,kind}]));
 const snapshotCards=snapshot.rows.map(([id,name,russian,english,kind,status,rating,score,episodes,episodesAired,franchise,date,year,poster,count,genres,malId])=>({
   id,name,russian,english,kind,status,rating,score:Number(score)||0,episodes,episodesAired,franchise,malId,
-  airedOn:{year,date},poster:{mainUrl:poster,previewUrl:poster},scoresStats:[{count}],
+  airedOn:{year,date},poster:{mainUrl:poster || snapshot.restPosterPreviews?.[id] || "",previewUrl:snapshot.restPosterPreviews?.[id] || poster},scoresStats:[{count}],
   genres:genres.map(id=>safeGenres.get(String(id))).filter(Boolean),offline:true,
   related:[],studios:[],externalLinks:[],videos:[]
 }));
@@ -163,6 +178,10 @@ function offlineSearch(params) {
   list.snapshotAt=snapshotTime;
   return list;
 }
+export function getLocalCatalog(params={}) {
+  const page=Number(params.page);
+  return offlineSearch({...params,page:Number.isSafeInteger(page) && page>0 ? page : 1,order:params.order || CONFIG.DEFAULT_ORDER});
+}
 function bundledCalendar() {
   const today=Date.now();
   const minimum=today-6*3600000;
@@ -176,16 +195,26 @@ function bundledCalendar() {
 
 // Read-only compatibility route on the same official service. Never retry
 // access denials, rate limiting, GraphQL schema errors, or invalid results here.
+let preferListRESTUntil=0;
 async function animeRead(query, restPath, normalize) {
   if (!availableNow()) throw fallbackError;
+  const publicList=restPath.startsWith('/api/animes?');
+  if (publicList && window.api?.shikiGet && Date.now()<preferListRESTUntil) {
+    try {
+      const result=normalize(await withinBudget(window.api.shikiGet(restPath),5000));
+      if(result)return result;
+      throw new Error('Неверный ответ каталога');
+    }catch(e){if(networkUnavailable(e)){preferListRESTUntil=0;publicOutage();lastCatalogProblem=catalogConnectionText(e);}throw e;}
+  }
   try { return await withinBudget(gql(query), 2400); }
   catch (error) {
     if (!networkUnavailable(error) || !window.api?.shikiGet) throw error;
     try {
-      const result = normalize(await withinBudget(window.api.shikiGet(restPath), 1600));
-      if (result) return result;
+      const result = normalize(await withinBudget(window.api.shikiGet(restPath), 5000));
+      if (result) { if(publicList)preferListRESTUntil=Date.now()+90000; return result; }
     } catch (secondary) {
       if (!networkUnavailable(secondary)) throw secondary;
+      lastCatalogProblem=catalogConnectionText(secondary);
     }
     publicOutage();
     throw error;
@@ -276,18 +305,106 @@ export async function searchForMatch(query, limit = 8) {
 }
 
 // Все сезоны/фильмы/OVA одной франшизы, по дате выхода
-const franchiseCache = new Map();
-export async function getFranchise(franchise) {
-  if (!franchise) return [];
-  if (franchiseCache.has(franchise)) return franchiseCache.get(franchise);
-  if (!availableNow()) return snapshotCards.filter(a=>a.franchise===franchise && !isBlocked(a.id))
-    .sort((a,b)=>a.airedOn.date.localeCompare(b.airedOn.date));
-  const data = await withinBudget(gql(`{ animes(franchise: ${JSON.stringify(franchise)}, limit: 50, order: aired_on,
-    kind: "tv,movie,ova,ona,special,tv_special"${hideAdult() ? ', censored: true' : ''}) { ${CARD_FIELDS} } }`),2400);
-  const list = (data.animes || []).filter(a => a.franchise === franchise)
-    .sort((x, y) => String(x.airedOn?.date || x.airedOn?.year || '9999').localeCompare(String(y.airedOn?.date || y.airedOn?.year || '9999')));
-  franchiseCache.set(franchise, list);
-  return list;
+// The regular list is authoritative; graph nodes are related works, not proof of
+// an age rating or a franchise slug. Never infer either from similar names.
+const franchiseCache=new Map(), franchisePending=new Map();
+const namedKinds=new Map(Object.entries({'TV Сериал':'tv','Фильм':'movie','OVA':'ova','ONA':'ona','Спецвыпуск':'special','TV Спецвыпуск':'tv_special'}));
+const franchiseKinds=new Set(['tv','movie','ova','ona','special','tv_special']);
+const safeRatings=new Set(['g','pg','pg_13','r']);
+const positiveId=v=>/^\d{1,12}$/.test(String(v)) && Number(v)>0;
+const sortParts=(a,b)=>String(a.airedOn?.date || a.airedOn?.year || '9999').localeCompare(String(b.airedOn?.date || b.airedOn?.year || '9999')) || Number(a.id)-Number(b.id);
+function parts(rows,partial) {
+  const list=[...new Map(rows.filter(r=>positiveId(r?.id) && franchiseKinds.has(r.kind) && !isBlocked(r.id)).map(r=>[String(r.id),r])).values()].sort(sortParts);
+  list.partial=!!partial; return list;
+}
+function verifiedPublicRow(r){
+  if (!positiveId(r?.id)||!safeRatings.has(r.rating)||!franchiseKinds.has(r.kind)) return false;
+  return true;
+}
+const partKey=(slug,id)=>String(slug || (positiveId(id)?'#'+id:'')).slice(0,200);
+const cacheTag=(slug,id)=>partKey(slug,id)+'|'+String(hideAdult());
+function memberStorage(){try {const arr=JSON.parse(localStorage.getItem('tsuzuki.censored-franchises.v1'));return Array.isArray(arr)?arr:[];}catch{return [];}}
+function storedMembers(k){
+  if(!k)return [];
+  const row=memberStorage().find(v=>v?.key===k && Number.isFinite(v.at) && v.at<=Date.now() && Date.now()-v.at<30*86400000);
+  return Array.isArray(row?.rows)?row.rows.filter(verifiedPublicRow):[];
+}
+function saveMembers(k,rows){
+  if(!k||!hideAdult())return;
+  const clean=rows.filter(verifiedPublicRow).slice(0,250).map(r=>({id:String(r.id),name:String(r.name||'').slice(0,250),russian:String(r.russian||'').slice(0,250),kind:r.kind,rating:r.rating,franchise:String(r.franchise||'').slice(0,150),episodes:Number(r.episodes)||0,
+    airedOn:{year:Number(r.airedOn?.year)||0,date:String(r.airedOn?.date||'').slice(0,10)},poster:{mainUrl:publicImage(r.poster?.mainUrl),previewUrl:publicImage(r.poster?.previewUrl)}}));
+  if(!clean.length)return;
+  try {localStorage.setItem('tsuzuki.censored-franchises.v1',JSON.stringify([{key:k,at:Date.now(),rows:clean},...memberStorage().filter(r=>r?.key!==k)].slice(0,10)));}catch{}
+}
+function publicImage(raw){
+  if(!raw)return '';
+  try {const u=new URL(raw);return u.protocol==='https:' && !u.username && !u.password && /(^|\.)(shikiimg\.com|shikimori\.io)$/.test(u.hostname) ? u.href : '';}catch{return '';}
+}
+function graphParts(graph,id,known){
+  if (!positiveId(id)||String(graph?.current_id)!==String(id)||!Array.isArray(graph.nodes)||graph.nodes.length>1000||!Array.isArray(graph.links)||graph.links.length>10000) return parts([],true);
+  const names=new Set(['sequel','prequel','parent_story','side_story','spin_off','alternative_version','alternative_setting','summary','full_story']);
+  const edges=new Map();
+  for(const e of graph.links){if(!names.has(e?.relation))continue;const a=String(e.source_id),b=String(e.target_id);if(!edges.has(a))edges.set(a,[]);if(!edges.has(b))edges.set(b,[]);edges.get(a).push(b);edges.get(b).push(a);}
+  const seen=new Set([String(id)]),queue=[String(id)]; for(let i=0;i<queue.length;i++)for(const child of edges.get(queue[i])||[])if(!seen.has(child)){seen.add(child);queue.push(child);}
+  const trusted=new Map(known.map(a=>[String(a.id),a]));
+  return parts(graph.nodes.flatMap(v=>{
+    const key=String(v?.id),old=trusted.get(key);
+    if(!seen.has(key)||!positiveId(key)||isBlocked(key)|| (hideAdult()&&!verifiedPublicRow(old)))return [];
+    if(old)return [old];
+    const kind=namedKinds.get(v.kind); if(!kind)return [];
+    const yr=Number(v.year)||null, time=yr && Number(v.date)>0?new Date(Number(v.date)*1000):null;
+    const date=time && !isNaN(time) && time.getUTCFullYear()===yr ? time.toISOString().slice(0,10) : '';
+    return [{id:key,russian:String(v.name||'').slice(0,250),kind,airedOn:{year:yr,date},poster:{previewUrl:publicImage(v.image_url)}}];
+  }),true);
+}
+function knownFranchise(id){
+  const k=String(id);return snapshotById.get(k)?.franchise || memberStorage().find(v=>v?.at<=Date.now() && Date.now()-v.at<30*86400000 && Array.isArray(v.rows) && v.rows.some(r=>String(r.id)===k && verifiedPublicRow(r)))?.key || '';
+}
+export function getLocalFranchise(slug,id){
+  slug=slug||knownFranchise(id);
+  const k=partKey(slug,id);
+  if(!k||isBlocked(id))return parts([],true);
+  const stored=storedMembers(k), remembered=franchiseCache.get(cacheTag(slug,id));
+  const local=slug?snapshotCards.filter(v=>v.franchise===slug):[];
+  const known=[...local,...stored,...(remembered?.rows||[])].filter(r=>!hideAdult()||verifiedPublicRow(r));
+  const isNaruto=String(id)==='20'||slug==='naruto';
+  const base=isNaruto?graphParts(narutoGraph,'20',known):[];
+  return parts([...base,...known],true);
+}
+export function getFranchise(slug,selectedId){
+  slug=slug||knownFranchise(selectedId);
+  const id=positiveId(selectedId)?String(selectedId):String(snapshotCards.find(r=>slug && r.franchise===slug)?.id||'');
+  if ((!slug&&!id)||isBlocked(id))return Promise.resolve(parts([],true));
+  const cacheKey=cacheTag(slug,id), cached=franchiseCache.get(cacheKey);
+  if(cached && Date.now()-cached.at < 60000)return Promise.resolve(parts(cached.rows,cached.rows.partial));
+  if(franchisePending.has(cacheKey))return franchisePending.get(cacheKey);
+  const local=getLocalFranchise(slug,id);
+  if(!availableNow())return Promise.resolve(local);
+  const task=(async()=>{
+    if(slug){
+      const combined=[];
+      try {
+        for(let page=1;page<=5;page++){
+          const data=await withinBudget(gql(`{ animes(franchise: ${JSON.stringify(slug)}, page: ${page}, limit: 50, order: aired_on,
+            kind: "tv,movie,ova,ona,special,tv_special"${hideAdult()?', censored: true':''}) { ${CARD_FIELDS} } }`),5000);
+          if(!Array.isArray(data?.animes))throw Error('Неверный ответ каталога');
+          combined.push(...data.animes.filter(a=>a.franchise===slug && (!hideAdult()||!['rx','r_plus'].includes(a.rating))));
+          if(data.animes.length<50||page===5){
+            const result=parts(combined,page===5&&data.animes.length===50);
+            franchiseCache.set(cacheKey,{at:Date.now(),rows:result}); saveMembers(partKey(slug,id),result);return result;
+          }
+        }
+      }catch(e){if(!networkUnavailable(e))throw e;if(combined.length)return parts(combined,true);}
+    }
+    if(!id||!window.api?.shikiGet)return local;
+    try{
+      const data=await withinBudget(window.api.shikiGet('/api/animes/'+id+'/franchise'),5000);
+      const connected=graphParts(data,id,[...snapshotCards,...local]);
+      const result=parts([...local,...connected],true);
+      franchiseCache.set(cacheKey,{at:Date.now(),rows:result});return result;
+    }catch(e){if(!networkUnavailable(e))throw e;return local;}
+  })();
+  franchisePending.set(cacheKey,task);task.finally(()=>franchisePending.delete(cacheKey)).catch(()=>{});return task;
 }
 
 // Сбросить кеш франшиз (например, после переключения «Показывать 18+»,
@@ -302,10 +419,20 @@ export async function getAnimesByIds(ids, onProgress = () => {}) {  const list =
   const out = [];
   for (let i = 0; i < list.length; i += 50) {
     const chunk = list.slice(i, i + 50);
-    const data = await gql(`{ animes(ids: "${chunk.join(',')}", limit: ${chunk.length}) { ${CARD_FIELDS} } }`);
-    out.push(...(data.animes || []));
+    const requested = new Set(chunk.map(String));
+    let rows;
+    try {
+      if (!availableNow()) throw fallbackError;
+      const data = await withinBudget(gql(`{ animes(ids: "${chunk.join(',')}", limit: ${chunk.length}) { ${CARD_FIELDS} } }`),2400);
+      rows = data.animes || [];
+    } catch (error) {
+      if (!networkUnavailable(error)) throw error;
+      publicOutage();
+      rows = chunk.map(savedTitle).filter(Boolean);
+    }
+    out.push(...rows.filter(row=>requested.has(String(row.id)) && !isBlocked(row.id)));
     onProgress(Math.min(i + 50, list.length), list.length);
-    if (i + 50 < list.length) await sleep(400); // не злим Shikimori частыми запросами
+    if (availableNow() && i + 50 < list.length) await sleep(400); // не злим Shikimori частыми запросами
   }
   return out;
 }
@@ -362,7 +489,7 @@ export async function getCalendar() {
   let data;
   try {
     if (!availableNow()) throw fallbackError;
-    data = await withinBudget(window.api.shikiGet('/api/calendar'), 2500);
+    data = await withinBudget(window.api.shikiGet('/api/calendar'), 5000);
   } catch (error) {
     if (!networkUnavailable(error)) throw error;
     publicOutage();
@@ -472,7 +599,7 @@ export async function getTasteDetails(ids) {
       } }`);
       out.push(...(data?.animes || []));
     } catch { /* профиль чуть беднее — не страшно */ }
-    if (i + 50 < list.length) await sleep(400);
+    if (availableNow() && i + 50 < list.length) await sleep(400);
   }
   return out;
 }

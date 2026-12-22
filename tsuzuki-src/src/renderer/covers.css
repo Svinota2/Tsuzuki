@@ -1,0 +1,4 @@
+[data-monogram] { position:relative; isolation:isolate; }
+[data-monogram]::before { content:attr(data-monogram); position:absolute; inset:0; display:grid;place-items:center; background:linear-gradient(145deg,#292139,#342c49 55%,#191621);color:#c6adef;font:600 clamp(17px,5vw,36px)/1 sans-serif;pointer-events:none;z-index:-1; }
+[data-cover]:not(.cover-loaded) { opacity:0!important; }
+[data-cover].cover-loaded { opacity:1; }

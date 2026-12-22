@@ -217,8 +217,8 @@ public class NativeBridge {
                         (("POST".equals(method) && "/api/graphql".equals(path)) ||
                          ("GET".equals(method) && ("/api/calendar".equals(path) || "/api/genres".equals(path) ||
                           "/api/animes".equals(path) || path.matches("/api/animes/[0-9]{1,12}"))));
-                c.setConnectTimeout(shikiRead ? 2700 : 15000);
-                c.setReadTimeout(shikiRead ? 3400 : 30000);
+                c.setConnectTimeout(shikiRead ? 4000 : 15000);
+                c.setReadTimeout(shikiRead ? 5000 : 30000);
                 c.setRequestProperty("User-Agent", USER_AGENT);
                 c.setRequestProperty("Accept", "application/json");
                 JSONObject h = new JSONObject(headersJson == null || headersJson.isEmpty() ? "{}" : headersJson);

@@ -11,7 +11,7 @@
 import { cachedCatalog, regularCatalogKey, saveCatalog, MAX_AGE } from '../api/catalog-recovery.js';
 import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
-import { searchAnimes, getGenres } from '../api/shikimori.js';
+import { searchAnimes, getGenres, retryCatalogConnection, catalogConnectionText, getLocalCatalog } from '../api/shikimori.js';
 import { cardHtml } from '../components/card.js';
 import { esc, debounce } from '../utils.js';
 import { getPrefs } from '../store.js';
@@ -139,11 +139,19 @@ export async function render(root) {
     return stackItems(items);
   }
 
-  let bundledAt = 0;
+  let bundledAt = 0, previewAt = 0;
+  let previewRows = [];
+  function showPreview(params) {
+    const local=getLocalCatalog({...params,page:1});
+    previewRows=local.filter(a=>!isBlocked(a.id));
+    previewAt=previewRows.length ? (local.snapshotAt || 0) : 0;
+    if (previewRows.length) { previewRows.forEach(rememberAnime); drawItems(previewRows, false); }
+    else grid.innerHTML = '';
+  }
   function drawBelow() {
-    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
+    root.querySelector('#catalog-offline').innerHTML = previewAt && state.loading ? `<p class="muted" role="status">Сохранённые карточки · обновляем каталог…</p>` : state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">${esc(catalogConnectionText())} Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
-    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error.message || state.error)}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
+    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(catalogConnectionText(state.error))}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
     else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>${bundledAt ? 'В локальном каталоге ничего не нашлось.' : 'Ничего не нашлось'}</div>`;
     else if (state.done) below.innerHTML = '';
     else below.innerHTML = `<div class="load-more"><button class="btn" id="more">Показать ещё</button></div>`;
@@ -209,7 +217,7 @@ export async function render(root) {
 
   let autoLoads = 0;
   async function load(reset) {
-    if (state.loading) { if (reset) state.reload = true; return; }
+    if (state.loading) { if (reset) {state.reload = true; showPreview(queryParams()); drawBelow();} return; }
     if (reset) autoLoads = 0;
     state.error = null;
     if (reset) {
@@ -223,11 +231,12 @@ export async function render(root) {
       grid.innerHTML = '';
     }
     state.loading = true;
-    drawBelow();
     const params = queryParams();
+    if (reset) showPreview(params);
+    drawBelow();
     const audience = censored();
     const key = regularCatalogKey(params, audience);
-    const isCurrent = () => root.isConnected && !state.reload && audience === censored() &&
+    const isCurrent = () => page.isConnected && !state.reload && audience === censored() &&
       Object.entries(params).every(([k,v])=>v === state[k]);
     try {
       let items;
@@ -244,12 +253,15 @@ export async function render(root) {
         state.offlineAt = saved.at;
         state.offlineKey = key;
       }
+      const previousY = root.scrollTop;
+      previewAt=0; previewRows=[];
       items.forEach(rememberAnime);
       state.items.push(...items);
       // конец списка определяем по тому, сколько прислал сервер (до нашей чистки)
       state.done = !!state.offlineAt || (items.rawCount ?? items.length) < CONFIG.PAGE_SIZE;
       state.page++;
       drawItems(items, !reset);
+      if (reset && previousY>0) root.scrollTop=previousY;
       restoreCatalogFocus();
       // после чистки страница могла почти опустеть — сразу догружаем следующую
       // (не больше 5 раз подряд, чтобы не засыпать Shikimori запросами)
@@ -257,11 +269,11 @@ export async function render(root) {
       if (!state.done && autoLoads > 0 && autoLoads <= 5) setTimeout(() => { if (root.isConnected && !state.error && !state.loading && !state.done &&
           Object.entries(params).every(([k,v]) => k === 'page' || v === state[k])) load(false); }, 350);
     } catch (err) {
-      state.error = err;
+      if (page.isConnected && !state.reload) { state.error = err; if (previewRows.length) {bundledAt=previewAt;state.items=[...previewRows];state.done=true;} previewAt=0; }
     } finally {
       state.loading = false;
-      if (root.isConnected) drawBelow();
-      if (state.reload) { state.reload = false; if (root.isConnected) load(true); else window.dispatchEvent(new Event('tsuzuki:catalog-reload')); }
+      if (page.isConnected) drawBelow();
+      if (state.reload) { state.reload = false; if (page.isConnected) load(true); else window.dispatchEvent(new Event('tsuzuki:catalog-reload')); }
     }
   }
 
@@ -297,10 +309,11 @@ export async function render(root) {
   }
   page.addEventListener('click', (e) => {
     if (e.target.closest('#more')) return load(false);
-    if (e.target.closest('#refresh-catalog')) return load(true);
+    if (e.target.closest('#refresh-catalog')) { if (!state.loading) { retryCatalogConnection(); return load(true); } return; }
     if (e.target.closest('#retry-catalog')) {
       state.focusSearchAfterLoad = true;
-      return load(false);
+      retryCatalogConnection();
+      return load(true);
     }
     if (e.target.closest('[data-act="clear-filters"]')) {
       clearFilters();

@@ -2,3 +2,10 @@
 [data-monogram]::before { content:attr(data-monogram); position:absolute; inset:0; display:grid;place-items:center; background:linear-gradient(145deg,#292139,#342c49 55%,#191621);color:#c6adef;font:600 clamp(17px,5vw,36px)/1 sans-serif;pointer-events:none;z-index:-1; }
 [data-cover]:not(.cover-loaded) { opacity:0!important; }
 [data-cover].cover-loaded { opacity:1; }
+
+.cover-tile { display:block; overflow:hidden; }
+.cover-tile::before { z-index:0; }
+.cover-tile.cover-tile img[data-cover] { position:absolute; inset:0; z-index:1; display:block; width:100%; height:100%; object-fit:cover; border:0; border-radius:inherit; }
+.seasons .season .cover-tile { width:100%; box-sizing:border-box; }
+.rel .rel-poster { width:44px; height:62px; flex:none; border-radius:6px; }
+@media (max-width: 700px) { .rel .rel-poster { width:52px; height:74px; } }
