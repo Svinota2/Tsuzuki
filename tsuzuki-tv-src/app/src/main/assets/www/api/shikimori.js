@@ -103,6 +103,49 @@ function cleanList(list, { kindChosen, statusChosen, order, search } = {}) {
   });
 }
 
+// Read-only compatibility route on the same official service. Never retry
+// access denials, rate limiting, GraphQL schema errors, or invalid results here.
+async function animeRead(query, restPath, normalize) {
+  try { return await gql(query); }
+  catch (error) {
+    if (error.code !== 'SHIKI_CONNECTION_RESET' || !window.api?.shikiGet) throw error;
+    let payload;
+    try { payload = await window.api.shikiGet(restPath); }
+    catch (fallbackError) {
+      // Preserve the useful reset code when both transports break, but not
+      // when the official REST endpoint explicitly denies access.
+      if (/^(?:Shikimori ответил|HTTP) (?:401|403|429|451)\b/i.test(String(fallbackError?.message))) throw fallbackError;
+      throw error;
+    }
+    const result = normalize(payload);
+    if (!result) throw error;
+    return result;
+  }
+}
+function restPoster(path) {
+  if (typeof path !== 'string' || !path.startsWith('/system/animes/') || path.includes('\\')) return '';
+  const url = new URL(path, SHIKI_HOST);
+  return url.origin === SHIKI_HOST && url.pathname.startsWith('/system/animes/') ? url.href : '';
+}
+const firstText = value => String((Array.isArray(value) ? value.find(x => typeof x === 'string' && x) : value) || '');
+function restAnime(item) {
+  if (!item || !/^\d{1,12}$/.test(String(item.id)) || !(item.name || item.russian)) return null;
+  const date = String(item.aired_on || '');
+  const year = /^\d{4}/.test(date) ? Number(date.slice(0, 4)) : null;
+  const previewUrl = restPoster(item.image?.preview);
+  return {
+    id: String(item.id), name: firstText(item.name), russian: firstText(item.russian),
+    english: firstText(item.english), japanese: firstText(item.japanese),
+    kind: item.kind, status: item.status, rating: item.rating, score: Number(item.score) || 0,
+    episodes: Number(item.episodes) || 0, episodesAired: Number(item.episodes_aired) || 0,
+    airedOn: { year, date }, poster: { mainUrl: restPoster(item.image?.original) || previewUrl, previewUrl },
+    duration: Number(item.duration) || 0, nextEpisodeAt: item.next_episode_at || null,
+    description: firstText(item.description), franchise: firstText(item.franchise),
+    genres: Array.isArray(item.genres) ? item.genres : [], studios: Array.isArray(item.studios) ? item.studios : [],
+    scoresStats: [], statusesStats: [], related: [], externalLinks: [], videos: [],
+  };
+}
+
 // Поиск и каталог.
 // Возвращает массив уже очищенных тайтлов; в list.rawCount — сколько пришло
 // с сервера (по нему каталог понимает, есть ли следующая страница).
@@ -120,7 +163,7 @@ export async function searchAnimes({ search, page = 1, order, kind, status, genr
   // Клипы/рекламу отсекаем прямо в запросе, если тип не выбран вручную
   const kindValue = kind || (CONFIG.HIDE_JUNK_KINDS ? CONFIG.JUNK_KINDS.map((k) => '!' + k).join(',') : '');
 
-  const a = args({
+  const filters = {
     search: search?.trim(),
     page,
     limit: CONFIG.PAGE_SIZE,
@@ -131,11 +174,14 @@ export async function searchAnimes({ search, page = 1, order, kind, status, genr
     season: seasonValue,
     rating,
     censored: hideAdult() ? true : undefined,
-  });
-  const data = await gql(`{ animes(${a}) { ${CARD_FIELDS} } }`);
+  };
+  const restQuery = new URLSearchParams(Object.entries(filters).filter(([, value]) => value != null && value !== ''));
+  const data = await animeRead(`{ animes(${args(filters)}) { ${CARD_FIELDS} } }`, '/api/animes?' + restQuery,
+    payload => Array.isArray(payload) ? { animes: payload.map(restAnime).filter(Boolean), rawCount: payload.length, viaRest: true } : null);
   const raw = data.animes || [];
-  const list = cleanList(raw, { kindChosen: !!kind, statusChosen: !!status, order: wanted, search });
-  list.rawCount = raw.length;
+  // REST lists are ranked by the provider but do not include vote counts.
+  const list = cleanList(raw, { kindChosen: !!kind, statusChosen: !!status, order: data.viaRest && wanted === 'top' ? 'ranked' : wanted, search });
+  list.rawCount = data.rawCount ?? raw.length;
   return list;
 }
 
@@ -189,7 +235,13 @@ export async function getAnimesByIds(ids, onProgress = () => {}) {  const list =
 
 // Одно аниме со всеми подробностями
 export async function getAnime(id) {
-  const data = await gql(`{ animes(ids: "${Number(id)}", limit: 1) { ${FULL_FIELDS} } }`);
+  if (!/^\d{1,12}$/.test(String(id))) return null;
+  const animeId = Number(id);
+  const data = await animeRead(`{ animes(ids: "${animeId}", limit: 1) { ${FULL_FIELDS} } }`,
+    '/api/animes/' + animeId, payload => {
+      const row = restAnime(payload);
+      return row?.id === String(animeId) ? { animes: [row] } : null;
+    });
   return data.animes[0] || null;
 }
 
@@ -197,7 +249,8 @@ export async function getAnime(id) {
 let genresCache = null;
 export async function getGenres() {
   if (genresCache) return genresCache;
-  const data = await gql(`{ genres(entryType: Anime) { id russian kind } }`);
+  const data = await animeRead(`{ genres(entryType: Anime) { id russian kind } }`, '/api/genres',
+    payload => Array.isArray(payload) ? { genres: payload.filter(row => row?.entry_type === 'Anime') } : null);
   genresCache = (data.genres || [])
     .filter((g) => g.russian)
     .sort((a, b) => String(a.russian).localeCompare(String(b.russian), 'ru'));

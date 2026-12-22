@@ -152,6 +152,7 @@ public class DirectVideoActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        PlaybackOrientation.restore(this, state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemBars();
 
@@ -250,6 +251,10 @@ public class DirectVideoActivity extends Activity {
         windowButton.setContentDescription("Смотреть в окне поверх других приложений");
         top.addView(windowButton);
         updateWindowButton();
+        TextView rotate = makeButton("↻", dp(48), v -> PlaybackOrientation.choose(this));
+        rotate.setContentDescription("Ориентация экрана");
+        rotate.setMinHeight(dp(48));
+        top.addView(rotate);
         top.addView(makeButton("✕", dp(42), v -> finish()));
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -745,6 +750,7 @@ public class DirectVideoActivity extends Activity {
             state.putInt("quality",qualityIndex);
             state.putBoolean("playing", !windowUiHidden() && !stopped && player.getPlayWhenReady());
         }
+        PlaybackOrientation.save(this, state);
         super.onSaveInstanceState(state);
     }
 

@@ -1,3 +1,4 @@
+import { resetSourceChoices } from '../components/source-notice.js';
 // ============================================================
 //  НАСТРОЙКИ: цвет, резервные копии, импорт с Shikimori.
 // ============================================================
@@ -227,6 +228,11 @@ export async function render(root) {
           </div>
 
           <div class="box">
+            <h3>Предупреждения перед просмотром</h3>
+            <p>Если ты сохранил выбор для источника, предупреждение больше не показывается на этом устройстве.</p>
+            <button type="button" class="btn" data-act="reset-source-choice">Снова показывать предупреждения</button>
+          </div>
+          <div class="box">
             <h3>О приложении</h3>
             <p>Tsuzuki — каталог и трекер аниме. Список, история и настройки хранятся только на твоём устройстве.</p>
             <div class="row">
@@ -291,6 +297,11 @@ export async function render(root) {
       }
       const act = e.target.closest('[data-act]')?.dataset.act;
       try {
+        if (act === 'reset-source-choice') {
+          if (resetSourceChoices()) toast('Предупреждения снова включены', 'ok');
+          else toast('Не удалось сбросить сохранённый выбор', 'error');
+          return;
+        }
         if (act === 'export' && (await store.exportBackup())) toast('Копия сохранена', 'ok');
         if (act === 'import' && (await store.importBackup())) { applyAccent(); applyCustom(); draw(); toast('Данные загружены', 'ok'); }
         if (act === 'clear' && (await confirmDialog('Удалить весь список, историю и отметки? Это нельзя отменить (если нет резервной копии).', { danger: true, ok: 'Удалить всё' }))) {

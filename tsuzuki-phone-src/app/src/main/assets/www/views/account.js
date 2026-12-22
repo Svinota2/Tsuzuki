@@ -257,6 +257,7 @@ export async function render(root) {
         feedback.textContent='Сессия истекла. Войди ещё раз.';
         return;
       }
+      syncBadge.textContent='Библиотека не загружена';
       box.replaceChildren(element('h3',owner),
         element('p','Вход выполнен. Не удалось загрузить библиотеку. '+error.message,'muted'),
         button('Повторить загрузку',openProfile),

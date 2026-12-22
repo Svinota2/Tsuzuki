@@ -13,6 +13,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.view.KeyEvent;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.Button;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -38,6 +41,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        PlaybackOrientation.restore(this, state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         String url = getIntent().getStringExtra(EXTRA_URL);
@@ -49,7 +53,24 @@ public class PlayerActivity extends Activity {
 
         web = new WebView(this);
         web.setBackgroundColor(0xFF000000);
-        setContentView(web);
+        FrameLayout surface = new FrameLayout(this);
+        surface.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        Button rotate = new Button(this);
+        rotate.setText("↻");
+        rotate.setTextSize(20);
+        rotate.setContentDescription("Ориентация экрана");
+        rotate.setTextColor(0xFFFFFFFF);
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setColor(0xCD14141C);
+        pill.setCornerRadius(dp(14));
+        rotate.setBackground(pill);
+        rotate.setPadding(0, 0, 0, 0);
+        FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        placement.topMargin = dp(10);
+        placement.setMarginEnd(dp(12));
+        surface.addView(rotate, placement);
+        rotate.setOnClickListener(v -> PlaybackOrientation.choose(this));
+        setContentView(surface);
         hideSystemBars();
 
         WebSettings s = web.getSettings();
@@ -104,6 +125,14 @@ public class PlayerActivity extends Activity {
         String wrapper = "https://" + HOST + "/assets/www/player-embed.html?url="
                 + android.net.Uri.encode(url) + "&title=" + android.net.Uri.encode(title == null ? "" : title);
         web.loadUrl(wrapper);
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        PlaybackOrientation.save(this, state);
+        super.onSaveInstanceState(state);
     }
 
     private void hideSystemBars() {

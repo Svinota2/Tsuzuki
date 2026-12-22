@@ -53,30 +53,40 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
   if (session) headers.Authorization = 'Bearer ' + session.access_token;
   if (body) headers['Content-Type'] = 'application/json';
   if (prefer) headers.Prefer = prefer;
-  let response;
+  async function webRequest() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      return await fetch(projectUrl + path, {
+        method, headers, credentials: 'omit', redirect: 'error',
+        signal: controller.signal, body: body && JSON.stringify(body)
+      });
+    } catch {
+      throw Error(controller.signal.aborted ? networkErrors.timeout : networkErrors.network);
+    } finally { clearTimeout(timer); }
+  }
+
+  const libraryRead = method === 'GET' && path.startsWith('/rest/v1/tsuzuki_library?select=');
   const native = channel && projectUrl === 'https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud' &&
     ((method === 'POST' && path === '/auth/v1/token?grant_type=password') ||
-     (method === 'GET' && (path === '/auth/v1/user' || path.startsWith('/rest/v1/tsuzuki_library?select='))));
-  if (native) {
-    response = await androidRequest(path,body,session);
-  } else {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    response = await fetch(projectUrl + path, {
-      method, headers, credentials: 'omit', redirect: 'error',
-      signal: controller.signal, body: body && JSON.stringify(body)
-    });
-  } catch {
-    throw Error(controller.signal.aborted ? networkErrors.timeout : networkErrors.network);
-  } finally {
-    clearTimeout(timer);
-  }
-  }
-  const raw = await response.text();
+     (method === 'GET' && (path === '/auth/v1/user' || libraryRead)));
+  let response = native ? await androidRequest(path,body,session) : await webRequest();
+  let raw = await response.text();
   let data;
+  // A non-JSON 400 for a read can be a transport/gateway rejection; retry
+  // once through the other built-in HTTPS client on the same origin. Do
+  // not retry credentials, writes, access denials, rate/region limits.
   try { data = raw ? JSON.parse(raw) : null; }
-  catch { throw Error('Сервер аккаунтов вернул неожиданный ответ (HTTP ' + response.status + ').'); }
+  catch {
+    if (native && libraryRead && response.status === 400) {
+      response = await webRequest();
+      raw = await response.text();
+      try { data = raw ? JSON.parse(raw) : null; } catch { data = undefined; }
+    }
+    if (data === undefined) {
+      throw Error('Сервер аккаунтов вернул неожиданный ответ (HTTP ' + response.status + ').');
+    }
+  }
   if (response.status >= 500) throw Error('Сервис аккаунтов временно недоступен (HTTP ' + response.status + ').');
   if (!response.ok) {
     const messages = {
@@ -222,7 +232,9 @@ export async function api(path, method = 'GET', body) {
     const limit = 500;
     let last = 0;
     for (;;) {
-      const page = await call(table + '?select=id,title,poster,status,watched&order=id&limit=' + limit + '&id=gt.' + last, { session });
+      const query = new URLSearchParams({select:'id,title,poster,status,watched', order:'id', limit:String(limit), id:'gt.'+last});
+      const page = await call(table + '?' + query, { session });
+      if (!Array.isArray(page)) throw Error('Не удалось прочитать данные библиотеки.');
       entries.push(...page);
       if (page.length < limit) return entries;
       last = page.at(-1).id;

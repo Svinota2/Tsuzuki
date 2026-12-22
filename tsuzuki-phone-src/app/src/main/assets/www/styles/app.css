@@ -1201,3 +1201,16 @@ body {
 [data-source-notice] .modal-box { box-sizing: border-box; max-height: calc(100vh - 24px); overflow: auto; }
 [data-source-notice] :focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
 [data-source-notice] .modal-actions { flex-wrap: wrap; }
+
+/* Source picker and notice: distinct sections, large named targets. */
+.wc-official { margin-top: 12px; }
+.wc-official h3 { margin: 0; font-size: 15px; }
+.wc-service-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.wc-service-grid .wc-service { min-width: 0; padding: 8px 10px; min-height: 44px; justify-content: space-between; gap: 4px; white-space: normal; text-align: left; }
+.wc-external-mark { color: var(--text-2); flex: 0 0 auto; }
+.watch-chooser [data-show-external] { display: flex; justify-content: space-between; text-align: left; border: 1px solid var(--line); }
+.watch-chooser [data-show-external][aria-expanded="true"] span { transform: rotate(180deg); }
+.watch-chooser .wc-rights { display: inline-flex; min-height: 44px; align-items: center; margin-top: 6px; color: var(--text-2); font-size: 12px; }
+.watch-chooser .wc-sheet { box-sizing: border-box; }
+.source-remember { display: flex; align-items: center; gap: 8px; padding: 7px 8px; min-height: 44px; cursor: pointer; }
+.source-remember input { flex: 0 0 auto; width: 18px; height: 18px; accent-color: var(--accent); }

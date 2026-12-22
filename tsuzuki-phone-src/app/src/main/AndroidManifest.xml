@@ -23,7 +23,7 @@
             android:enableOnBackInvokedCallback="true"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="user"
             android:launchMode="singleTask"
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
@@ -38,7 +38,7 @@
             android:name=".PlayerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="user"
             android:theme="@style/AppTheme" />
         <!-- ДОБАВЛЕНО В 1.5: отдаём скачанный APK установщику Android -->
         <activity
@@ -46,7 +46,7 @@
             android:exported="false"
             android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
-            android:screenOrientation="fullSensor"
+            android:screenOrientation="user"
             android:theme="@style/AppTheme" />
         <activity android:name=".MangaLibActivity" android:exported="false" />
 

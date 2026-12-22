@@ -47,6 +47,22 @@ assert.equal(await notice.allowSource(root,'test','Other'),false);assert.equal(d
 key('ArrowRight');assert.equal(document.activeElement, dialog().querySelector('[data-open]'));key('Enter');await task;
 assert(calls.includes('kodik'));let n=calls.length;await watch(root,['7']);assert.equal(dialog(),null);
 console.log('PASS navigation discards old dialog; duplicate guarded; affirmative remote action allows provider query');
+const checkRemember = () => {
+  const box=dialog().querySelector('[data-remember]'); assert(box && !box.checked); box.click(); assert(box.checked);
+};
+let rememberTask=notice.allowSource(root,'libria:100','AniLiberty');
+checkRemember(); cancel(); assert.equal(await rememberTask,false);
+assert.equal(localStorage.getItem('tsuzuki.source-notice.v1.libria'),null);
+rememberTask=notice.allowSource(root,'libria:100','AniLiberty');
+checkRemember(); confirm(); assert.equal(await rememberTask,true);
+assert.equal(localStorage.getItem('tsuzuki.source-notice.v1.libria'),'yes');
+const fresh=await import(rootdir+'/components/source-notice.js?freshRenderer');
+assert.equal(await fresh.allowSource(root,'libria:101','AniLiberty'),true);
+const another=await Promise.resolve().then(()=>({promise:fresh.allowSource(root,'direct:https://a.example','Own File')}));
+assert(!dialog().querySelector('[data-remember]'));cancel();assert.equal(await another.promise,false);
+assert.equal(notice.resetSourceChoices(),true);
+assert.equal(localStorage.getItem('tsuzuki.source-notice.v1.libria'),null);
+console.log('PASS remember survives a fresh module, cross-title only for same provider; cancel/reset safe');
 await goto('/watch/8');await watch(root,['8']);assert.equal(dialog(),null);assert.equal(calls.length,n);
 await goto('/streams/7');let clean=await streams(root,['7']);await settle();assert.equal(calls.length,n);
 assert.equal(root.querySelectorAll('[data-official-search]').length,6);
@@ -64,7 +80,7 @@ const chooser=document.querySelector('.watch-chooser');assert(chooser);assert(ch
 assert.equal(document.activeElement,chooser.querySelector('[data-official-search]'));chooser.querySelector('[data-show-external]').click();assert(!chooser.querySelector('#wc-third-party').hidden);
 chooser.querySelector('[data-wc-source=kodik]').click();await settle();assert.equal(location.hash,'#/watch/7');clean?.();root.remove();root=main();
 console.log('PASS actual title chooser: official search first, other options collapsed, existing Kodik route');
-await goto('/watch-party');localStorage.setItem('tsuzuki.cloud.session.v1',JSON.stringify({access_token:'qa',expires_at:Math.floor(Date.now()/1000)+1800}));
+await goto('/watch-party');localStorage.setItem('tsuzuki.cloud.tatnet.session.v1',JSON.stringify({access_token:'qa',expires_at:Math.floor(Date.now()/1000)+1800}));
 clean=await party(root);await settle();const invites=[...root.querySelectorAll('[data-invites] button')];assert.equal(invites.length,2);
 const before=rpc.length;
 for(const btn of invites){btn.click();await settle();assert(dialog());cancel();await settle();assert.equal(rpc.length,before);}

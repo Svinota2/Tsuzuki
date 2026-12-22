@@ -32,7 +32,7 @@ export async function render(root, [id]) {
   const stored = store.getEntry(id);
   const manual = stored?.manual ? stored : null;
 
-  let anime = manual ? animeFromEntry(manual) : (cache.get(String(id)) || null);
+  let anime = manual ? animeFromEntry(manual) : (cache.get(String(id)) || (stored?.title ? animeFromEntry(stored) : null));
   let full = !!manual;
   let extra = '';
   let files = [];            // видео в привязанной папке
@@ -147,7 +147,7 @@ export async function render(root, [id]) {
 
     return `
       <div class="anime-page">
-        ${window.__deviceType === 'phone' ? `<div class="mobile-back-bar"><button class="mobile-back" data-act="back" aria-label="Назад">← Назад</button><span>${esc(title)}</span></div>` : ''}
+        ${window.__deviceType === 'phone' ? `<div class="mobile-back-bar"><button class="mobile-back" data-act="back" aria-label="Назад"><span aria-hidden="true">←</span></button><span>${esc(title)}</span></div>` : ''}
         <div class="hero">
           <div class="hero-bg" style="background-image:url('${esc(poster)}')"></div>
           <div class="hero-fade"></div>
@@ -418,11 +418,11 @@ export async function render(root, [id]) {
       <div class="wc-backdrop" data-wc="close"></div>
       <div class="wc-sheet" role="dialog" aria-modal="true" aria-label="Онлайн-просмотр">
         <div class="wc-grip"></div>
-        <div class="wc-head"><h2>Онлайн-просмотр</h2><button class="wc-close" data-wc="close" aria-label="Закрыть">✕</button></div>
+        <div class="wc-head"><h2>Где смотреть</h2><button class="wc-close" data-wc="close" aria-label="Закрыть">✕</button></div>
         ${officialSearchHtml()}
-        <button type="button" class="btn btn-ghost wc-all" data-show-external aria-expanded="false" aria-controls="wc-third-party">Другие варианты просмотра</button>
+        <button type="button" class="btn btn-ghost wc-all" data-show-external aria-expanded="false" aria-controls="wc-third-party">Сторонние источники <span aria-hidden="true">⌄</span></button>
         <div id="wc-third-party" hidden>
-        <p class="wc-sub">Сторонние источники. Наличие прав на конкретное видео не проверено.</p>
+        <p class="wc-sub">Наличие прав на конкретное видео не проверено.</p>
         <div class="wc-options">
           <button class="wc-option" data-wc-source="kodik">
             <span class="wc-ico">🎙</span>
@@ -442,7 +442,7 @@ export async function render(root, [id]) {
         </div>
         <a class="btn btn-ghost wc-all" href="#/streams/${esc(id)}">Плееры и свои ссылки</a></div>
         <button class="btn btn-ghost wc-all" data-wc-source="files" ${hasFiles ? '' : 'disabled'}>Свои файлы · ${hasFiles ? 'серий: ' + files.length : 'папка не выбрана'}</button>
-        <a class="btn btn-ghost wc-all" href="#/rights">Правообладателям</a>
+        <a class="wc-rights" href="#/rights">Правообладателям</a>
       </div>`;
     document.body.appendChild(el);
     requestAnimationFrame(() => {
