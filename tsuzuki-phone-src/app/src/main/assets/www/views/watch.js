@@ -123,10 +123,13 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     try {
       anime = await getAnime(id);
     } catch (err) {
+      if (stored?.title && (err.code === 'SHIKI_PUBLIC_TIMEOUT' || err.code === 'SHIKI_CONNECTION_RESET' || /^Нет соединения: /.test(err.message))) anime = animeFromEntry(stored);
+      else {
       root.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>Не удалось загрузить тайтл:<br>
         <span class="faint">${esc(err.message)}</span><br><br>
 <a class="btn btn-ghost" href="#/anime/${esc(id)}" data-back-title="${esc(id)}">Назад</a></div>`;
       return;
+      }
     }
   }
 

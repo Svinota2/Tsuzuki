@@ -211,8 +211,16 @@ public class NativeBridge {
                 if (!url.startsWith("https://")) throw new IllegalArgumentException("Разрешены только https-запросы");
                 c = (HttpURLConnection) new URL(url).openConnection();
                 c.setRequestMethod(method);
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(30000);
+                // Public metadata must not occupy the Android bridge while video and
+                // local navigation remain usable. Other providers/auth stay unchanged.
+                URL target = c.getURL();
+                String path = target.getPath();
+                boolean shikiRead = "shikimori.io".equalsIgnoreCase(target.getHost()) &&
+                        (("POST".equals(method) && "/api/graphql".equals(path)) ||
+                         ("GET".equals(method) && ("/api/calendar".equals(path) || "/api/genres".equals(path) ||
+                          "/api/animes".equals(path) || path.matches("/api/animes/[0-9]{1,12}"))));
+                c.setConnectTimeout(shikiRead ? 2700 : 15000);
+                c.setReadTimeout(shikiRead ? 3400 : 30000);
                 c.setRequestProperty("User-Agent", USER_AGENT);
                 c.setRequestProperty("Accept", "application/json");
                 JSONObject h = new JSONObject(headersJson == null || headersJson.isEmpty() ? "{}" : headersJson);

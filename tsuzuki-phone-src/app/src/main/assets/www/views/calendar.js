@@ -61,6 +61,7 @@ export async function render(root) {
         <button class="cal-chip on" data-filter="all">Все</button>
         <button class="cal-chip" data-filter="mine">Мои онгоинги</button>
       </div>
+      <p class="muted" data-calendar-snapshot hidden></p>
       <div id="cal-body"><div class="spinner"></div></div>
     </div>`;
 
@@ -165,10 +166,17 @@ export async function render(root) {
     body.innerHTML = '<div class="spinner"></div>';
     try {
       items = await getCalendar();
+      const notice = page.querySelector('[data-calendar-snapshot]');
+      if (notice) {
+        notice.hidden = !items.snapshotAt;
+        notice.textContent = items.snapshotAt ? 'Сохранённое расписание от ' + new Date(items.snapshotAt).toLocaleDateString('ru-RU') + '. Актуальные изменения пока недоступны.' : '';
+      }
       const ids = new Set([...listEntries('watching'), ...listEntries('planned')].map((entry) => String(entry.id)));
       mine = ids;
       draw();
     } catch (err) {
+      const notice = page.querySelector('[data-calendar-snapshot]');
+      if (notice) notice.hidden = true;
       body.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>
         Не удалось загрузить календарь:<br><span class="faint">${esc(err.message)}</span><br><br>
         <button class="btn btn-sm" data-act="reload">Попробовать снова</button></div>`;

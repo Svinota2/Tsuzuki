@@ -94,11 +94,11 @@ export async function render(root) {
   async function loadAiring() {
     airingSlot.textContent = 'Загружаем тайтлы…';
     try {
-      const items = (await searchAnimes({ status: 'ongoing', order: 'popularity' }))
-        .filter((a) => !isBlocked(a.id)).slice(0, 8);
+      const response = await searchAnimes({ status: 'ongoing', order: 'popularity' });
+      const items = response.filter((a) => !isBlocked(a.id)).slice(0, 8);
       if (!page.isConnected) return;
       items.forEach(rememberAnime);
-      airingSlot.innerHTML = items.length ? `<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+      airingSlot.innerHTML = items.length ? `${response.snapshotAt ? '<p class="ts-airing-note">Сохранённая подборка</p>' : ''}<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
     } catch {
       if (page.isConnected) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
     }

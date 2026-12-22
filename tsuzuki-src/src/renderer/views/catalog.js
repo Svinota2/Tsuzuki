@@ -139,11 +139,12 @@ export async function render(root) {
     return stackItems(items);
   }
 
+  let bundledAt = 0;
   function drawBelow() {
-    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : '';
+    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
     else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error.message || state.error)}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
-    else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>Ничего не нашлось</div>`;
+    else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>${bundledAt ? 'В локальном каталоге ничего не нашлось.' : 'Ничего не нашлось'}</div>`;
     else if (state.done) below.innerHTML = '';
     else below.innerHTML = `<div class="load-more"><button class="btn" id="more">Показать ещё</button></div>`;
   }
@@ -212,6 +213,7 @@ export async function render(root) {
     if (reset) autoLoads = 0;
     state.error = null;
     if (reset) {
+      bundledAt = 0;
       state.offlineAt = 0;
       state.offlineKey = '';
       state.page = 1;
@@ -232,7 +234,8 @@ export async function render(root) {
       try {
         items = await searchAnimes(params);
         if (!isCurrent()) return;
-        saveCatalog(key, items.filter(x => !isBlocked(x.id)));
+        bundledAt = items.snapshotAt || 0;
+        if (!bundledAt) saveCatalog(key, items.filter(x => !isBlocked(x.id)));
       } catch (failure) {
         if (!isCurrent()) return;
         const saved = failure.code === 'SHIKI_CONNECTION_RESET' && cachedCatalog(key);

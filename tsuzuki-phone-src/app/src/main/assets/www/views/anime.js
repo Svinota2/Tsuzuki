@@ -55,7 +55,7 @@ export async function render(root, [id]) {
       full = true;
       cache.set(String(id), data);
       // обновляем сведения в библиотеке (вдруг вышли новые серии)
-      if (store.getEntry(id)) store.ensureEntry(anime);
+      if (!anime.offline && store.getEntry(id)) store.ensureEntry(anime);
     } catch (err) {
       if (!anime) throw err;
       toast('Не удалось загрузить подробности: ' + err.message, 'error');
@@ -156,6 +156,7 @@ export async function render(root, [id]) {
             <div class="hero-info">
               <a class="back" href="#/catalog" data-act="back">← Назад</a>
               <h1 class="anime-title">${esc(title)}</h1>
+              ${anime.offline ? '<div class="muted">Сохранённая карточка</div>' : ''}
               <div class="anime-sub">${esc([anime.name, anime.japanese].filter(Boolean).join(' · '))}</div>
               <div class="meta-row">${meta}</div>
               <div class="chips">${genres}</div>

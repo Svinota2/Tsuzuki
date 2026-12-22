@@ -1,3 +1,5 @@
+import snapshot from './shiki-snapshot.js';
+import { isBlocked } from './blocklist.js';
 // ============================================================
 //  Запросы к Shikimori (GraphQL).
 //  Сами запросы уходят через главный процесс (window.api.graphql),
@@ -92,10 +94,10 @@ function matchesAllWords(a, search) {
   return words.every((w) => hay.includes(w));
 }
 
-function cleanList(list, { kindChosen, statusChosen, order, search } = {}) {
+function cleanList(list, { kindChosen, statusChosen, order, search, allowMissingPoster = false } = {}) {
   return list.filter((a) => {
     if (CONFIG.STRICT_SEARCH && search?.trim() && !matchesAllWords(a, search)) return false;
-    if (CONFIG.HIDE_NO_POSTER && !hasPoster(a)) return false;
+    if (!allowMissingPoster && CONFIG.HIDE_NO_POSTER && !hasPoster(a)) return false;
     if (CONFIG.HIDE_ANONS && !statusChosen && a.status === 'anons') return false;
     if (CONFIG.HIDE_JUNK_KINDS && !kindChosen && CONFIG.JUNK_KINDS.includes(a.kind)) return false;
     if (order === 'top' && votesOf(a) < CONFIG.MIN_VOTES) return false;
@@ -103,23 +105,90 @@ function cleanList(list, { kindChosen, statusChosen, order, search } = {}) {
   });
 }
 
+const snapshotTime = Date.parse(snapshot.at);
+let unavailableUntil = 0;
+const fallbackDelay = 18000;
+const fallbackError = new Error('Временно нет связи с Shikimori.');
+fallbackError.code = 'SHIKI_PUBLIC_TIMEOUT';
+
+function withinBudget(promise, ms) {
+  let timer;
+  return Promise.race([promise,new Promise((_,reject)=>{ timer=setTimeout(()=>reject(fallbackError),ms); })])
+    .finally(()=>clearTimeout(timer));
+}
+function networkUnavailable(error) {
+  if (['SHIKI_PUBLIC_TIMEOUT','SHIKI_CONNECTION_RESET','ERR_NETWORK','ETIMEDOUT','ECONNRESET','EAI_AGAIN','ENOTFOUND'].includes(error?.code)) return true;
+  const msg=String(error?.message||'').replace(/^Error invoking remote method '[^']+': (?:Error: )?/i,'');
+  return /^(?:Нет соединения: )?(?:Unable to resolve host|UnknownHost|Connection (?:timed out|reset|refused)|(?:Read |Connect )?timed out|Failed to fetch|Network(?: ?Error| is unreachable)|net::ERR_(?:NAME_NOT_RESOLVED|CONNECTION_RESET|TIMED_OUT)|Shikimori ответил 50[234]\b)/i.test(msg);
+}
+function availableNow(){return Date.now() >= unavailableUntil;}
+function publicOutage(){unavailableUntil=Date.now()+fallbackDelay;}
+
+const safeGenres=new Map(snapshot.genres.map(([id,russian,kind])=>[String(id),{id,russian,kind}]));
+const snapshotCards=snapshot.rows.map(([id,name,russian,english,kind,status,rating,score,episodes,episodesAired,franchise,date,year,poster,count,genres,malId])=>({
+  id,name,russian,english,kind,status,rating,score:Number(score)||0,episodes,episodesAired,franchise,malId,
+  airedOn:{year,date},poster:{mainUrl:poster,previewUrl:poster},scoresStats:[{count}],
+  genres:genres.map(id=>safeGenres.get(String(id))).filter(Boolean),offline:true,
+  related:[],studios:[],externalLinks:[],videos:[]
+}));
+const snapshotById = new Map(snapshotCards.map(x=>[x.id,x]));
+function savedTitle(id) {
+  if(isBlocked(id))return null;
+  const a=snapshotById.get(String(id));
+  if(a)return a;
+  const c=snapshot.calendar.find(row=>row[0]===String(id));
+  if(!c)return null;
+  const [key,russian,name,kind,score,episodes,episodesAired,status,poster,,nextEpisodeAt,duration]=c;
+  return {id:key,russian,name,kind,score:Number(score)||0,episodes,episodesAired,status,poster:{mainUrl:poster,previewUrl:poster},
+    nextEpisodeAt,duration,offline:true,genres:[],related:[],studios:[],externalLinks:[],videos:[]};
+}
+function offlineSearch(params) {
+  const {search,page,order,kind,status,genre,year,season,rating} = params;
+  const monthRanges={winter:[1,3],spring:[4,6],summer:[7,9],fall:[10,12]};
+  const initial=snapshotCards.filter(a=>{
+    const month=Number(a.airedOn.date.slice(5,7));
+    return !isBlocked(a.id) && (!search || matchesAllWords(a,search)) &&
+      (!kind || String(kind).split(',').includes(a.kind)) && (!status || String(status).split(',').includes(a.status)) &&
+      (!genre || String(genre).split(',').some(g=>a.genres.some(v=>String(v.id)===g))) &&
+      (!year || Number(year)===a.airedOn.year) &&
+      (!season || (monthRanges[season] && month>=monthRanges[season][0] && month<=monthRanges[season][1])) &&
+      (!rating || String(rating).split(',').includes(a.rating));
+  });
+  const result=cleanList(initial,{kindChosen:!!kind,statusChosen:!!status,order,search,allowMissingPoster:true});
+  if(['ranked','top','score'].includes(order))result.sort((a,b)=>b.score-a.score || votesOf(b)-votesOf(a));
+  else if(['aired_on','released_on','recent'].includes(order))result.sort((a,b)=>b.airedOn.date.localeCompare(a.airedOn.date));
+  const size=CONFIG.PAGE_SIZE,offset=(page-1)*size;
+  const list=result.slice(offset,offset+size);
+  list.rawCount=list.length;
+  list.snapshotAt=snapshotTime;
+  return list;
+}
+function bundledCalendar() {
+  const today=Date.now();
+  const minimum=today-6*3600000;
+  const items=snapshot.calendar.filter(row=>Date.parse(row[10])>=minimum && !isBlocked(row[0]))
+    .map(([id,title,name,kind,score,episodes,episodesAired,status,poster,episode,at,duration])=>({
+      id,title,name,kind,score:Number(score)||0,episodes,episodesAired,status,poster,episode,at,duration
+    }));
+  items.snapshotAt=snapshotTime;
+  return items;
+}
+
 // Read-only compatibility route on the same official service. Never retry
 // access denials, rate limiting, GraphQL schema errors, or invalid results here.
 async function animeRead(query, restPath, normalize) {
-  try { return await gql(query); }
+  if (!availableNow()) throw fallbackError;
+  try { return await withinBudget(gql(query), 2400); }
   catch (error) {
-    if (error.code !== 'SHIKI_CONNECTION_RESET' || !window.api?.shikiGet) throw error;
-    let payload;
-    try { payload = await window.api.shikiGet(restPath); }
-    catch (fallbackError) {
-      // Preserve the useful reset code when both transports break, but not
-      // when the official REST endpoint explicitly denies access.
-      if (/^(?:Shikimori ответил|HTTP) (?:401|403|429|451)\b/i.test(String(fallbackError?.message))) throw fallbackError;
-      throw error;
+    if (!networkUnavailable(error) || !window.api?.shikiGet) throw error;
+    try {
+      const result = normalize(await withinBudget(window.api.shikiGet(restPath), 1600));
+      if (result) return result;
+    } catch (secondary) {
+      if (!networkUnavailable(secondary)) throw secondary;
     }
-    const result = normalize(payload);
-    if (!result) throw error;
-    return result;
+    publicOutage();
+    throw error;
   }
 }
 function restPoster(path) {
@@ -176,8 +245,14 @@ export async function searchAnimes({ search, page = 1, order, kind, status, genr
     censored: hideAdult() ? true : undefined,
   };
   const restQuery = new URLSearchParams(Object.entries(filters).filter(([, value]) => value != null && value !== ''));
-  const data = await animeRead(`{ animes(${args(filters)}) { ${CARD_FIELDS} } }`, '/api/animes?' + restQuery,
+  let data;
+  try {
+    data = await animeRead(`{ animes(${args(filters)}) { ${CARD_FIELDS} } }`, '/api/animes?' + restQuery,
     payload => Array.isArray(payload) ? { animes: payload.map(restAnime).filter(Boolean), rawCount: payload.length, viaRest: true } : null);
+  } catch (err) {
+    if (!networkUnavailable(err)) throw err;
+    return offlineSearch({search,page,order:wanted,kind,status,genre,year,season,rating});
+  }
   const raw = data.animes || [];
   // REST lists are ranked by the provider but do not include vote counts.
   const list = cleanList(raw, { kindChosen: !!kind, statusChosen: !!status, order: data.viaRest && wanted === 'top' ? 'ranked' : wanted, search });
@@ -205,8 +280,10 @@ const franchiseCache = new Map();
 export async function getFranchise(franchise) {
   if (!franchise) return [];
   if (franchiseCache.has(franchise)) return franchiseCache.get(franchise);
-  const data = await gql(`{ animes(franchise: ${JSON.stringify(franchise)}, limit: 50, order: aired_on,
-    kind: "tv,movie,ova,ona,special,tv_special"${hideAdult() ? ', censored: true' : ''}) { ${CARD_FIELDS} } }`);
+  if (!availableNow()) return snapshotCards.filter(a=>a.franchise===franchise && !isBlocked(a.id))
+    .sort((a,b)=>a.airedOn.date.localeCompare(b.airedOn.date));
+  const data = await withinBudget(gql(`{ animes(franchise: ${JSON.stringify(franchise)}, limit: 50, order: aired_on,
+    kind: "tv,movie,ova,ona,special,tv_special"${hideAdult() ? ', censored: true' : ''}) { ${CARD_FIELDS} } }`),2400);
   const list = (data.animes || []).filter(a => a.franchise === franchise)
     .sort((x, y) => String(x.airedOn?.date || x.airedOn?.year || '9999').localeCompare(String(y.airedOn?.date || y.airedOn?.year || '9999')));
   franchiseCache.set(franchise, list);
@@ -237,20 +314,33 @@ export async function getAnimesByIds(ids, onProgress = () => {}) {  const list =
 export async function getAnime(id) {
   if (!/^\d{1,12}$/.test(String(id))) return null;
   const animeId = Number(id);
-  const data = await animeRead(`{ animes(ids: "${animeId}", limit: 1) { ${FULL_FIELDS} } }`,
-    '/api/animes/' + animeId, payload => {
-      const row = restAnime(payload);
-      return row?.id === String(animeId) ? { animes: [row] } : null;
-    });
-  return data.animes[0] || null;
+  try {
+    const data = await animeRead(`{ animes(ids: "${animeId}", limit: 1) { ${FULL_FIELDS} } }`,
+      '/api/animes/' + animeId, payload => {
+        const row = restAnime(payload);
+        return row?.id === String(animeId) ? { animes: [row] } : null;
+      });
+    return data.animes[0] || null;
+  } catch (error) {
+    if (!networkUnavailable(error)) throw error;
+    const saved=savedTitle(animeId);
+    if (saved) return saved;
+    throw error;
+  }
 }
 
 // Список жанров для фильтра (кешируем, он почти не меняется)
 let genresCache = null;
 export async function getGenres() {
   if (genresCache) return genresCache;
-  const data = await animeRead(`{ genres(entryType: Anime) { id russian kind } }`, '/api/genres',
+  let data;
+  try {
+    data = await animeRead(`{ genres(entryType: Anime) { id russian kind } }`, '/api/genres',
     payload => Array.isArray(payload) ? { genres: payload.filter(row => row?.entry_type === 'Anime') } : null);
+  } catch (error) {
+    if (!networkUnavailable(error)) throw error;
+    return [...safeGenres.values()].sort((a,b)=>a.russian.localeCompare(b.russian,'ru'));
+  }
   genresCache = (data.genres || [])
     .filter((g) => g.russian)
     .sort((a, b) => String(a.russian).localeCompare(String(b.russian), 'ru'));
@@ -269,7 +359,19 @@ const CALENDAR_CACHE_MS = 5 * 60 * 1000;
 
 export async function getCalendar() {
   if (calendarCache && Date.now() - calendarCacheAt < CALENDAR_CACHE_MS) return calendarCache;
-  const data = await window.api.shikiGet('/api/calendar');
+  let data;
+  try {
+    if (!availableNow()) throw fallbackError;
+    data = await withinBudget(window.api.shikiGet('/api/calendar'), 2500);
+  } catch (error) {
+    if (!networkUnavailable(error)) throw error;
+    publicOutage();
+    if (calendarCache?.length) {
+      const saved = calendarCache.filter(x=>Date.parse(x.at)>=Date.now()-6*3600000 && !isBlocked(x.id));
+      if (saved.length) { saved.snapshotAt=calendarCacheAt; return saved; }
+    }
+    return bundledCalendar();
+  }
   const list = Array.isArray(data) ? data : [];
 
   const items = list
@@ -299,7 +401,7 @@ export async function getCalendar() {
   const broken = items.filter((x) => !x.poster || x.poster.includes('/missing_')).map((x) => x.id);
   if (broken.length) {
     try {
-      const posters = await getAnimesByIds(broken);
+      const posters = await withinBudget(getAnimesByIds(broken), 1300);
       const byId = new Map(posters.map((a) => [String(a.id), a.poster?.previewUrl || a.poster?.mainUrl || '']));
       for (const item of items) {
         const url = byId.get(item.id);
