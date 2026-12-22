@@ -49,7 +49,7 @@ export async function loadKodik(animeId, token, title = '') {
 
   const search = async (params) => {
     const data = await window.api.kodikSearch(params);
-    return normalize(data?.results || []);
+    return normalize(data?.results || [], params.shikimoriId);
   };
 
   let results = await search({
@@ -80,7 +80,7 @@ export function kodikError(err) {
 //  Одна озвучка может прийти несколькими объектами (разные сезоны),
 //  поэтому склеиваем их по id перевода.
 // ------------------------------------------------------------
-export function normalize(results) {
+export function normalize(results, queriedTitleId = null) {
   const byTranslation = new Map();
 
   for (const item of results) {
@@ -117,6 +117,7 @@ export function normalize(results) {
           t.episodes.set(id, {
             season: seasonNum,
             episode: episodeNum,
+            cueTitleId: queriedTitleId != null && String(item.shikimori_id) === String(queriedTitleId) && /^\d+$/.test(seasonKey) && /^\d+$/.test(epKey) ? String(item.shikimori_id || '') : '',
             link: playerUrl(ep?.link),
             title: ep?.title || '',
           });

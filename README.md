@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/версия-2.1.6-ff5d48?style=for-the-badge" alt="Версия 2.1.6"></a>
+  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/версия-2.2.1-ff5d48?style=for-the-badge" alt="Версия 2.1.6"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Linux-deb%20%7C%20tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Android-6.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 6.0+"></a>
@@ -27,13 +27,13 @@
 
 ---
 
-## Что нового в 2.1.6
+## Что нового в 2.2.1
 
-- «Продолжить» выше комнаты на главной. При совпадении серии и озвучки учитывается более свежая позиция, включая перемотку назад.
-- В каталоге подписаны фильтры. Минимальный размер окна Windows — 640 × 540.
-- На телефоне лупа открывает поиск. Массовую отметку серий можно отменить в течение 8 секунд.
-- На ТВ при возврате на главную приоритет получает кнопка продолжения.
-- Android и Android TV — код версии 49.
+- Android: оформление меню качества и скорости, выбор 720p по умолчанию, если он доступен.
+- В нативном плеере Kodik добавлены переход к следующей серии и пропуск опенинга по совпадающим данным AniSkip. Без точных таймингов опенинг не пропускается автоматически.
+- Исправлено поведение входа при временной ошибке, добавлены повтор подключения и резервные варианты загрузки постеров. Доступность внешних серверов не гарантируется.
+- Windows и Android TV: общие изменения совместимости; Android TV — код версии 54.
+- Linux остаётся на 2.1.6; старая сборка не подключена к новому серверу аккаунтов.
 
 ## ✨ Главное
 
@@ -63,9 +63,9 @@
 | Устройство | Файл |
 |---|---|
 | 💻 Windows 10/11 | [`Tsuzuki-Setup.exe`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Setup.exe) — установщик, обновляется сам |
-| 💻 Windows без установки | [`Tsuzuki-2.1.6-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-win.zip) |
-| 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.6-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-amd64.deb) |
-| 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.6-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-linux-x64.tar.gz) |
+| 💻 Windows без установки | [`Tsuzuki-2.2.1-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.2.1-win.zip) |
+| 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.6-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/download/v2.1.6/Tsuzuki-2.1.6-amd64.deb) |
+| 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.6-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/download/v2.1.6/Tsuzuki-2.1.6-linux-x64.tar.gz) |
 | 📺 Android TV и приставки | [`Tsuzuki-TV.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-TV.apk) |
 | 📱 Android-телефон | [`Tsuzuki-Phone.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Phone.apk) |
 

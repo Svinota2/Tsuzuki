@@ -6,15 +6,17 @@ let refresh;
 function readSession() {
   try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }
 }
-function saveSession(data) {
+function saveSession(data, previousLogin) {
   const session = {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
+    login: typeof data.user?.email === "string" ? displayLogin(data.user.email) : previousLogin,
     expires_at: data.expires_at || Math.floor(Date.now() / 1000) + data.expires_in
   };
   localStorage.setItem(sessionKey, JSON.stringify(session));
   return session;
 }
+export function storedIdentity() { const s=readSession(); return s?.access_token ? { login:s.login || null } : null; }
 function clearSession() { localStorage.removeItem(sessionKey); }
 
 const channel = globalThis.TsuzukiAccount;
@@ -78,7 +80,7 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
   // not retry credentials, writes, access denials, rate/region limits.
   try { data = raw ? JSON.parse(raw) : null; }
   catch {
-    if (native && libraryRead && response.status === 400) {
+    if (native && (libraryRead || path === '/auth/v1/user') && response.status === 400) {
       response = await webRequest();
       raw = await response.text();
       try { data = raw ? JSON.parse(raw) : null; } catch { data = undefined; }
@@ -96,26 +98,26 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
       weak_password: 'Выберите более надёжный пароль.'
     };
     throw Object.assign(new Error(messages[data?.error_code ?? data?.code] ||
-      (response.status === 429 ? 'Слишком много запросов. Попробуйте позже.' : 'Запрос отклонён. Попробуйте снова.')), { status: response.status });
+      (response.status === 429 ? 'Слишком много запросов. Попробуйте позже.' : 'Запрос отклонён. Попробуйте снова.')), { status: response.status, code: data?.error_code ?? data?.code });
   }
   return data;
 }
 
-export async function validSession() {
+export async function validSession(rejectedAccess) {
   const session = readSession();
   if (!session) return null;
-  if (session.expires_at > Date.now() / 1000 + 45) return session;
+  if (session.access_token !== rejectedAccess && session.expires_at > Date.now() / 1000 + 45) return session;
   if (refresh) return refresh;
   const renew = async () => {
     const current = readSession();
-    if (!current || current.expires_at > Date.now() / 1000 + 45) return current;
+    if (!current || (current.access_token !== rejectedAccess && current.expires_at > Date.now() / 1000 + 45)) return current;
     try {
       const result = await call('/auth/v1/token?grant_type=refresh_token', {
         method: 'POST', body: { refresh_token: current.refresh_token }
       });
-      return readSession()?.refresh_token === current.refresh_token ? saveSession(result) : readSession();
+      return readSession()?.refresh_token === current.refresh_token ? saveSession(result,current.login) : readSession();
     } catch (error) {
-      if (![400, 401, 403].includes(error.status)) throw error;
+      if (!['refresh_token_not_found','refresh_token_already_used','session_not_found','user_not_found','invalid_grant'].includes(error.code)) throw error;
       if (readSession()?.refresh_token === current.refresh_token) clearSession();
       return readSession();
     }
@@ -160,15 +162,31 @@ export async function api(path, method = 'GET', body) {
     return { login: displayLogin(result.user.email) };
   }
   if (path === 'me' && !configured) return { login: null };
+  if (path === 'logout') {
+    const previous=readSession();
+    clearSession();
+    if(previous?.access_token) await call('/auth/v1/logout?scope=local',{method:'POST',session:previous}).catch(()=>{});
+    return;
+  }
   const session = await validSession();
   if (path === 'me') {
     if (!session) return { login: null };
-    try { return { login: displayLogin((await call('/auth/v1/user', { session })).email) }; }
-    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; if(readSession()?.access_token === session.access_token) clearSession(); return { login: null }; }
-  }
-  if (path === 'logout') {
-    if (session) await call('/auth/v1/logout?scope=local', { method, session });
-    clearSession(); return;
+    const getLogin=async(active)=>{
+      const user=await call('/auth/v1/user',{session:active});
+      if(typeof user?.email!=='string') throw Error('Не удалось проверить профиль.');
+      const latest=readSession();
+      if(latest?.access_token!==active.access_token) throw Error('Аккаунт изменился. Открой профиль снова.');
+      const login=displayLogin(user.email);
+      if(latest.login!==login) localStorage.setItem(sessionKey,JSON.stringify({...latest,login}));
+      return {login};
+    };
+    try{return await getLogin(session);}
+    catch(e){
+      if(e.status!==401) throw e;
+      const renewed=await validSession(session.access_token);
+      if(!renewed) return {login:null};
+      return getLogin(renewed);
+    }
   }
   if (!session) throw Object.assign(Error('Войдите в аккаунт.'), { status: 401 });
   if (path === 'friends') {

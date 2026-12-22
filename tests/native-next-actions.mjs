@@ -1,0 +1,26 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const src=fs.readFileSync('tsuzuki-phone-src/app/src/main/assets/www/views/watch.js','utf8');
+const open=src.slice(src.indexOf('  async function openNative()'),src.indexOf("  page.querySelectorAll('[data-act=\"resume\"]'"));
+const go=src.slice(src.indexOf('  function go(delta)'),src.indexOf('  // ---------- События',src.indexOf('  function go(delta)')));
+const scenario=new Function('opts', `return (async()=>{
+ const id=20,anime={id,malId:20,episodes:220},manual=null,movie=!!opts.movie, lengths=new Map([[1,220]]);
+ let currentTr={episodes:opts.ep.map(n=>({episode:n,season:1,link:'/ep/'+n,cueTitleId:'20'}))};
+ const currentEp=currentTr.episodes[0], kodikQualities=[{label:'720',url:'https://example.test/stream'}], kodikQuality=0;
+ let requestVersion=1,nativeRequest=0,watchProgressKey='a', watchSourceKey='s',disposed=false,playbackMode='native';
+ const log=[], track=new Set(opts.watched || []), tracked=e=>e.episode;
+ const window={api:{episodeActions:false, openDirectVideo:async (url,args)=>{log.push(['offer',args.canNext]); if(opts.stale)requestVersion++;return opts.result;}}};
+ const titleOf=()=>'',getKodikPosition=()=>null,newestPosition=()=>null,makeSourceKey=()=>'',trKey=()=>'';
+ const store={getOnlineState:()=>null,isWatched:(id,n)=>track.has(n),setEpisodeWatched:(a,n)=>{track.add(n);log.push(['mark',n])}};
+ const toast=()=>{}, select=(tr,i)=>log.push(['select',tr.episodes[i].episode]), handleKodikFailure=()=>log.push(['error']);
+ `+go+open+` await openNative();return log})()`);
+const run=(ep,result,other={})=>scenario({ep,result,...other}); const tap={nextEpisode:true};
+assert.deepEqual(await run([14,15],tap),[['offer',true],['mark',14],['select',15]]);
+assert.deepEqual(await run([14,15],tap,{watched:[14]}),[['offer',true],['select',15]]);
+assert.deepEqual(await run([14,15],{}),[['offer',true]]);
+assert.deepEqual(await run([14],tap),[['offer',false]]);
+assert.deepEqual(await run([14,17],tap),[['offer',false]]);
+assert.deepEqual(await run([14,15],tap,{stale:true}),[['offer',true]]);
+assert.deepEqual(await run([14,15],{...tap,error:true}),[['offer',true],['error']]);
+assert.deepEqual(await run([1,2],tap,{movie:true}),[['offer',false]]);
+console.log('PASS 8 native entrypoint/next navigation mocks (actual openNative + go)');

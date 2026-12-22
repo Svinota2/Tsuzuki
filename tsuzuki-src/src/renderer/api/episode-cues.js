@@ -1,0 +1,31 @@
+// Public AniSkip metadata API: https://api.aniskip.com/docs (GET only).
+// Caller verifies MAL series + episode mapping; consumer matches actual media duration.
+// Never infer timings from the episode number or a typical runtime.
+export async function fetchEpisodeCueCandidates({malId, episode, verifiedMapping} = {}, {fetchImpl = globalThis.fetch} = {}) {
+  if (verifiedMapping !== true || !Number.isSafeInteger(malId) || malId < 1 ||
+      !Number.isSafeInteger(episode) || episode < 1 || typeof fetchImpl !== 'function') return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const response = await fetchImpl('https://api.aniskip.com/v2/skip-times/' + malId + '/' + episode +
+      '?types=op&types=ed&episodeLength=0', {signal: controller.signal, credentials:'omit', redirect:'error', referrerPolicy:'no-referrer'});
+    if (!response.ok) return [];
+    const payload = await response.json();
+    if (payload?.found !== true || !Array.isArray(payload.results) || payload.results.length > 64) return [];
+    const cuts = new Map();
+    for (const {skipType, episodeLength, interval} of payload.results) {
+      if (!['op','ed'].includes(skipType)) continue;
+      const start = interval?.startTime, end = interval?.endTime;
+      if (![start,end,episodeLength].every(Number.isFinite) || !(0 <= start && start < end && end <= episodeLength && episodeLength < 86400)) return [];
+      const durationMs = Math.round(episodeLength * 1000), a = Math.round(start*1000), b = Math.round(end*1000);
+      if (a >= b) return [];
+      const row = cuts.get(durationMs) || {durationMs,openStartMs:null,openEndMs:null,endingStartMs:null,endingEndMs:null};
+      const pair = skipType === 'op' ? ['openStartMs','openEndMs'] : ['endingStartMs','endingEndMs'];
+      if (row[pair[0]] !== null && (row[pair[0]] !== a || row[pair[1]] !== b)) return [];
+      row[pair[0]] = a; row[pair[1]] = b;
+      if (row.openEndMs !== null && row.endingStartMs !== null && row.openEndMs > row.endingStartMs) return [];
+      cuts.set(durationMs,row);
+    }
+    return [...cuts.values()];
+  } catch { return []; } finally { clearTimeout(timer); }
+}

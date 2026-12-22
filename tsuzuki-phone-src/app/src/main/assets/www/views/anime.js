@@ -131,7 +131,7 @@ export async function render(root, [id]) {
   function pageHtml() {
     const entry = store.getEntry(id);
     const title = titleOf(anime);
-    const poster = anime.poster?.mainUrl || '';
+    const poster = anime.poster?.mainUrl || anime.poster?.previewUrl || (typeof anime.poster === 'string' ? anime.poster : '');
     const year = anime.airedOn?.year;
     const aired = airedEpisodes(anime);
     const total = anime.episodes || 0;
@@ -171,7 +171,7 @@ export async function render(root, [id]) {
           <div class="hero-bg" style="background-image:url('${esc(poster)}')"></div>
           <div class="hero-fade"></div>
           <div class="hero-inner">
-            ${poster ? `<img class="hero-poster" src="${esc(poster)}" alt="">` : '<div class="hero-poster"></div>'}
+            ${poster ? `<img class="hero-poster" data-cover data-alt-cover="${esc(anime.poster?.previewUrl || '')}" src="${esc(poster)}" alt="">` : '<div class="hero-poster"></div>'}
             <div class="hero-info">
               <a class="back" href="#/catalog" data-act="back">← Назад</a>
               <h1 class="anime-title">${esc(title)}</h1>

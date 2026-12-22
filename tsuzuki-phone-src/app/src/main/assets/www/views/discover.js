@@ -179,7 +179,7 @@ function continueCards(items) {
   return `
     <section class="discover-continue">
       <div class="continue-main">
-        <div class="continue-poster">${main.poster ? `<img src="${esc(main.poster)}" alt="">` : ''}</div>
+        <div class="continue-poster" data-monogram="${esc(Array.from(main.title || '◇').slice(0,2).join('').toUpperCase())}">${main.poster ? `<img data-cover src="${esc(main.poster)}" alt="">` : ''}</div>
         <div class="continue-copy">
           <span class="eyebrow">Продолжить просмотр</span>
           <h2>${esc(main.title || 'Тайтл')}</h2>

@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source = await readFile(new URL('../tsuzuki-phone-src/app/src/main/assets/www/api/episode-cues.js',import.meta.url));
+const {fetchEpisodeCueCandidates:lookup} = await import('data:text/javascript;base64,'+source.toString('base64'));
+const key = {verifiedMapping:true,malId:20,episode:2};
+const op = {skipType:'op', episodeLength:1400, interval:{startTime:12,endTime:100}};
+const ed = {...op,skipType:'ed',interval:{startTime:1290,endTime:1360}};
+const mock = (rows) => ({fetchImpl:async(url,opts) => {
+ assert.equal(new URL(url).pathname,'/v2/skip-times/20/2');
+ assert.equal(opts.credentials,'omit');
+ return {ok:true,json:async()=>({found:true,results:rows})};
+}});
+assert.deepEqual(await lookup(key,mock([op,ed])),[{durationMs:1400000,openStartMs:12000,openEndMs:100000,endingStartMs:1290000,endingEndMs:1360000}]);
+for(const rows of [[op,{...op,interval:{startTime:9,endTime:60}}],[{...op,episodeLength:5}],[{...op,interval:null}],[],Array(65).fill(op)])assert.deepEqual(await lookup(key,mock(rows)),[]);
+let calls=0;
+assert.deepEqual(await lookup({...key,verifiedMapping:false},{fetchImpl:()=>calls++}),[]);assert.equal(calls,0);
+assert.deepEqual(await lookup(key,{fetchImpl:async()=>({ok:false})}),[]);
+assert.deepEqual(await lookup(key,{fetchImpl:async()=>{throw Error()}}),[]);
+assert.equal((await lookup(key,mock([op,{...op,episodeLength:1500}]))).length,2);
+assert.deepEqual(await lookup(key,{fetchImpl:(_,{signal})=>new Promise((_,no)=>signal.addEventListener('abort',()=>no(Error()))) }),[]);
+console.log('Episode cue scenarios passed');

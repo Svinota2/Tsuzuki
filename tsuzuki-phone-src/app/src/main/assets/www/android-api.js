@@ -298,7 +298,12 @@
       if (url.protocol !== 'https:' || !/(^|\.)kodik(player\.com|\.info|\.biz)$/.test(url.hostname)) return Promise.resolve(null);
       return call('kodikVideo', url.href);
     },
+    episodeActions: !!(B && typeof B.openTrackedEpisode === 'function'),
     openDirectVideo: function (url, opts) {
+      if (opts && opts.trackProgress && B && typeof B.openTrackedEpisode === 'function') {
+        return call('openTrackedEpisode', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0,
+          opts.canNext === true, JSON.stringify((opts.cues || []).slice(0, 12)));
+      }
       if (opts && opts.trackProgress && typeof B.openTrackedVideo === 'function') {
         return call('openTrackedVideo', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0);
       }

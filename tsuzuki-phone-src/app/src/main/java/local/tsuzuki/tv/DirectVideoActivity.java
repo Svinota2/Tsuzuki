@@ -72,7 +72,11 @@ public class DirectVideoActivity extends Activity {
     private TextView topTitle;
     private ImageButton playButton;
     private static final int ACCENT = 0xFFD9C4FF, INK = 0xFF211637, LIGHT = 0xFFF9F5FF;
-    private TextView skipOpening;
+    private TextView skipOpening, nextEpisode;
+    private LinearLayout prompts;
+    private boolean nextRequested;
+    private JSONArray cueRows;
+    private long checkedDuration = -1, verifiedOpenA=-1, verifiedOpenB=-1, endingA=-1, endingB=-1;
     private TextView speedButton;
     private TextView qualityButton;
     private ImageButton windowButton;
@@ -179,9 +183,10 @@ public class DirectVideoActivity extends Activity {
         readQualities(getIntent().getStringExtra("qualities"));
         if (qualityUrls.isEmpty()) {
             qualityUrls.add(url);
-            qualityLabels.add("HD");
+            qualityLabels.add("Источник");
         }
-        if (state != null) qualityIndex = Math.max(0, Math.min(qualityUrls.size()-1, state.getInt("quality",0)));
+        for (int i=0;i<qualityLabels.size();i++) if (qualityLabels.get(i).trim().matches("(?i)720p?")) { qualityIndex=i; break; }
+        if (state != null) qualityIndex = Math.max(0, Math.min(qualityUrls.size()-1, state.getInt("quality",qualityIndex)));
         int startIndex = qualityIndex;
         player = new ExoPlayer.Builder(this).build();
 
@@ -198,6 +203,8 @@ public class DirectVideoActivity extends Activity {
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        try { cueRows = new JSONArray(getIntent().getStringExtra("cues")); }
+        catch (Exception ignored) { cueRows = new JSONArray(); }
         buildOverlay(root);
         bindGestures();
         playerView.setPlayer(player);
@@ -334,7 +341,23 @@ public class DirectVideoActivity extends Activity {
 
         skipOpening = makeButton("Пропустить опенинг", -1, v -> skipOpening());
         skipOpening.setVisibility(View.GONE);
-        controls.addView(skipOpening);
+        prompts = new LinearLayout(this);
+        prompts.setOrientation(LinearLayout.VERTICAL);
+        prompts.setGravity(Gravity.END);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
+        cp.topMargin=dp(64); cp.rightMargin=dp(12);
+        root.addView(prompts, cp);
+        skipOpening.setMinHeight(dp(48));
+        prompts.addView(skipOpening);
+        nextEpisode=makeButton("Следующая серия  ›", -1, v -> {
+            if (nextRequested || !shouldNext() || windowUiHidden()) return;
+            nextRequested=true;
+            nextEpisode.setEnabled(false);
+            finish();
+        });
+        nextEpisode.setMinHeight(dp(48));
+        nextEpisode.setVisibility(View.GONE);
+        prompts.addView(nextEpisode);
         speedButton = makeButton("1×", -1, v -> chooseSpeed());
         speedButton.setContentDescription("Скорость воспроизведения");
         controls.addView(speedButton);
@@ -389,6 +412,7 @@ public class DirectVideoActivity extends Activity {
         if (stopped || windowUiHidden() || !hasWindowVideo()) return;
         VideoSize size = player.getVideoSize();
         enteringWindow = true;
+        prompts.setVisibility(View.GONE);
         handler.removeCallbacks(singleTap);
         handler.removeCallbacks(hideOverlayTask);
         setOverlayVisible(false);
@@ -396,6 +420,7 @@ public class DirectVideoActivity extends Activity {
         if (!PhoneVideoWindow.enter(this, playerView.getVideoSurfaceView(),
                 size.width, size.height, size.pixelWidthHeightRatio)) {
             enteringWindow = false;
+            updateProgress();
             updateWindowButton();
             showOverlayTemporarily();
             Toast.makeText(this, "Не удалось открыть окно. Проверьте разрешение «Картинка в картинке».",
@@ -409,6 +434,7 @@ public class DirectVideoActivity extends Activity {
         enteringWindow = false;
         androidx.core.view.ViewCompat.requestApplyInsets(getWindow().getDecorView());
         if (overlay == null) return;
+        if(prompts!=null) prompts.setVisibility(inWindow ? View.GONE : View.VISIBLE);
         if (inWindow) {
             handler.removeCallbacks(singleTap);
             handler.removeCallbacks(hideOverlayTask);
@@ -476,7 +502,10 @@ public class DirectVideoActivity extends Activity {
             timeLabel.setText(format(position / 1000));
         }
         durationLabel.setText(duration > 0 ? format(duration / 1000) : "−−:−−");
+        refreshCues(duration);
         updateSkipButton(position / 1000, duration / 1000);
+        prompts.setVisibility(windowUiHidden() ? View.GONE : View.VISIBLE);
+        nextEpisode.setVisibility(shouldNext() ? View.VISIBLE : View.GONE);
     }
 
     private String format(long totalSeconds) {
@@ -487,13 +516,56 @@ public class DirectVideoActivity extends Activity {
         return hours + String.format(Locale.ROOT, "%02d:%02d", restMinutes, seconds);
     }
 
+    private static long millis(JSONObject row, String k) {
+        Object v=row.opt(k);
+        if (!(v instanceof Number)) return -1;
+        double n=((Number)v).doubleValue();
+        return n>=0 && n<=86400000 && n==Math.floor(n) ? (long)n : -1;
+    }
+    private void refreshCues(long duration) {
+        if (duration==checkedDuration) return;
+        checkedDuration=duration;
+        verifiedOpenA=verifiedOpenB=endingA=endingB=-1;
+        if(duration<=0 || cueRows==null) return;
+        boolean ambiguousOp=false, ambiguousEd=false;
+        for(int i=0;i<Math.min(12,cueRows.length());i++){
+            JSONObject row=cueRows.optJSONObject(i);
+            if(row==null)continue;
+            long d=millis(row,"durationMs");
+            if(d<=0 || Math.abs(d-duration)>1000)continue;
+            long a=millis(row,"openStartMs"), b=millis(row,"openEndMs");
+            if(a>=0 && b>a && b<=duration){
+                if(verifiedOpenA>=0 && (verifiedOpenA!=a || verifiedOpenB!=b)) ambiguousOp=true;
+                verifiedOpenA=a; verifiedOpenB=b;
+            }
+            a=millis(row,"endingStartMs"); b=millis(row,"endingEndMs");
+            if(b>d+1000L) continue;
+            if(b>duration && b-duration<=1000L) b=duration;
+            if(a>=0 && b>a && b<=duration){
+                if(endingA>=0 && (endingA!=a || endingB!=b)) ambiguousEd=true;
+                endingA=a; endingB=b;
+            }
+        }
+        if(ambiguousOp)verifiedOpenA=verifiedOpenB=-1;
+        if(ambiguousEd)endingA=endingB=-1;
+    }
+    private boolean shouldNext() {
+        if (!getIntent().getBooleanExtra("canNext", false) || !canSeekVod() || playbackError || nextRequested) return false;
+        long d=player.getDuration(), p=player.getCurrentPosition();
+        refreshCues(d);
+        if(endingA>=0) return (p>=endingA && p<endingB) || player.getPlaybackState()==Player.STATE_ENDED;
+        return p>=d-Math.min(90000L,d/10);
+    }
+
+    private long skipTarget(long p,long d) {
+        if(!canSeekVod())return -1;
+        refreshCues(d);
+        long a=openingStart*1000L,b=openingStop*1000L;
+        if(!(a>=0 && b>a && b<=d)){ a=verifiedOpenA; b=verifiedOpenB; }
+        return a>=0 && p>=a && p<b && b<=d ? b : -1;
+    }
     private void updateSkipButton(long positionSeconds, long durationSeconds) {
-        if (skipOpening == null) return;
-        boolean intervalValid = canSeekVod() && durationSeconds > 0 && openingStart >= 0 && openingStop > openingStart
-                && openingStop <= durationSeconds;
-        boolean inOpening = intervalValid && positionSeconds >= openingStart
-                && positionSeconds < openingStop;
-        skipOpening.setVisibility(inOpening ? View.VISIBLE : View.GONE);
+        skipOpening.setVisibility(skipTarget(player.getCurrentPosition(),player.getDuration())>=0 ? View.VISIBLE : View.GONE);
     }
 
     // ---------- Скачивание (1.9.0) ----------
@@ -621,12 +693,10 @@ public class DirectVideoActivity extends Activity {
     }
 
     private void skipOpening() {
-        if (!canSeekVod() || openingStart < 0 || openingStop <= openingStart) return;
-        long durationMs = player.getDuration();
-        long positionMs = player.getCurrentPosition();
-        if (durationMs <= 0 || openingStop * 1000L > durationMs ||
-                positionMs < openingStart * 1000L || positionMs >= openingStop * 1000L) return;
-        player.seekTo(Math.min(durationMs, openingStop * 1000L));
+        if(player==null || windowUiHidden()) return;
+        long target=skipTarget(player.getCurrentPosition(),player.getDuration());
+        if(target<0) return;
+        player.seekTo(target);
         showOverlayTemporarily();
     }
 
@@ -637,20 +707,56 @@ public class DirectVideoActivity extends Activity {
         int selected=1;
         for(int i=0;i<values.length;i++) if (values[i]==player.getPlaybackParameters().speed) selected=i;
         handler.removeCallbacks(hideOverlayTask);
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Скорость")
-                .setSingleChoiceItems(names,selected,(d,i)->{
-                    if(player!=null){ player.setPlaybackSpeed(values[i]); speedButton.setText(names[i]); }
-                    d.dismiss();
-                }).setNegativeButton("Отмена",null).create();
+        playerChoices("Скорость",names,selected,i->{
+            if(player!=null){ player.setPlaybackSpeed(values[i]); speedButton.setText(names[i]); }
+        });
+    }
+
+    private interface Choice { void pick(int index); }
+
+    private void playerChoices(String title,String[] names,int selected,Choice callback) {
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        scroll.setBackground(buttonShape(0xFF211B2C,0xFF524463));
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16),dp(10),dp(16),dp(12));
+        scroll.addView(panel);
+        TextView heading=new TextView(this);
+        heading.setText(title); heading.setTextColor(0xFFFFFFFF); heading.setTextSize(20);
+        heading.setTypeface(Typeface.DEFAULT,Typeface.BOLD); heading.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(heading,-1,dp(48));
+        for(int i=0;i<=names.length;i++){
+            int index=i;
+            boolean active=i==selected;
+            String name=i==names.length?"Закрыть":names[i];
+            TextView row=new TextView(this);
+            row.setText(active?"✓   "+name:name);
+            row.setTextSize(16); row.setTextColor(active?0xFF22182D:0xFFF2ECFA);
+            row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(18),0,dp(18),0);
+            row.setBackground(buttonSurface(active));row.setFocusable(true);
+            row.setContentDescription(active?name+", выбрано":name);
+            row.setOnClickListener(v->{ if(index<names.length)callback.pick(index);dialog.dismiss(); });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));
+            lp.topMargin=dp(4);panel.addView(row,lp);
+        }
+        dialog.setContentView(scroll);
         dialog.setOnDismissListener(d->showOverlayTemporarily());
         dialog.show();
+        android.view.Window choiceWindow=dialog.getWindow();
+        if(choiceWindow!=null){
+            choiceWindow.setBackgroundDrawableResource(android.R.color.transparent);
+            android.view.View decor=getWindow().getDecorView();
+            choiceWindow.setLayout(Math.min(dp(380),Math.max(dp(160),decor.getWidth()-dp(32))),
+                    Math.min(dp(70+52*(names.length+1)),Math.max(dp(120),decor.getHeight()-dp(48))));
+        }
     }
 
     private void chooseQuality() {
         if (player == null || qualityUrls.size() < 2) return;
         handler.removeCallbacks(hideOverlayTask);
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Качество видео")
-                .setSingleChoiceItems(qualityLabels.toArray(new String[0]),qualityIndex,(d,index)->{
+        playerChoices("Качество видео",qualityLabels.toArray(new String[0]),qualityIndex,index->{
                     if(player!=null && index!=qualityIndex){
                         long position=player.getCurrentPosition();
                         boolean playing=player.getPlayWhenReady();
@@ -661,10 +767,7 @@ public class DirectVideoActivity extends Activity {
                         player.prepare();
                         player.setPlayWhenReady(playing);
                     }
-                    d.dismiss();
-                }).setNegativeButton("Отмена",null).create();
-        dialog.setOnDismissListener(d->showOverlayTemporarily());
-        dialog.show();
+        });
     }
 
     private void readQualities(String json) {
@@ -673,7 +776,7 @@ public class DirectVideoActivity extends Activity {
             JSONArray rows = new JSONArray(json);
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
-                String label = row.optString("label", "HD");
+                String label = row.optString("label", "Источник");
                 String link = row.optString("url", "");
                 if (!link.isEmpty()) {
                     qualityLabels.add(label);
@@ -814,6 +917,7 @@ public class DirectVideoActivity extends Activity {
             setResult(RESULT_OK, new android.content.Intent()
                     .putExtra("position", player.getCurrentPosition())
                     .putExtra("duration", player.getDuration())
+                    .putExtra("nextEpisode", nextRequested)
                     .putExtra("error", playbackError));
         }
     }

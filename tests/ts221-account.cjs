@@ -1,0 +1,13 @@
+const fs=require('fs'),assert=require('assert/strict');
+const src=fs.readFileSync(process.argv[2],'utf8').replace(/^import .*?;/m,"const projectUrl='https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud',publishableKey='fixture'").replaceAll('export ','');
+let saved, native,web; const key='tsuzuki.cloud.tatnet.session.v1'; const store={getItem:()=>saved,setItem:(k,v)=>saved=v,removeItem:()=>saved=null};
+const chan={postMessage:s=>{const p=JSON.parse(s);queueMicrotask(()=>chan.onmessage({data:JSON.stringify({id:p.id,...native(p)})}))}};
+const factory=()=>new Function('localStorage','globalThis','fetch',src+'; return {api,validSession,storedIdentity};')(store,{TsuzukiAccount:chan},(...a)=>web(...a));
+const data=(s,v)=>new Response(JSON.stringify(v),{status:s});const seed=(expired=false)=>saved=JSON.stringify({access_token:'test-A',refresh_token:'test-R',expires_at:Date.now()/1000+(expired?-1:600),login:'alpha'});
+(async()=>{let m=factory(); seed();native=()=>({status:400,text:'<html>gateway</html>'});web=async()=>data(200,{email:'alpha@accounts.tsuzuki.invalid'});assert.equal((await m.api('me')).login,'alpha');m=factory();assert.equal((await m.api('me')).login,'alpha');
+web=async()=>new Response('gateway',{status:400});await assert.rejects(m.api('me'));assert.equal(m.storedIdentity().login,'alpha');
+seed(true);web=async()=>data(400,{code:'transient'});await assert.rejects(m.validSession());assert.ok(saved);
+web=async()=>data(400,{error_code:'refresh_token_not_found'});assert.equal(await m.validSession(),null);assert.equal(saved,null);
+seed(true);let n=0;web=async()=>{n++;return data(200,{access_token:'next',refresh_token:'nextR',expires_in:500})};await Promise.all([m.validSession(),m.validSession()]);assert.equal(n,1);assert.equal(m.storedIdentity().login,'alpha');
+seed(true);let go;web=()=>new Promise(r=>go=r);let pending=m.validSession();saved=JSON.stringify({access_token:'B',refresh_token:'BR',expires_at:Date.now()/1000+600,login:'beta'});go(data(200,{access_token:'STALE',refresh_token:'STALER',expires_in:500}));assert.equal((await pending).login,'beta');assert.equal(m.storedIdentity().login,'beta');
+seed();native=p=>({status:p.token==='test-A'?401:200,text:p.token==='test-A'?'{}':'{"email":"alpha@accounts.tsuzuki.invalid"}'});web=async()=>data(200,{access_token:'fresh',refresh_token:'new',expires_in:600});assert.equal((await m.api('me')).login,'alpha');assert.equal(JSON.parse(saved).access_token,'fresh');console.log('PASS profile reopen, transient native/web 400, invalid refresh, refresh dedup, account switch, forced renewal')})().catch(e=>{console.error(e);process.exit(1)});

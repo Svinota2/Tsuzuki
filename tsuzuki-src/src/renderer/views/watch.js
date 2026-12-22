@@ -216,7 +216,6 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   let autoEpisode = null; // плоский номер Shikimori при переходе кликом по серии
-  let autoMapped = false; // удалось ли честно сопоставить номер с серией озвучки
 
   if (String(seasonParam) === 'auto' && epParam) {
     // Клик по серии на странице тайтла: плеер сам сопоставляет плоский номер
@@ -227,7 +226,6 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       const found = currentTr.episodes.find(e => tracked(e) === autoEpisode);
       if (found) {
         currentEp = found;
-        autoMapped = true;
       } else {
         // запасной вариант — серия с таким номером в любом сезоне
         currentEp = currentTr.episodes.find((e) => e.episode === autoEpisode) || null;
@@ -247,11 +245,6 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
 
   if (!currentEp) currentEp = currentTr.episodes[0];
 
-  // Отмечаем ту серию, которую реально нашли. Только при честном сопоставлении
-  // по плоскому номеру, иначе можно отметить не то.
-  if (autoEpisode && autoMapped && !store.isWatched(id, autoEpisode)) {
-    store.setEpisodeWatched(anime, autoEpisode, true);
-  }
 
   const movie = anime.kind === 'movie' || currentTr.episodes.length === 1 && anime.kind !== 'tv';
   let presenceStart = Date.now(); // ДОБАВЛЕНО В 1.6.3: сколько смотрим в Discord
@@ -787,7 +780,22 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const cloudSaved = store.getOnlineState(id);
     const startPosition = newestPosition(localSaved,cloudSaved,startKey,makeSourceKey(startTr))?.positionMs ?? 0;
 
+    const nextIndex = startTr.episodes.indexOf(startEp) + 1;
+    const candidate = startTr.episodes[nextIndex];
+    const canNext = !!(!movie && tracked(startEp) > 0 && candidate?.link && nextIndex > 0 &&
+      candidate.season === startEp.season && candidate.episode === startEp.episode + 1);
+    let cues = [];
+    if (window.api.episodeActions && !manual && !movie && Number(anime.malId) > 0 &&
+        startEp.cueTitleId === String(id) && lengths.size === 1 && startEp.season === 1 && startEp.episode > 0 &&
+        startEp.episode <= Number(anime.episodes || anime.episodesAired)) {
+      try {
+        const {fetchEpisodeCueCandidates} = await import('../api/episode-cues.js');
+        cues = await fetchEpisodeCueCandidates({malId:Number(anime.malId),episode:startEp.episode,verifiedMapping:true});
+      } catch { /* Optional metadata never blocks playback on failure. */ }
+    }
+    if (disposed || seq !== nativeRequest || startVersion !== requestVersion || startEp !== currentEp) return;
     const result = await window.api.openDirectVideo(quality.url, {
+      canNext, cues,
       trackProgress: true,
       positionMs: startPosition,
       title: label,
@@ -812,6 +820,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       });
       pendingSeekMs = position;
       drawResumeBar();
+    }
+    if (result.nextEpisode === true && !result.error && canNext && startTr.episodes[nextIndex] === candidate) {
+      go(1);
+      return;
     }
     if (result.error) handleKodikFailure(result.error, currentEp.link);
   }

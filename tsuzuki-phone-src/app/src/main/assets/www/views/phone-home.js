@@ -10,8 +10,8 @@ const arrow = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
 const link = (route, label) => `<a href="#/${route}">${label}${arrow}</a>`;
 const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${path}</svg>`;
 
-function artwork(url, className = '') {
-  return `<span class="ts-art ${className}">${url ? `<img src="${esc(url)}" alt="" decoding="async">` : ''}</span>`;
+function artwork(url, className = '', title = '', alternate = '') {
+  return `<span class="ts-art ${className}" data-monogram="${esc(Array.from(title || '◇').slice(0,2).join('').toUpperCase())}">${url ? `<img data-cover data-alt-cover="${esc(alternate)}" src="${esc(url)}" alt="" decoding="async">` : ''}</span>`;
 }
 
 function progress(item) {
@@ -26,7 +26,7 @@ function progress(item) {
 function watchingCard(item) {
   const href = `#/watch/${encodeURIComponent(item.id)}/${encodeURIComponent(item.tr || '')}/${item.season || 1}/${item.episode}`;
   return `<article class="ts-resume">
-    ${artwork(item.poster, 'ts-resume-art')}
+    ${artwork(item.poster, 'ts-resume-art', item.title)}
     <div class="ts-resume-content">
       <span class="ts-kicker">Сезон ${Number(item.season) || 1} · Серия ${Number(item.episode)}</span>
       <h3>${esc(item.title)}</h3>
@@ -98,7 +98,7 @@ export async function render(root) {
       const items = response.filter((a) => !isBlocked(a.id)).slice(0, 8);
       if (!page.isConnected) return;
       items.forEach(rememberAnime);
-      airingSlot.innerHTML = items.length ? `${response.snapshotAt ? '<p class="ts-airing-note">Сохранённая подборка</p>' : ''}<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+      airingSlot.innerHTML = items.length ? `${response.snapshotAt ? '<p class="ts-airing-note">Сохранённая подборка</p>' : ''}<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.previewUrl || a.poster?.mainUrl || '', '', titleOf(a), a.poster?.mainUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
     } catch {
       if (page.isConnected) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
     }

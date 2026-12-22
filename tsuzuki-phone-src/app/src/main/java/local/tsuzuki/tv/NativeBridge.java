@@ -424,6 +424,11 @@ public class NativeBridge {
 
     @JavascriptInterface
     public void openTrackedVideo(String id, String url, String title, String qualities, long positionMs) {
+        openTrackedEpisode(id, url, title, qualities, positionMs, false, "[]");
+    }
+
+    @JavascriptInterface
+    public void openTrackedEpisode(String id, String url, String title, String qualities, long positionMs, boolean canNext, String cues) {
         if (url == null || !url.startsWith("https://")) { fail(id, "Неверный адрес видео"); return; }
         main.post(() -> {
             if (pendingId.containsKey(REQ_TRACKED_VIDEO)) { fail(id, "Плеер уже открыт"); return; }
@@ -431,7 +436,8 @@ public class NativeBridge {
             try {
                 Intent intent = new Intent(activity, DirectVideoActivity.class);
                 intent.putExtra("url", url).putExtra("title", title).putExtra("qualities", qualities)
-                      .putExtra("position", Math.max(0L, positionMs));
+                      .putExtra("position", Math.max(0L, positionMs)).putExtra("canNext", canNext)
+                      .putExtra("cues", cues != null && cues.length() <= 8192 ? cues : "[]");
                 activity.startActivityForResult(intent, REQ_TRACKED_VIDEO);
             } catch (RuntimeException error) {
                 pendingId.remove(REQ_TRACKED_VIDEO);
@@ -448,7 +454,7 @@ public class NativeBridge {
             long position = data.getLongExtra("position", 0);
             long duration = data.getLongExtra("duration", 0);
             ok(id, "{\"positionMs\":" + position + ",\"durationMs\":" + duration +
-                    ",\"error\":" + data.getBooleanExtra("error", false) + "}");
+                    ",\"nextEpisode\":" + data.getBooleanExtra("nextEpisode", false) + ",\"error\":" + data.getBooleanExtra("error", false) + "}");
             return;
         }
         Uri uri = (result == Activity.RESULT_OK && data != null) ? data.getData() : null;
