@@ -11,7 +11,7 @@
 import { cachedCatalog, regularCatalogKey, saveCatalog, MAX_AGE } from '../api/catalog-recovery.js';
 import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
-import { searchAnimes, getGenres } from '../api/shikimori.js';
+import { searchAnimes, getGenres, retryCatalogConnection, catalogConnectionText } from '../api/shikimori.js';
 import { cardHtml } from '../components/card.js';
 import { esc, debounce } from '../utils.js';
 import { getPrefs } from '../store.js';
@@ -141,9 +141,9 @@ export async function render(root) {
 
   let bundledAt = 0;
   function drawBelow() {
-    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
+    root.querySelector('#catalog-offline').innerHTML = state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">${esc(catalogConnectionText())} Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
-    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error.message || state.error)}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
+    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(catalogConnectionText(state.error))}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
     else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>${bundledAt ? 'В локальном каталоге ничего не нашлось.' : 'Ничего не нашлось'}</div>`;
     else if (state.done) below.innerHTML = '';
     else below.innerHTML = `<div class="load-more"><button class="btn" id="more">Показать ещё</button></div>`;
@@ -297,7 +297,7 @@ export async function render(root) {
   }
   page.addEventListener('click', (e) => {
     if (e.target.closest('#more')) return load(false);
-    if (e.target.closest('#refresh-catalog')) return load(true);
+    if (e.target.closest('#refresh-catalog')) { if (!state.loading) { retryCatalogConnection(); return load(true); } return; }
     if (e.target.closest('#retry-catalog')) {
       state.focusSearchAfterLoad = true;
       return load(false);

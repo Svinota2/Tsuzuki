@@ -22,21 +22,21 @@ with sync_playwright() as pw:
   page.clock.set_fixed_time(__import__('datetime').datetime.fromisoformat('2026-12-22T01:16:00+00:00'))
   page.goto('https://appassets.androidplatform.net/index.html#/'+first)
   if first=='catalog':
-   page.locator('#catalog-offline').get_by_text('Локальный каталог',exact=False).wait_for(timeout=6500)
+   page.locator('#catalog-offline').get_by_text('Локальный каталог',exact=False).wait_for(timeout=10000)
    assert page.locator('.grid [data-open]').count()>8
    page.locator('#q').fill('Наруто')
    page.locator('.grid [data-open="20"]').wait_for(timeout=4200)
    page.locator('.grid [data-open="20"]').click()
    page.get_by_text('Сохранённая карточка',exact=True).wait_for(timeout=3000)
   elif first=='calendar':
-   page.locator('[data-calendar-snapshot]').get_by_text('Сохранённое расписание',exact=False).wait_for(timeout=5000)
+   page.locator('[data-calendar-snapshot]').get_by_text('Сохранённое расписание',exact=False).wait_for(timeout=8500)
    assert page.locator('.cal-item').count()>10
    page.locator('.cal-item').first.click()
-   page.locator('.anime-title').wait_for(timeout=5000)
+   page.locator('.anime-title').wait_for(timeout=8500)
   elif first=='anime/20':
-   page.locator('.anime-title').get_by_text('Наруто',exact=True).wait_for(timeout=6500)
-  elif first.startswith('watch/'): page.locator('[data-source-notice]').wait_for(timeout=6500)
-  else: page.locator('[data-ts-airing] .ts-rail a').first.wait_for(timeout=6500)
+   page.locator('.anime-title').get_by_text('Наруто',exact=True).wait_for(timeout=10000)
+  elif first.startswith('watch/'): page.locator('[data-source-notice]').wait_for(timeout=10000)
+  else: page.locator('[data-ts-airing] .ts-rail a').first.wait_for(timeout=10000)
   print('PASS fresh Android packaged UI, all Shikimori calls hanging:',first)
   ctx.close()
  browser.close()

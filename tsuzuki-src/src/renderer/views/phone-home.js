@@ -1,7 +1,7 @@
 import { CONFIG } from '../config.js';
 import { isBlocked } from '../api/blocklist.js';
 import { getNews } from '../api/notifications.js';
-import { searchAnimes } from '../api/shikimori.js';
+import { searchAnimes, getLocalCatalog } from '../api/shikimori.js';
 import { titleOf, esc } from '../utils.js';
 import { listEntries, getContinueWatching, hideContinue, onChange } from '../store.js';
 import { rememberAnime } from './anime.js';
@@ -10,8 +10,8 @@ const arrow = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
 const link = (route, label) => `<a href="#/${route}">${label}${arrow}</a>`;
 const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${path}</svg>`;
 
-function artwork(url, className = '') {
-  return `<span class="ts-art ${className}">${url ? `<img src="${esc(url)}" alt="" decoding="async">` : ''}</span>`;
+function artwork(url, className = '', title = '', alternate = '', lazy = true) {
+  return `<span class="ts-art ${className}" data-monogram="${esc(Array.from(title || '◇').slice(0,2).join('').toUpperCase())}">${url ? `<img data-cover data-alt-cover="${esc(alternate)}" src="${esc(url)}" alt="" decoding="async"${lazy ? ' loading="lazy"' : ' fetchpriority="high"'}>` : ''}</span>`;
 }
 
 function progress(item) {
@@ -26,7 +26,7 @@ function progress(item) {
 function watchingCard(item) {
   const href = `#/watch/${encodeURIComponent(item.id)}/${encodeURIComponent(item.tr || '')}/${item.season || 1}/${item.episode}`;
   return `<article class="ts-resume">
-    ${artwork(item.poster, 'ts-resume-art')}
+    ${artwork(item.poster, 'ts-resume-art', item.title, '', false)}
     <div class="ts-resume-content">
       <span class="ts-kicker">Сезон ${Number(item.season) || 1} · Серия ${Number(item.episode)}</span>
       <h3>${esc(item.title)}</h3>
@@ -91,17 +91,29 @@ export async function render(root) {
     </section>` : '';
     lastNews = replaceIfChanged(newsSlot, newsHtml, lastNews);
   }
+  let airingBusy = false, airingTouched = false;
+  airingSlot.addEventListener('pointerdown', () => { airingTouched = true; }, { passive: true });
+  airingSlot.addEventListener('scroll', () => { airingTouched = true; }, { passive: true, capture: true });
+  function showAiring(response, local) {
+    const items = response.filter(a=>!isBlocked(a.id)).slice(0,8);
+    if (!page.isConnected || !items.length) return false;
+    items.forEach(rememberAnime);
+    airingSlot.innerHTML = `${local ? '<p class="ts-airing-note">Сохранённая подборка <button type="button" data-ts-retry>Обновить</button></p>' : ''}<div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.previewUrl || a.poster?.mainUrl || '', '', titleOf(a), a.poster?.mainUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>`;
+    return true;
+  }
   async function loadAiring() {
-    airingSlot.textContent = 'Загружаем тайтлы…';
+    if (airingBusy) return;
+    airingBusy = true; airingTouched = false;
+    const query={status:'ongoing',order:'popularity'};
+    if (!airingSlot.querySelector('.ts-rail')) showAiring(getLocalCatalog(query), true);
     try {
-      const response = await searchAnimes({ status: 'ongoing', order: 'popularity' });
-      const items = response.filter((a) => !isBlocked(a.id)).slice(0, 8);
-      if (!page.isConnected) return;
-      items.forEach(rememberAnime);
-      airingSlot.innerHTML = items.length ? `${response.snapshotAt ? '<p class="ts-airing-note">Сохранённая подборка</p>' : ''}<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+      const response = await searchAnimes(query);
+      if (!page.isConnected || airingTouched) return;
+      if (!showAiring(response, !!response.snapshotAt) && !airingSlot.querySelector('.ts-rail'))
+        airingSlot.innerHTML = '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
     } catch {
-      if (page.isConnected) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
-    }
+      if (page.isConnected && !airingSlot.querySelector('.ts-rail')) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
+    } finally { airingBusy=false; }
   }
   page.addEventListener('click', (event) => {
     const hide = event.target.closest('[data-ts-hide]');
@@ -111,17 +123,17 @@ export async function render(root) {
   const unsubscribe = onChange(drawLocal);
   window.addEventListener('tsuzuki:news', drawLocal);
   drawLocal();
-  loadAiring();
+  const airingRefresh=loadAiring();
   const extra = page.querySelector('[data-extra]');
   const picks = listEntries('planned').filter(a=>a.id>0 && !isBlocked(a.id)).slice(0,10);
   function shelf(items, heading) {
     if (!page.isConnected || !items.length) return;
     extra.hidden = false;
     if (!continueSlot.children.length) continueSlot.after(extra);
-    extra.innerHTML = `<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.mainUrl||a.poster?.previewUrl)}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
+    extra.innerHTML = `<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.previewUrl||a.poster?.mainUrl, '', a.title||titleOf(a), typeof a.poster==='string'?'':a.poster?.mainUrl||'')}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
   }
   if(picks.length) shelf(picks,'Из твоих планов');
-  else searchAnimes({order:'top',status:'released'}).then(items=>shelf(items.filter(a=>!isBlocked(a.id)).slice(0,10),'Высокие оценки')).catch(()=>{});
+  else { const q={order:'top',status:'released'}; const local=getLocalCatalog(q).filter(a=>!isBlocked(a.id)).slice(0,10); let touched=false; extra.addEventListener('pointerdown',()=>{touched=true},{passive:true}); extra.addEventListener('scroll',()=>{touched=true},{passive:true,capture:true}); shelf(local,'Высокие оценки · сохранённые'); airingRefresh.then(()=>page.isConnected && !touched?searchAnimes(q):[]).then(items=>{if(!touched)shelf(items.filter(a=>!isBlocked(a.id)).slice(0,10),items.snapshotAt?'Высокие оценки · сохранённые':'Высокие оценки')}).catch(()=>{}); }
   return () => { unsubscribe(); window.removeEventListener('tsuzuki:news', drawLocal); };
 }
 

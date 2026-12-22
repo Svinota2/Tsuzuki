@@ -12,7 +12,7 @@ import { isBlocked } from '../api/blocklist.js';
 import { officialSearchHtml, openOfficialSearch } from '../components/source-notice.js';
 import { titleExtras, sourceHtml } from '../components/title-extras.js';
 import { CONFIG } from '../config.js';
-import { getAnime, getFranchise, votesOf } from '../api/shikimori.js';
+import { getAnime, getFranchise, getLocalFranchise, clearFranchiseCache, retryCatalogConnection, votesOf } from '../api/shikimori.js';
 import { shortNumber } from '../components/card.js';
 import * as store from '../store.js';
 import {
@@ -38,8 +38,8 @@ export async function render(root, [id]) {
   let extra = '';
   let files = [];            // видео в привязанной папке
   let fileByEp = new Map();  // номер серии → индекс файла
-  let seasons = [];          // все сезоны этой франшизы (Shikimori)
-  let seasonOffset = 0, seasonIdle = 0, seasonTouch = false, drawQueued = false;
+  let seasons = manual ? [] : getLocalFranchise(anime?.franchise,id);          // все сезоны этой франшизы (Shikimori)
+  let seasonOffset = 0, seasonIdle = 0, seasonTouch = false, drawQueued = false, seasonsBusy = false;
   let showExtras = false;    // показывать ли OVA, спешлы и рекапы в «Сезонах»
   const touchLayout = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 760;
   let disposed = false;      // страницу уже закрыли — отложенные ответы игнорируем
@@ -63,6 +63,7 @@ export async function render(root, [id]) {
       toast('Не удалось загрузить подробности: ' + err.message, 'error');
     }
   }
+  if (!manual) seasons=getLocalFranchise(anime.franchise,id);
   await scanFolder();
   draw();
 
@@ -75,15 +76,16 @@ export async function render(root, [id]) {
   }
 
   // Сезоны франшизы подгружаем отдельно — страница уже на экране
-  if (anime.franchise) {
-    getFranchise(anime.franchise)
-      .then((list) => {
-        if (disposed) return; // ушли на другой тайтл/раздел — не перерисовываем
-        seasons = list;
-        if (root.querySelector('.anime-page')) draw();
-      })
-      .catch(() => {});
+  function refreshParts(force=false) {
+    if (manual || seasonsBusy || disposed) return;
+    if (force) { clearFranchiseCache(); retryCatalogConnection(); }
+    seasonsBusy=true; if (root.querySelector('.anime-page')) draw();
+    getFranchise(anime.franchise,id)
+      .then(list=>{if(!disposed)seasons=list;})
+      .catch(()=>{})
+      .finally(()=>{seasonsBusy=false;if(!disposed && root.querySelector('.anime-page'))draw();});
   }
+  if (!manual) refreshParts();
 
   async function scanFolder() {
     const folder = store.getEntry(id)?.folder;
@@ -242,7 +244,7 @@ export async function render(root, [id]) {
     return `
       <h2>Серии <span class="muted">${touchLayout ? 'тап — смотреть, долгое нажатие — отметить до этой' : `клик — смотреть, Alt+клик — отметить/снять, правый клик — отметить все до этой${fileByEp.size ? ', двойной клик — свой файл' : ''}`}</span></h2>
       ${isUnreleased() ? '<p class="muted" style="margin:-4px 0 12px">Тайтл ещё не вышел — серии появятся после премьеры.</p>' : ''}
-      ${touchLayout && aired > 0 ? `<div class="bulk-episodes"><label>Серия <input class="input" type="number" inputmode="numeric" min="1" max="${aired}" value="1" style="width:6em"></label> <button type="button" class="btn btn-sm" data-bulk>Отметить просмотренным до этой серии</button></div>` : ''}
+      ${touchLayout && aired > 0 ? `<div class="bulk-episodes"><label>Серия <input class="input" type="number" inputmode="numeric" min="1" max="${aired}" value="1" style="width:6em"></label> <button type="button" class="btn btn-sm" data-bulk>Отметить до этой серии</button></div>` : ''}
       <div class="episodes">${buttons}</div>
       <div class="legend">
         <span><span class="dot" style="background:var(--accent)"></span> просмотрена</span>
@@ -294,15 +296,16 @@ export async function render(root, [id]) {
   // Все сезоны франшизы по порядку выхода; точка — твой статус
   function seasonsHtml() {
     const visibleSeasons = seasons.filter(a=>!isBlocked(a.id));
-    if (visibleSeasons.length < 2) return '';
+    if (visibleSeasons.length < 2 && !(seasons.partial && anime.franchise)) return '';
     // Основное — сериалы, фильмы и ONA; остальное (OVA, спешлы, рекапы) по кнопке
     const MAIN = ['tv', 'movie', 'ona'];
     const main = visibleSeasons.filter((a) => MAIN.includes(a.kind) || String(a.id) === String(id));
     const extras = visibleSeasons.length - main.length;
     const list = showExtras ? visibleSeasons : main;
-    if (list.length < 2 && !extras) return '';
+    if (list.length < 2 && !extras && !(seasons.partial && anime.franchise)) return '';
     return `<div class="season-head">
-      <h2>Сезоны и части <span class="muted">по порядку выхода</span></h2>
+      <h2>Сезоны и части <span class="muted">${seasons.partial ? 'неполный список' : 'по порядку выхода'}</span></h2>
+      ${seasons.partial ? `<button type="button" class="parts-refresh" aria-label="Обновить список частей" data-act="retry-parts"${seasonsBusy ? ' disabled' : ''}>${seasonsBusy ? 'Загрузка…' : 'Обновить'}</button>` : ''}
       ${extras ? `<div class="season-filter" role="group" aria-label="Что показывать">
         <button type="button" class="season-filter-btn ${showExtras ? '' : 'on'}" data-extras="0">Только основное</button>
         <button type="button" class="season-filter-btn ${showExtras ? 'on' : ''}" data-extras="1">Со спешлами (${extras})</button>
@@ -314,13 +317,13 @@ export async function render(root, [id]) {
           const st = e?.status ? CONFIG.STATUSES.find((x) => x.id === e.status) : null;
           const current = String(a.id) === String(id);
           return `
-            <div class="season ${current ? 'current' : ''}" data-goto="${a.id}" title="${esc(titleOf(a))}">
+            <a href="#/anime/${encodeURIComponent(a.id)}" class="season ${current ? 'current' : ''}" data-goto="${a.id}" title="${esc(titleOf(a))}">
               ${a.poster?.mainUrl ? `<img src="${esc(a.poster.mainUrl)}" loading="lazy" alt="">` : '<div class="season-ph"></div>'}
               <div class="season-num">${i + 1}</div>
               ${st ? `<span class="card-badge" style="background:${st.color}" title="${esc(st.label)}"></span>` : ''}
               <div class="season-title">${esc(titleOf(a))}</div>
               <div class="season-meta">${esc([kindLabel(a.kind), a.airedOn?.year, a.episodes ? a.episodes + ' эп.' : ''].filter(Boolean).join(' · '))}</div>
-            </div>`;
+            </a>`;
         }).join('')}
       </div>`;
   }
@@ -721,6 +724,7 @@ export async function render(root, [id]) {
       if (d.goto) location.hash = `#/anime/${d.goto}`;
 
       switch (d.act) {
+        case 'retry-parts': refreshParts(true); break;
         case 'back':
           if (e.cancelable) e.preventDefault();
           if (history.length > 1) history.back();

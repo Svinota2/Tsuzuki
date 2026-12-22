@@ -37,7 +37,7 @@ function cards(rows) {
     rating: String(x.rating || '').slice(0,15), score: Number(x.score) || 0,
     episodes: Number(x.episodes) || 0, episodesAired: Number(x.episodesAired) || 0,
     franchise: String(x.franchise || '').slice(0,100), airedOn: {year: Number(x.airedOn?.year) || 0},
-    poster: { mainUrl: /^https:\/\//.test(x.poster?.mainUrl) ? String(x.poster.mainUrl).slice(0,1000) : '' },
+    poster: { mainUrl: /^https:\/\//.test(x.poster?.mainUrl) ? String(x.poster.mainUrl).slice(0,1000) : '', previewUrl: /^https:\/\//.test(x.poster?.previewUrl) ? String(x.poster.previewUrl).slice(0,1000) : '' },
     scoresStats: [{count: (Array.isArray(x.scoresStats) ? x.scoresStats : []).reduce((n,s) => n + (Number(s?.count)||0),0)}]
   }));
 }

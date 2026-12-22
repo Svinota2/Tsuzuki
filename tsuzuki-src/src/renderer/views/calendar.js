@@ -133,7 +133,7 @@ export async function render(root) {
             return `<button class="cal-item" data-open="${esc(item.id)}">
               <span class="cal-time">${esc(timeOf(item.at))}</span>
               ${item.poster
-                ? `<img class="cal-poster" src="${esc(item.poster)}" loading="lazy" alt="">`
+                ? `<img class="cal-poster" data-cover src="${esc(item.poster)}" loading="lazy" alt="">`
                 : '<span class="cal-poster"></span>'}
               <span class="cal-info">
                 <span class="cal-title">${esc(item.title)}</span>
