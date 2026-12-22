@@ -46,13 +46,16 @@ public class MainActivity extends Activity {
 
         web = new WebView(this);
         web.setBackgroundColor(0xFF0F1115);
-        setContentView(web);
+        android.widget.FrameLayout surface = new android.widget.FrameLayout(this);
+        surface.setBackgroundColor(0xFF000000);
+        surface.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        setContentView(surface);
+        PhoneSystemUi.attach(this, surface, false);
         // Default priority lets the IME consume Back before the activity.
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
-        hideSystemBars();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -209,15 +212,7 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemBars();
+        if (hasFocus) PhoneSystemUi.reveal(this, false);
     }
 
-    @SuppressWarnings("deprecation")
-    private void hideSystemBars() {
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-    }
 }

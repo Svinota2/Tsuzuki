@@ -24,7 +24,13 @@ export async function roomRequest(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(10000),
   });
-  const reply = await result.json();
+  let reply;
+  try { reply = await result.json(); }
+  catch {
+    const error = new Error('Сервер комнат вернул неожиданный ответ.');
+    error.code = 'room_transport';
+    throw error;
+  }
   if (!result.ok || reply?.ok === false) {
     const error = new Error(errors[reply?.error] ?? (result.status === 429
       ? 'Слишком много запросов. Попробуй позже.'

@@ -616,3 +616,46 @@
 }
 
 .watch-chooser .wc-sheet { max-height: min(80dvh, calc(100dvh - var(--safe-top, 24px) - 8px)); overscroll-behavior: contain; }
+
+/* The app bar is a real row, never an overlapping layer. Android owns the
+   gesture inset outside the WebView; browser previews use env() instead. */
+.app { height: 100%; width: 100%; }
+.app > .content { order: 0; min-width: 0; min-height: 0; }
+.app > .sidebar {
+  position: relative; inset: auto; order: 1; width: 100%; flex: 0 0 auto;
+  border-right: 0; border-top: 1px solid var(--line);
+  padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
+  box-shadow: none; overflow: clip; backdrop-filter: none;
+}
+html.ts-android-insets .app > .sidebar { padding-bottom: 5px; }
+.ts-phone-v2 .sidebar > .nav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+.ts-phone-v2 .sidebar .nav a { min-height: 48px; gap: 3px; align-self: stretch; margin: 0; }
+.ts-phone-v2 .sidebar .nav a.active .nav-ico { transform: none; }
+.seasons { touch-action: auto; overscroll-behavior-x: contain; scroll-snap-type: none; -webkit-overflow-scrolling: touch; }
+.seasons > .season { scroll-snap-align: none; }
+.player-page.watch-page.ts-player { padding: 10px 12px 20px; }
+.ts-player.watch-page .player-main { width: 100%; }
+.ts-player.watch-page .player-top { display: grid; grid-template-columns: 44px minmax(0,1fr) max-content; gap: 8px; align-items: center; padding: 0 0 10px; }
+.ts-player.watch-page .ts-player-back { font-size: 0; padding: 0; width: 44px; justify-content: center; }
+.ts-player.watch-page .ts-player-back::after { content: '←'; font-size: 20px; }
+.ts-player.watch-page .ts-player-title > span { font-size: 9px; }
+.ts-player.watch-page .ts-player-title h1 { font-size: 15px; line-height: 1.15; overflow-wrap: anywhere; }
+.ts-player.watch-page .ts-player-source { padding: 0 9px; font-size: 11px; }
+.ts-player.watch-page .online-player { border-radius: 17px; }
+.ts-player.watch-page .ts-native-stage { background: radial-gradient(ellipse at 50% 95%, #392752, #100e16 72%); gap: 7px; }
+.ts-player.watch-page .ts-native-play { min-height: 49px; padding: 0 17px; border-radius: 16px; }
+.ts-native-sub { color: #d3c7e2; font-size: 12px; }
+.ts-player.watch-page :is(.ts-playback-caption,.gesture-hint) { margin: 0; padding: 8px 0; }
+.ts-player.watch-page .player-bar { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
+.ts-player.watch-page .player-bar .btn { width: 100%; min-height: 44px; min-width: 0; }
+.ts-player.watch-page .player-bar #mark { min-height: 44px; order: 5; grid-column: 1 / -1; }
+.ts-player.watch-page [data-native-fallback] { width: 100%; min-height: 44px; margin-top: 7px; }
+
+.ts-phone-v2 .content > .page { padding-bottom: 26px; }
+.watch-beta .wb-feedback { display: grid; align-content: start; justify-items: start; gap: 8px;
+  padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.watch-beta .wb-feedback [data-retry-account] { white-space: normal; }
+.watch-beta .party-intro { min-width: 0; overflow-wrap: anywhere; }
+
+.ts-phone-v2 .ts-player.watch-page .ts-player-title { order: 0; }
+.app > .content.watch-beta { max-width: none; width: 100%; margin: 0; padding: 14px 12px 20px; }

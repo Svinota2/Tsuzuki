@@ -21,6 +21,19 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.ImageButton;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
@@ -57,15 +70,16 @@ public class DirectVideoActivity extends Activity {
     private FrameLayout overlay;
     private LinearLayout bottomPanel;
     private TextView topTitle;
-    private TextView playButton;
+    private ImageButton playButton;
+    private static final int ACCENT = 0xFFD9C4FF, INK = 0xFF211637, LIGHT = 0xFFF9F5FF;
     private TextView skipOpening;
     private TextView speedButton;
     private TextView qualityButton;
-    private TextView windowButton;
+    private ImageButton windowButton;
     private boolean enteringWindow;
     private boolean stopped;
     private TextView downloadButton;
-    private TextView timeLabel;
+    private TextView timeLabel, durationLabel;
     private SeekBar seekBar;
 
     private final List<String> qualityLabels = new ArrayList<>();
@@ -88,7 +102,7 @@ public class DirectVideoActivity extends Activity {
         }
     };
     private final Runnable hideOverlayTask = () -> {
-        if (player != null && player.isPlaying()) setOverlayVisible(false);
+        if (player != null && player.isPlaying() && !touchExploration()) setOverlayVisible(false);
     };
 
     // Only the video surface receives gestures. SeekBar and overlay buttons
@@ -152,9 +166,7 @@ public class DirectVideoActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        PlaybackOrientation.restore(this, state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        hideSystemBars();
 
         String url = getIntent().getStringExtra("url");
         if (url == null || !"https".equalsIgnoreCase(Uri.parse(url).getScheme())) {
@@ -176,6 +188,7 @@ public class DirectVideoActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         setContentView(root);
+        PhoneSystemUi.attach(this, root, true);
 
         // Видео без стандартных элементов управления — оверлей свой.
         playerView = new PlayerView(this);
@@ -235,61 +248,68 @@ public class DirectVideoActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(10), dp(14), dp(10));
-        top.setBackgroundColor(0x99000000);
+        top.setPadding(dp(12), dp(8), dp(12), dp(22));
+        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xE0100B17,0x90100B17,0x00100B17}));
+        top.addView(iconButton(3,"Закрыть плеер",48,false,v -> finish()));
         topTitle = new TextView(this);
         topTitle.setText(title == null ? "" : title);
-        topTitle.setTextColor(0xFFFFFFFF);
-        topTitle.setTextSize(15);
+        topTitle.setTextColor(LIGHT);
+        topTitle.setTextSize(16);
+        topTitle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        topTitle.setPadding(dp(9),0,dp(9),0);
         topTitle.setMaxLines(1);
         topTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         top.addView(topTitle, titleParams);
-        windowButton = makeButton("В окне", -1, v -> openVideoWindow());
-        windowButton.setMinHeight(dp(48));
-        windowButton.setMinWidth(dp(48));
-        windowButton.setContentDescription("Смотреть в окне поверх других приложений");
+        windowButton = iconButton(6,"Картинка в картинке",48,false,v -> openVideoWindow());
         top.addView(windowButton);
         updateWindowButton();
-        TextView rotate = makeButton("↻", dp(48), v -> PlaybackOrientation.choose(this));
-        rotate.setContentDescription("Ориентация экрана");
-        rotate.setMinHeight(dp(48));
-        top.addView(rotate);
-        top.addView(makeButton("✕", dp(42), v -> finish()));
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         topParams.gravity = Gravity.TOP;
         overlay.addView(top, topParams);
 
-        // Центральная кнопка play/pause
-        playButton = makeButton("⏸", dp(66), v -> togglePlay());
-        playButton.setTextSize(26);
-        FrameLayout.LayoutParams playParams = new FrameLayout.LayoutParams(dp(72), dp(72));
-        playParams.gravity = Gravity.CENTER;
-        overlay.addView(playButton, playParams);
+        // A balanced control group keeps the scrubber and video unobstructed.
+        LinearLayout transport = new LinearLayout(this);
+        transport.setGravity(Gravity.CENTER);
+        transport.addView(iconButton(4,"Назад на 10 секунд",48,false,v -> seekBy(-10_000)));
+        playButton = iconButton(1,"Пауза",68,true,v -> togglePlay());
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(dp(68),dp(68));
+        middle.setMargins(dp(15),0,dp(15),0);
+        transport.addView(playButton,middle);
+        transport.addView(iconButton(5,"Вперёд на 10 секунд",48,false,v -> seekBy(10_000)));
+        FrameLayout.LayoutParams transportPosition = new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER);
+        overlay.addView(transport,transportPosition);
 
-        // Нижняя панель: перемотка, тайминги, кнопки
         bottomPanel = new LinearLayout(this);
         bottomPanel.setOrientation(LinearLayout.VERTICAL);
-        bottomPanel.setPadding(dp(14), dp(10), dp(14), dp(14));
-        bottomPanel.setBackgroundColor(0x99000000);
+        bottomPanel.setPadding(dp(16),dp(18),dp(16),dp(7));
+        bottomPanel.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0xED100B17,0xA0100B17,0x00100B17}));
 
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.HORIZONTAL);
-        timeLabel = new TextView(this);
-        timeLabel.setTextColor(0xFFE9ECF2);
-        timeLabel.setTextSize(13);
-        labels.addView(timeLabel);
+        timeLabel = clockLabel(LIGHT);
+        durationLabel = clockLabel(0xFFD4C8E1);
+        labels.addView(timeLabel,new LinearLayout.LayoutParams(0,-2,1));
+        labels.addView(durationLabel,new LinearLayout.LayoutParams(-2,-2));
         bottomPanel.addView(labels);
 
         seekBar = new SeekBar(this);
         seekBar.setMax(1000);
+        seekBar.setContentDescription("Позиция воспроизведения");
+        seekBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x55FFFFFF));
+        seekBar.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        seekBar.setPadding(dp(5),0,dp(5),0);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser && player != null) {
-                    long duration = player.getDuration();
-                    if (duration > 0) player.seekTo(duration * progress / 1000);
+                if (fromUser && canSeekVod()) {
+                    long target = player.getDuration() * progress / 1000;
+                    if (dragging) timeLabel.setText(format(target / 1000));
+                    else player.seekTo(target); // keyboard / TalkBack adjustment
                 }
             }
 
@@ -301,28 +321,29 @@ public class DirectVideoActivity extends Activity {
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
+                if (dragging && canSeekVod()) player.seekTo(player.getDuration() * bar.getProgress() / 1000);
                 dragging = false;
                 scheduleHide();
             }
         });
-        bottomPanel.addView(seekBar);
+        bottomPanel.addView(seekBar,new LinearLayout.LayoutParams(-1,dp(38)));
 
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
 
-        controls.addView(makeButton("⏪ 10", -1, v -> seekBy(-10_000)));
-        controls.addView(makeButton("10 ⏩", -1, v -> seekBy(10_000)));
-        skipOpening = makeButton("Опенинг", -1, v -> skipOpening());
+        skipOpening = makeButton("Пропустить опенинг", -1, v -> skipOpening());
         skipOpening.setVisibility(View.GONE);
         controls.addView(skipOpening);
-        speedButton = makeButton("1×", -1, v -> cycleSpeed());
+        speedButton = makeButton("1×", -1, v -> chooseSpeed());
+        speedButton.setContentDescription("Скорость воспроизведения");
         controls.addView(speedButton);
-        qualityButton = makeButton(qualityLabels.get(qualityIndex), -1, v -> cycleQuality());
+        qualityButton = makeButton(qualityLabels.get(qualityIndex), -1, v -> chooseQuality());
         qualityButton.setVisibility(qualityUrls.size() > 1 ? View.VISIBLE : View.GONE);
+        qualityButton.setContentDescription("Качество видео");
         controls.addView(qualityButton);
         // ДОБАВЛЕНО В 1.9.0: скачивание текущей серии в MPEG-TS
-        downloadButton = makeButton("⤓", -1, v -> downloadCurrent());
+        downloadButton = makeButton("Скачать", -1, v -> downloadCurrent());
         downloadButton.setContentDescription("Скачать серию");
         controls.addView(downloadButton);
         android.widget.HorizontalScrollView actions = new android.widget.HorizontalScrollView(this);
@@ -386,6 +407,7 @@ public class DirectVideoActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean inWindow, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(inWindow, config);
         enteringWindow = false;
+        androidx.core.view.ViewCompat.requestApplyInsets(getWindow().getDecorView());
         if (overlay == null) return;
         if (inWindow) {
             handler.removeCallbacks(singleTap);
@@ -427,14 +449,20 @@ public class DirectVideoActivity extends Activity {
         }
     }
 
+    private boolean touchExploration() {
+        android.view.accessibility.AccessibilityManager service =
+                (android.view.accessibility.AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        return service != null && service.isTouchExplorationEnabled();
+    }
+
     private void scheduleHide() {
         handler.removeCallbacks(hideOverlayTask);
-        if (!windowUiHidden() && player != null && player.isPlaying()) handler.postDelayed(hideOverlayTask, HIDE_DELAY_MS);
+        if (!windowUiHidden() && player != null && player.isPlaying() && !touchExploration()) handler.postDelayed(hideOverlayTask, HIDE_DELAY_MS);
     }
 
     private void updatePlayButton() {
         boolean playing = player != null && player.isPlaying();
-        playButton.setText(playing ? "⏸" : "▶");
+        playButton.setImageDrawable(new PlayerGlyph(playing ? 1 : 0, INK));
         playButton.setContentDescription(playing ? "Пауза" : "Воспроизвести");
     }
 
@@ -442,10 +470,12 @@ public class DirectVideoActivity extends Activity {
         if (player == null) return;
         long position = Math.max(0, player.getCurrentPosition());
         long duration = player.getDuration();
-        if (duration > 0 && !dragging) {
-            seekBar.setProgress((int) Math.min(1000, position * 1000 / duration));
+        seekBar.setEnabled(canSeekVod());
+        if (!dragging) {
+            if (duration > 0) seekBar.setProgress((int) Math.min(1000, position * 1000 / duration));
+            timeLabel.setText(format(position / 1000));
         }
-        timeLabel.setText(format(position / 1000) + "  ·  " + (duration > 0 ? format(duration / 1000) : "--:--"));
+        durationLabel.setText(duration > 0 ? format(duration / 1000) : "−−:−−");
         updateSkipButton(position / 1000, duration / 1000);
     }
 
@@ -502,12 +532,12 @@ public class DirectVideoActivity extends Activity {
                 final long totalBytes = bytes;
                 MediaScannerConnection.scanFile(this, new String[]{out.getAbsolutePath()}, new String[]{"video/mp2t"}, null);
                 runOnUiThread(() -> {
-                    downloadButton.setText("⤓");
+                    downloadButton.setText("Скачать");
                     Toast.makeText(this, "Скачано: " + out.getAbsolutePath() + " (" + Math.round(totalBytes / 1048576) + " МБ)", Toast.LENGTH_LONG).show();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
-                    downloadButton.setText("⤓");
+                    downloadButton.setText("Скачать");
                     Toast.makeText(this, "Не удалось скачать: " + error.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
@@ -600,33 +630,41 @@ public class DirectVideoActivity extends Activity {
         showOverlayTemporarily();
     }
 
-    private void cycleSpeed() {
+    private void chooseSpeed() {
         if (player == null) return;
-        float speed = player.getPlaybackParameters().speed;
-        float next;
-        if (speed < 0.9f) next = 1f;
-        else if (speed < 1.1f) next = 1.25f;
-        else if (speed < 1.3f) next = 1.5f;
-        else if (speed < 1.6f) next = 2f;
-        else next = 0.75f;
-        player.setPlaybackSpeed(next);
-        speedButton.setText(next == Math.round(next) ? ((int) next) + "×" : next + "×");
-        showOverlayTemporarily();
+        final float[] values={0.75f,1f,1.25f,1.5f,2f};
+        final String[] names={"0,75×","1×","1,25×","1,5×","2×"};
+        int selected=1;
+        for(int i=0;i<values.length;i++) if (values[i]==player.getPlaybackParameters().speed) selected=i;
+        handler.removeCallbacks(hideOverlayTask);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Скорость")
+                .setSingleChoiceItems(names,selected,(d,i)->{
+                    if(player!=null){ player.setPlaybackSpeed(values[i]); speedButton.setText(names[i]); }
+                    d.dismiss();
+                }).setNegativeButton("Отмена",null).create();
+        dialog.setOnDismissListener(d->showOverlayTemporarily());
+        dialog.show();
     }
 
-    private void cycleQuality() {
+    private void chooseQuality() {
         if (player == null || qualityUrls.size() < 2) return;
-        long position = player.getCurrentPosition();
-        boolean playing = player.getPlayWhenReady();
-        playbackError = false;
-        qualityIndex = (qualityIndex + 1) % qualityUrls.size();
-        qualityButton.setText(qualityLabels.get(qualityIndex));
-        player.setMediaItem(MediaItem.fromUri(qualityUrls.get(qualityIndex)));
-        player.prepare();
-        player.seekTo(position);
-        if (playing) player.play();
-        Toast.makeText(this, "Качество: " + qualityLabels.get(qualityIndex), Toast.LENGTH_SHORT).show();
-        showOverlayTemporarily();
+        handler.removeCallbacks(hideOverlayTask);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("Качество видео")
+                .setSingleChoiceItems(qualityLabels.toArray(new String[0]),qualityIndex,(d,index)->{
+                    if(player!=null && index!=qualityIndex){
+                        long position=player.getCurrentPosition();
+                        boolean playing=player.getPlayWhenReady();
+                        playbackError=false;
+                        qualityIndex=index;
+                        qualityButton.setText(qualityLabels.get(index));
+                        player.setMediaItem(MediaItem.fromUri(qualityUrls.get(index)),position);
+                        player.prepare();
+                        player.setPlayWhenReady(playing);
+                    }
+                    d.dismiss();
+                }).setNegativeButton("Отмена",null).create();
+        dialog.setOnDismissListener(d->showOverlayTemporarily());
+        dialog.show();
     }
 
     private void readQualities(String json) {
@@ -649,52 +687,95 @@ public class DirectVideoActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private TextView makeButton(String text, int widthPx, View.OnClickListener action) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setMinHeight(dp(46));
-        view.setMinWidth(dp(46));
-        view.setSingleLine(true);
-        view.setFocusable(true);
-        view.setOnFocusChangeListener((v, focused) -> {
-            if (focused) {
-                view.setBackgroundColor(0xFF74E3CA);
-                view.setTextColor(0xFF091515);
-                scheduleHide();
-            } else {
-                view.setBackgroundResource(R.drawable.direct_control_bg);
-                view.setTextColor(0xFFFFFFFF);
-            }
-        });
-        view.setTextColor(0xFFFFFFFF);
-        view.setTextSize(14);
-        view.setGravity(Gravity.CENTER);
-        view.setPadding(dp(14), dp(10), dp(14), dp(10));
-        view.setBackgroundResource(R.drawable.direct_control_bg);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                widthPx > 0 ? widthPx : LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(dp(4), 0, dp(4), 0);
-        view.setLayoutParams(params);
-        view.setOnClickListener(v -> {
-            action.onClick(v);
-            showOverlayTemporarily();
-        });
-        return view;
+    private TextView clockLabel(int color) {
+        TextView label=new TextView(this);
+        label.setTextColor(color); label.setTextSize(12);
+        label.setTypeface(Typeface.MONOSPACE);
+        return label;
     }
 
-    private void hideSystemBars() {
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    private GradientDrawable buttonShape(int background, int border) {
+        GradientDrawable shape=new GradientDrawable();
+        shape.setColor(background); shape.setCornerRadius(dp(24));
+        if(border!=0) shape.setStroke(dp(1),border);
+        return shape;
+    }
+
+    private Drawable buttonSurface(boolean primary) {
+        StateListDrawable states=new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused},buttonShape(primary?0xFFE9DCFF:0xE034274A,LIGHT));
+        states.addState(new int[]{},buttonShape(primary?ACCENT:0xD91F1929,primary?0:0x46FFFFFF));
+        return new RippleDrawable(ColorStateList.valueOf(0x35FFFFFF),states,null);
+    }
+
+    private ImageButton iconButton(int glyph,String label,int width,boolean primary,View.OnClickListener action){
+        ImageButton button=new ImageButton(this);
+        button.setContentDescription(label);
+        button.setFocusable(true);
+        button.setBackground(buttonSurface(primary));
+        button.setImageDrawable(new PlayerGlyph(glyph,primary?INK:LIGHT));
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        int padding=dp(width>48?18:11);
+        button.setPadding(padding,padding,padding,padding);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(width),dp(width)));
+        button.setOnClickListener(v->{action.onClick(v); if(!isFinishing() && !windowUiHidden()) showOverlayTemporarily();});
+        return button;
+    }
+
+    private final class PlayerGlyph extends Drawable {
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int type,color;
+        PlayerGlyph(int type,int color){this.type=type;this.color=color;}
+        @Override public int getIntrinsicWidth(){return dp(26);}
+        @Override public int getIntrinsicHeight(){return dp(26);}
+        @Override public void draw(Canvas canvas){
+            Rect box=getBounds();
+            canvas.save();
+            canvas.translate(box.left,box.top);
+            canvas.scale(box.width()/24f,box.height()/24f);
+            p.setColor(color); p.setStrokeWidth(1.9f); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStyle(Paint.Style.FILL);
+            if(type==0){
+                Path triangle=new Path(); triangle.moveTo(8,4);triangle.lineTo(20,12);triangle.lineTo(8,20);triangle.close();
+                canvas.drawPath(triangle,p);
+            } else if(type==1){
+                canvas.drawRoundRect(6,5,10,19,1,1,p);canvas.drawRoundRect(14,5,18,19,1,1,p);
+            } else if(type==3){
+                p.setStyle(Paint.Style.STROKE);canvas.drawLine(6,6,18,18,p);canvas.drawLine(18,6,6,18,p);
+            } else if(type==6){
+                p.setStyle(Paint.Style.STROKE);canvas.drawRoundRect(3,5,21,19,2,2,p);
+                p.setStyle(Paint.Style.FILL);canvas.drawRoundRect(12,11,19,17,1,1,p);
+            } else if(type==4 || type==5){
+                p.setStyle(Paint.Style.STROKE);
+                if(type==4){canvas.drawArc(4,4,20,20,214,278,false,p);canvas.drawLine(5,9,5,4,p);canvas.drawLine(5,9,10,9,p);}
+                else {canvas.drawArc(4,4,20,20,-132,-278,false,p);canvas.drawLine(19,9,19,4,p);canvas.drawLine(19,9,14,9,p);}
+                p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(8);
+                canvas.drawText("10",12,15,p);
+            }
+            canvas.restore();
+        }
+        @Override public void setAlpha(int alpha){}
+        @Override public void setColorFilter(ColorFilter filter){}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+    }
+
+    private TextView makeButton(String text, int widthPx, View.OnClickListener action) {
+        TextView view=new TextView(this);
+        view.setText(text); view.setMinHeight(dp(48)); view.setMinWidth(dp(48));
+        view.setSingleLine(true); view.setFocusable(true); view.setTextColor(LIGHT);
+        view.setTextSize(13); view.setGravity(Gravity.CENTER); view.setPadding(dp(12),dp(7),dp(12),dp(7));
+        view.setBackground(buttonSurface(false));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(widthPx>0?widthPx:-2,-2);
+        params.setMarginEnd(dp(7));
+        view.setLayoutParams(params);
+        view.setOnClickListener(v->{showOverlayTemporarily();action.onClick(v);});
+        return view;
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && !windowUiHidden()) hideSystemBars();
+        if (hasFocus && !windowUiHidden()) PhoneSystemUi.reveal(this, true);
     }
 
     @Override
@@ -750,7 +831,6 @@ public class DirectVideoActivity extends Activity {
             state.putInt("quality",qualityIndex);
             state.putBoolean("playing", !windowUiHidden() && !stopped && player.getPlayWhenReady());
         }
-        PlaybackOrientation.save(this, state);
         super.onSaveInstanceState(state);
     }
 

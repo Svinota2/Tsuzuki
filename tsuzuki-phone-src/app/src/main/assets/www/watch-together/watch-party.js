@@ -34,7 +34,10 @@ export function mountWatchParty(root) {
   root.classList.add('watch-beta');
   root.innerHTML = `
     <header class="party-intro"><h2>Смотреть вместе</h2><p>Выбери серию и пригласи до двух друзей. Пауза и перемотка ведущего общие для всех.</p></header>
-    <p class="wb-status" data-status role="status"></p>
+    <div class="wb-feedback" data-feedback hidden>
+      <p class="wb-status" data-status role="status"></p>
+      <button type="button" class="wb-primary" data-retry-account hidden>Повторить подключение</button>
+    </div>
     <form class="wb-box" data-auth hidden>
       <label>Логин Tsuzuki <input name="login" required autocomplete="username"></label>
       <label>Пароль <input name="password" type="password" required autocomplete="current-password"></label>
@@ -92,11 +95,18 @@ export function mountWatchParty(root) {
     </section>`;
   const q = key => root.querySelector('[data-' + key + ']');
   const video = root.querySelector('video');
-  const tell = message => { if (!disposed) q('status').textContent = message || ''; };
+  const tell = message => {
+    if (disposed) return;
+    q('status').textContent = message || '';
+    q('feedback').hidden = !message;
+    q('retry-account').hidden = true;
+  };
   const showError = error => {
-    tell(error.code === 'private_plans'
-      ? 'Общие планы видны, когда вы оба открыли библиотеку друг для друга.'
-      : error.message);
+    const unavailable = !roomId && (error.code === 'room_transport' || error.name === 'TimeoutError' ||
+      /Сервер аккаунтов вернул неожиданный ответ|Сервис аккаунтов временно недоступен|Failed to fetch/i.test(error.message));
+    tell(unavailable ? 'Не удалось подключиться к комнатам. Можно повторить, не выходя из аккаунта.'
+      : error.code === 'private_plans' ? 'Общие планы видны, когда вы оба открыли библиотеку друг для друга.' : error.message);
+    if (!disposed && unavailable) q('retry-account').hidden = false;
   };
   let disposed = false;
   let login = '';
@@ -468,6 +478,13 @@ export function mountWatchParty(root) {
     pollCount += 1;
     if (!connected || pollCount % 2 === 0) refresh(pollCount % 2 === 0);
   }, 3500);
+  q('retry-account').onclick = () => {
+    const retry = q('retry-account');
+    if (retry.disabled) return;
+    retry.disabled = true;
+    tell('Подключаемся к комнатам…');
+    void run(account).finally(() => { retry.disabled = false; });
+  };
   void run(account);
   return () => {
     disposed = true;

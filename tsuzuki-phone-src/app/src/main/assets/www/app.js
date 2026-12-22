@@ -247,7 +247,19 @@ function mountNavigation() {
 async function start() {
   mountNavigation();
   await initStore();
-  refreshBlocklist().then(() => { if (location.hash) navigate(); }).catch(() => {});
+  refreshBlocklist().then(() => {
+    const [route, id] = location.hash.replace(/^#\/?/, '').split('/');
+    if (['anime', 'watch', 'player', 'streams'].includes(route) && isBlocked(id)) {
+      // Only a newly blocked detail screen needs synchronous replacement.
+      // Refreshing allowed screens mid-gesture drops their scroll position.
+      navigate();
+    } else {
+      for (const card of root.querySelectorAll('.card[data-open], .season[data-goto], .cal-item[data-open]')) {
+        const cardId = card.dataset.open || card.dataset.goto;
+        if (cardId && isBlocked(cardId)) card.remove();
+      }
+    }
+  }).catch(() => {});
   installCardMenu();
   // Блокировка рекламы включена по умолчанию (можно выключить в «Настройках»)
   window.api.setAdblock(getPrefs().adblock !== false).catch(() => {});

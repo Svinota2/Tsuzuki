@@ -197,6 +197,10 @@
       }
       if (!(dp > 0)) dp = 24;
       document.documentElement.style.setProperty('--safe-top', dp + 'px');
+      if (typeof B.nativeInsetsManaged === 'function' && B.nativeInsetsManaged()) {
+        document.documentElement.classList.add('ts-android-insets');
+        document.documentElement.style.setProperty('--safe-top','0px');
+      }
     } catch (e) {
       try { document.documentElement.style.setProperty('--safe-top', '24px'); } catch (e2) { /* ignore */ }
     }

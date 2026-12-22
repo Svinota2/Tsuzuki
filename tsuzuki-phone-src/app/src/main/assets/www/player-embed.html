@@ -27,6 +27,7 @@
       const params = new URLSearchParams(location.search);
       const url = params.get('url') || '';
       const title = params.get('title') || '';
+      if (params.get('nativeClose') === '1') document.querySelector('.close').hidden = true;
       if (title) document.title = title + ' — Tsuzuki';
       window.closePlayer = function () {
         try { window.AndroidBridge && window.AndroidBridge.closePlayer(); } catch (e) { history.back(); }

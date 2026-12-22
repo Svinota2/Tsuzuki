@@ -719,6 +719,9 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
+    public boolean nativeInsetsManaged() { return true; }
+
+    @JavascriptInterface
     public int safeTopDp() {
         try {
             float density = activity.getResources().getDisplayMetrics().density;

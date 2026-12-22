@@ -1214,3 +1214,15 @@ body {
 .watch-chooser .wc-sheet { box-sizing: border-box; }
 .source-remember { display: flex; align-items: center; gap: 8px; padding: 7px 8px; min-height: 44px; cursor: pointer; }
 .source-remember input { flex: 0 0 auto; width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* Keep reviews and long source names inside the title's content column. */
+.title-origin { margin-bottom: 20px; }
+.title-source-list, .title-review-list { display: grid; min-width: 0; gap: 10px; }
+.title-origin p { margin: 0 0 8px; color: var(--text-2); }
+.title-source-list .title-source-link, .title-review-list .btn {
+  min-width: 0; max-width: 100%; min-height: 44px; height: auto; padding: 9px 12px;
+  white-space: normal; overflow-wrap: anywhere; text-align: left; justify-content: flex-start;
+}
+.title-source-list .title-source-link { width: 100%; border: 1px solid var(--line); }
+.title-review-list .box { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+[data-title-extras]:empty { display: none; }

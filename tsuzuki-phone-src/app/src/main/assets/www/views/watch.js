@@ -279,8 +279,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   referrerpolicy="no-referrer"></iframe>
           <div class="ts-native-stage" data-native-stage hidden>
-            <div class="ts-native-symbol" aria-hidden="true">▶</div><strong>Видео открывается в плеере Tsuzuki</strong>
-            <button type="button" class="btn btn-accent" data-act="external">Открыть плеер</button>
+            <button type="button" class="btn btn-accent ts-native-play" data-act="external">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21"><path fill="currentColor" d="M8 5v14l11-7z"/></svg><span data-native-label>Смотреть серию</span>
+            </button>
+            <span class="ts-native-sub" data-native-sub>Плеер Tsuzuki</span>
           </div>
           <div class="tap-seek" id="kodik-tap-seek" aria-hidden="true">
             <button type="button" tabindex="-1" data-overlay-seek="-10" aria-label="Назад на 10 секунд">−10 с</button>
@@ -316,7 +318,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <span data-resume-text></span>
           <button type="button" class="btn btn-sm btn-accent" data-act="resume">Продолжить</button>
         </div>
-        <button type="button" class="btn" data-native-fallback hidden>Открыть встроенный Kodik</button>
+        <button type="button" class="btn" data-native-fallback hidden>Запасной плеер Kodik</button>
       </section>
 
       ${phone ? '<button type="button" class="ts-player-scrim" data-act="close-sheet" aria-label="Закрыть выбор серии или озвучки" tabindex="-1" hidden></button>' : ''}
@@ -361,6 +363,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const resumeBar = page.querySelector('[data-resume-bar]');
   const resumeText = page.querySelector('[data-resume-text]');
   const resumeButton = page.querySelector('[data-act="resume"]');
+  const nativeLabel = page.querySelector('[data-native-label]');
+  const nativeSub = page.querySelector('[data-native-sub]');
   function currentLocalPosition() {
     if (!currentTr || !currentEp) return null;
     return getKodikPosition(id, trKey(currentTr), currentEp.season, currentEp.episode);
@@ -372,7 +376,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const duration = Number(saved?.durationMs);
     const show = Number.isFinite(position) && position > 1000
       && (!(duration > 0) || position < duration - 1000);
-    resumeBar.hidden = !show;
+    const singlePhoneAction = phone && playbackMode === 'native';
+    resumeBar.hidden = !show || singlePhoneAction;
+    if (nativeLabel) nativeLabel.textContent = singlePhoneAction && show ? 'Продолжить' : 'Смотреть серию';
+    if (nativeSub) nativeSub.textContent = singlePhoneAction && show
+      ? 'С ' + fmtPosition(position) + (duration > 0 ? ' из ' + fmtPosition(duration) : '') : 'Плеер Tsuzuki';
     resumeButton.hidden = !['inline', 'native'].includes(playbackMode);
     if (show) {
       resumeText.textContent = `Остановились на ${fmtPosition(position)}${duration > 0 ? ' · ' + fmtPosition(duration) : ''}`;
@@ -391,7 +399,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     gestureHint.hidden = !['inline','native','iframe'].includes(mode);
     gestureHint.textContent = mode === 'iframe'
       ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция и жесты Tsuzuki здесь недоступны.'
-      : 'Двойной тап или щелчок по краям перематывает на 10 с. По центру — пауза.';
+      : 'Двойное касание по краям: ±10 секунд.';
     page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
     page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
     drawResumeBar();

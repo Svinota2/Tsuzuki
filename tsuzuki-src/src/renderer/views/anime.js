@@ -1,3 +1,4 @@
+import { isBlocked } from '../api/blocklist.js';
 // ============================================================
 //  СТРАНИЦА АНИМЕ: описание, статус в списке, серии, где смотреть.
 // ============================================================
@@ -38,6 +39,7 @@ export async function render(root, [id]) {
   let files = [];            // видео в привязанной папке
   let fileByEp = new Map();  // номер серии → индекс файла
   let seasons = [];          // все сезоны этой франшизы (Shikimori)
+  let seasonOffset = 0, seasonIdle = 0, seasonTouch = false, drawQueued = false;
   let showExtras = false;    // показывать ли OVA, спешлы и рекапы в «Сезонах»
   const touchLayout = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 760;
   let disposed = false;      // страницу уже закрыли — отложенные ответы игнорируем
@@ -101,11 +103,28 @@ export async function render(root, [id]) {
     return anime.status === 'anons' || (airedEpisodes(anime) === 0 && anime.status !== 'released');
   }
 
+  function flushSeasonDraw() {
+    seasonIdle = 0;
+    if (drawQueued && !seasonTouch && !disposed && root.isConnected) { drawQueued = false; draw(); }
+  }
   function draw() {
+    const previousRail = root.querySelector('.anime-page .seasons');
+    if (previousRail && (seasonTouch || seasonIdle)) { drawQueued = true; return; }
+    if (previousRail) seasonOffset = previousRail.scrollLeft;
     const scroll = root.scrollTop;
     root.innerHTML = pageHtml();
     root.scrollTop = scroll;
     bind(root.querySelector('.anime-page'));
+    const rail = root.querySelector('.anime-page .seasons');
+    if (rail) {
+      rail.scrollLeft = seasonOffset;
+      const settle = () => { clearTimeout(seasonIdle); seasonIdle = setTimeout(flushSeasonDraw, 200); };
+      rail.addEventListener('scroll', settle, {passive:true});
+      rail.addEventListener('touchstart', () => { seasonTouch = true; }, {passive:true});
+      for (const event of ['touchend','touchcancel']) rail.addEventListener(event, () => {
+        seasonTouch = false; settle();
+      }, {passive:true});
+    }
   }
 
   // ---------- Разметка ----------
@@ -274,12 +293,13 @@ export async function render(root, [id]) {
 
   // Все сезоны франшизы по порядку выхода; точка — твой статус
   function seasonsHtml() {
-    if (seasons.length < 2) return '';
+    const visibleSeasons = seasons.filter(a=>!isBlocked(a.id));
+    if (visibleSeasons.length < 2) return '';
     // Основное — сериалы, фильмы и ONA; остальное (OVA, спешлы, рекапы) по кнопке
     const MAIN = ['tv', 'movie', 'ona'];
-    const main = seasons.filter((a) => MAIN.includes(a.kind) || String(a.id) === String(id));
-    const extras = seasons.length - main.length;
-    const list = showExtras ? seasons : main;
+    const main = visibleSeasons.filter((a) => MAIN.includes(a.kind) || String(a.id) === String(id));
+    const extras = visibleSeasons.length - main.length;
+    const list = showExtras ? visibleSeasons : main;
     if (list.length < 2 && !extras) return '';
     return `<div class="season-head">
       <h2>Сезоны и части <span class="muted">по порядку выхода</span></h2>
@@ -777,6 +797,7 @@ export async function render(root, [id]) {
 
   return () => {
     disposed = true;
+    clearTimeout(seasonIdle);
     unsubscribe();
     document.removeEventListener('keydown', onEscape);
     // отменяем отложенные переходы по клику на серию
