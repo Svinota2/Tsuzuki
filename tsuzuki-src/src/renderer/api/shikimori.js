@@ -231,7 +231,10 @@ function restAnime(item) {
   const date = String(item.aired_on || '');
   const year = /^\d{4}/.test(date) ? Number(date.slice(0, 4)) : null;
   const previewUrl = restPoster(item.image?.preview);
+  const mappedMalId = Number(snapshotById.get(String(item.id))?.malId);
   return {
+    // REST has no MAL cross-reference. Never infer MAL from the Shikimori ID.
+    ...(Number.isSafeInteger(mappedMalId) && mappedMalId > 0 ? { malId: mappedMalId } : {}),
     id: String(item.id), name: firstText(item.name), russian: firstText(item.russian),
     english: firstText(item.english), japanese: firstText(item.japanese),
     kind: item.kind, status: item.status, rating: item.rating, score: Number(item.score) || 0,

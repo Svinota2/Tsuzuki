@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+globalThis.document={addEventListener(){}};
+globalThis.window={addEventListener(){},api:{graphql:async()=>{throw Error('Connection reset')},shikiGet:async path=>({id:Number(path.split('/').pop()),name:'Fixture',episodes:220})}};
+globalThis.localStorage={getItem(){return null}};
+const {getAnime}=await import('../tsuzuki-src/src/renderer/api/shikimori.js');
+assert.equal((await getAnime(20)).malId,20);
+assert.equal((await getAnime(999999999)).malId,undefined);
+window.api.graphql=async()=>({data:{animes:[{id:'20',malId:1234}]}});
+assert.equal((await getAnime(20)).malId,1234);
+console.log('PASS: verified REST mapping, missing mapping, primary GraphQL precedence');

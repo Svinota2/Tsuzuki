@@ -271,10 +271,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <iframe id="kodik" title="Плеер Kodik" allowfullscreen hidden
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   referrerpolicy="no-referrer"></iframe>
-          <div data-desk-actions style="position:absolute;right:12px;bottom:58px;z-index:18;display:flex;gap:8px;pointer-events:none">
-            <button type="button" class="btn" data-desk-full hidden style="pointer-events:auto">Во весь экран</button>
-            <button type="button" class="btn btn-accent" data-desk-op hidden style="pointer-events:auto">Пропустить опенинг</button>
-            <button type="button" class="btn" data-desk-next hidden style="pointer-events:auto">Следующая серия</button>
+          <div data-desk-actions role="group" aria-label="Действия плеера">
+            <button type="button" class="btn" data-desk-full hidden>Во весь экран</button>
+            <button type="button" class="btn btn-accent" data-desk-op hidden>Пропустить опенинг</button>
+            <button type="button" class="btn" data-desk-next hidden>Следующая серия</button>
           </div>
           <div class="ts-native-stage" data-native-stage hidden>
             <div class="ts-native-symbol" aria-hidden="true">▶</div><strong>Видео открывается в плеере Tsuzuki</strong>
@@ -353,6 +353,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const op = actions.querySelector('[data-desk-op]'), nextBtn = actions.querySelector('[data-desk-next]');
   const full = actions.querySelector('[data-desk-full]');
   full.onclick = async e => { e.stopPropagation(); try { if (document.fullscreenElement) await document.exitFullscreen(); else await onlinePlayer.requestFullscreen(); } catch { /* Window manager may decline. */ } };
+  let frameEnded = false;
   let cuts = [], lastNext = -Infinity, cueGeneration = 0;
   function nextInTranslation() {
     if (!currentEp || !currentTr || movie || !tracked(currentEp)) return null;
@@ -361,7 +362,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
   async function loadDeskCues(ep,tr) {
     const generation = ++cueGeneration; cuts=[];
-    if (!ep || manual || movie || !(Number(anime.malId)>0) || ep.cueTitleId!==String(id) || lengths.size!==1 ||
+    if (!ep || manual || movie || !(Number(anime.malId)>0) || ep.cueTitleId!==String(id) || tr.episodes.some(row=>row.season>1) ||
        ep.season!==1 || !(ep.episode>0 && ep.episode<=Number(anime.episodes||anime.episodesAired))) return;
     try {
       const {fetchEpisodeCueCandidates}=await import('../api/episode-cues.js');
@@ -382,14 +383,15 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     full.hidden=playbackMode!=='iframe' || !onlinePlayer.requestFullscreen;
     full.textContent=document.fullscreenElement ? 'Свернуть' : 'Во весь экран';
     op.hidden=!(cut && cut.openStartMs!==null && openingTarget(ownVideo(),{start:cut.openStartMs/1000,stop:cut.openEndMs/1000},liveInline())!==null);
-    nextBtn.hidden=!(['inline','iframe'].includes(playbackMode) && nextInTranslation());
     const runtime=playbackMode==='inline' && progressLoaded && !liveInline() ? ownVideo()?.duration*1000 : NaN;
     const nearEnd=Number.isFinite(runtime) && runtime>0 && ms>=runtime-Math.min(90000,runtime*0.1) && ms<=runtime;
-    nextBtn.classList.toggle('btn-accent',cut?.endingStartMs!=null ? ms>=cut.endingStartMs && ms<cut.endingEndMs : nearEnd);
+    const showNext = playbackMode === 'iframe' ? frameEnded : playbackMode === 'inline' &&
+      (cut?.endingStartMs != null ? ms >= cut.endingStartMs && ms <= runtime : nearEnd);
+    nextBtn.hidden = !showNext || !nextInTranslation();
   }
   document.addEventListener('fullscreenchange',drawActions);
   op.onclick=e=>{e.stopPropagation();drawActions();const cue=deskCut();if(!op.hidden && cue)jump(ownVideo(),cue.openEndMs/1000,{live:liveInline(),exact:true});drawActions();};
-  nextBtn.onclick=e=>{e.stopPropagation();if(!nextBtn.hidden && nextInTranslation() && performance.now()-lastNext>700){lastNext=performance.now();go(1);}};
+  nextBtn.onclick=e=>{e.stopPropagation();drawActions();if(!nextBtn.hidden && nextInTranslation() && performance.now()-lastNext>700){lastNext=performance.now();go(1);}};
   let frameRetryTimer;
   let framePlaying = false;
   let playbackMode = 'loading';
@@ -420,6 +422,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
   function setPlaybackMode(mode) {
     clearTimeout(frameRetryTimer);
+    frameEnded = false;
     playbackMode = mode;
     drawActions();
     page.querySelector('[data-kodik-recovery]').hidden = true;
@@ -1039,7 +1042,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   // ---------- События ----------
   const finished = () => {
     if (!page.isConnected || !tracked(currentEp)) return;
-    store.setEpisodeWatched(anime, tracked(currentEp));
+    if (!store.isWatched(id, tracked(currentEp))) store.setEpisodeWatched(anime, tracked(currentEp));
     drawEpisodes();
     drawBar();
   };
@@ -1049,8 +1052,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   };
   const onPlayback = event => {
     if (!page.isConnected || playbackMode !== 'iframe' || !iframe.getAttribute('src') || !tracked(currentEp) || event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
-    if (event.data?.key === 'kodik_player_play') { framePlaying = true; clearTimeout(frameRetryTimer); retry.hidden = true; }
-    if (event.data?.key === 'kodik_player_video_ended') finished();
+    if (event.data?.key === 'kodik_player_play') { frameEnded = false; drawActions(); framePlaying = true; clearTimeout(frameRetryTimer); retry.hidden = true; }
+    if (event.data?.key === 'kodik_player_video_ended') { frameEnded = true; finished(); drawActions(); }
   };
   window.addEventListener('message', onPlayback);
   iframe.addEventListener('load', () => {

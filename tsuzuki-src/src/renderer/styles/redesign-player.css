@@ -170,3 +170,20 @@
 .ts-resume-bar[hidden] { display: none; }
 .ts-resume-bar [data-resume-text] { min-width: 0; overflow-wrap: anywhere; }
 .ts-resume-bar .btn { flex: 0 0 auto; }
+
+/* Episode actions belong to the desktop video surface, away from transport controls. */
+.ts-player .online-player [data-desk-actions] {
+  position:absolute; inset:clamp(10px,2.4%,22px) clamp(10px,2.4%,22px) auto auto;
+  z-index:18; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center;
+  gap:8px; max-width:calc(100% - 24px); pointer-events:none;
+}
+.ts-player .online-player [data-desk-actions] > button:not([hidden]) {
+  display:inline-flex; align-items:center; justify-content:center; width:auto; height:auto;
+  min-height:40px; padding:8px 16px; border:1px solid var(--sp-accent,#d6cbff); border-radius:999px;
+  background:var(--sp-panel,#242039); color:var(--sp-ink,#fff); font:600 14px/1.35 system-ui,sans-serif;
+  letter-spacing:normal; text-transform:none; white-space:normal;
+  box-shadow:0 2px 10px #0009; pointer-events:auto; cursor:pointer;
+}
+.ts-player .online-player [data-desk-actions] > button:not([hidden]):hover { background:var(--sp-panel-active,#40375b); }
+.ts-player .online-player [data-desk-actions] > button:focus-visible { outline:3px solid #fff; outline-offset:2px; }
+.ts-player .online-player [data-desk-actions] > button[hidden] { display:none !important; }

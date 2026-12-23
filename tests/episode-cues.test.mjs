@@ -19,3 +19,15 @@ assert.deepEqual(await lookup(key,{fetchImpl:async()=>{throw Error()}}),[]);
 assert.equal((await lookup(key,mock([op,{...op,episodeLength:1500}]))).length,2);
 assert.deepEqual(await lookup(key,{fetchImpl:(_,{signal})=>new Promise((_,no)=>signal.addEventListener('abort',()=>no(Error()))) }),[]);
 console.log('Episode cue scenarios passed');
+
+const desktopSrc = await readFile(new URL('../tsuzuki-src/src/renderer/api/episode-cues.js',import.meta.url));
+const {fetchEpisodeCueCandidates:desktop}=await import('data:text/javascript;base64,'+desktopSrc.toString('base64'));
+const conflictOP={...op,interval:{startTime:9,endTime:60}}, conflictED={...ed,interval:{startTime:1300,endTime:1370}};
+const one=async rows=>(await desktop(key,mock(rows)))[0];
+assert.equal((await one([op,ed,conflictED,ed])).openEndMs,100000);
+assert.equal((await one([op,ed,conflictED,ed])).endingStartMs,null);
+assert.equal((await one([op,ed,conflictOP,op])).openEndMs,null);
+assert.equal((await one([op,ed,conflictOP,op])).endingStartMs,1290000);
+assert.deepEqual(await desktop(key,mock([op,conflictOP])),[]);
+assert.equal((await desktop(key,mock([op,conflictOP,{...op,episodeLength:1500}])))[0].durationMs,1500000);
+console.log('Desktop conflicting cues isolated by marker and media duration');
