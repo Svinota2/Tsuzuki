@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/версия-2.2.2-ff5d48?style=for-the-badge" alt="Версия 2.2.2"></a>
+  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Windows-2.2.3-ff5d48?style=for-the-badge" alt="Windows 2.2.3"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Linux-deb%20%7C%20tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
   <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Android-6.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 6.0+"></a>
@@ -26,6 +26,13 @@
 </p>
 
 ---
+
+## Что нового в 2.2.3 (Windows)
+
+- В плеере появилась кнопка перехода к следующей серии той же озвучки и сезона с отметкой текущей серии.
+- Пропуск опенинга в собственном плеере доступен при проверенных таймингах и совпадении длительности видео. Во внешнем встраиваемом плеере пропуск не гарантируется.
+- Исправлена фирменная иконка ромба в Windows EXE и ярлыках.
+- Android и Android TV остаются на версии 2.2.2, Linux — на 2.1.6.
 
 ## Что нового в 2.2.2
 
@@ -63,7 +70,7 @@
 | Устройство | Файл |
 |---|---|
 | 💻 Windows 10/11 | [`Tsuzuki-Setup.exe`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Setup.exe) — установщик, обновляется сам |
-| 💻 Windows без установки | [`Tsuzuki-2.2.2-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.2.2-win.zip) |
+| 💻 Windows без установки | [`Tsuzuki-2.2.3-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.2.3-win.zip) |
 | 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.6-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/download/v2.1.6/Tsuzuki-2.1.6-amd64.deb) |
 | 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.6-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/download/v2.1.6/Tsuzuki-2.1.6-linux-x64.tar.gz) |
 | 📺 Android TV и приставки | [`Tsuzuki-TV.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-TV.apk) |

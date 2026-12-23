@@ -271,6 +271,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <iframe id="kodik" title="Плеер Kodik" allowfullscreen hidden
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   referrerpolicy="no-referrer"></iframe>
+          <div data-desk-actions style="position:absolute;right:12px;bottom:58px;z-index:18;display:flex;gap:8px;pointer-events:none">
+            <button type="button" class="btn" data-desk-full hidden style="pointer-events:auto">Во весь экран</button>
+            <button type="button" class="btn btn-accent" data-desk-op hidden style="pointer-events:auto">Пропустить опенинг</button>
+            <button type="button" class="btn" data-desk-next hidden style="pointer-events:auto">Следующая серия</button>
+          </div>
           <div class="ts-native-stage" data-native-stage hidden>
             <div class="ts-native-symbol" aria-hidden="true">▶</div><strong>Видео открывается в плеере Tsuzuki</strong>
             <button type="button" class="btn btn-accent" data-act="external">Открыть плеер</button>
@@ -344,6 +349,47 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const translationsEl = page.querySelector('#translations');
   const episodesEl = page.querySelector('#episodes');
   const search = page.querySelector('#tr-search');
+  const actions = page.querySelector('[data-desk-actions]');
+  const op = actions.querySelector('[data-desk-op]'), nextBtn = actions.querySelector('[data-desk-next]');
+  const full = actions.querySelector('[data-desk-full]');
+  full.onclick = async e => { e.stopPropagation(); try { if (document.fullscreenElement) await document.exitFullscreen(); else await onlinePlayer.requestFullscreen(); } catch { /* Window manager may decline. */ } };
+  let cuts = [], lastNext = -Infinity, cueGeneration = 0;
+  function nextInTranslation() {
+    if (!currentEp || !currentTr || movie || !tracked(currentEp)) return null;
+    const i=currentTr.episodes.indexOf(currentEp), n=currentTr.episodes[i+1];
+    return i>=0 && n?.link && n.season===currentEp.season && n.episode===currentEp.episode+1 ? n : null;
+  }
+  async function loadDeskCues(ep,tr) {
+    const generation = ++cueGeneration; cuts=[];
+    if (!ep || manual || movie || !(Number(anime.malId)>0) || ep.cueTitleId!==String(id) || lengths.size!==1 ||
+       ep.season!==1 || !(ep.episode>0 && ep.episode<=Number(anime.episodes||anime.episodesAired))) return;
+    try {
+      const {fetchEpisodeCueCandidates}=await import('../api/episode-cues.js');
+      const rows=await fetchEpisodeCueCandidates({malId:Number(anime.malId),episode:ep.episode,verifiedMapping:true});
+      if(!disposed && generation===cueGeneration && currentEp===ep && currentTr===tr){cuts=rows;drawActions();}
+    } catch { /* Optional metadata. */ }
+  }
+  function deskCut() {
+    const v=ownVideo();
+    if(playbackMode!=='inline'||!progressLoaded||!v||!Number.isFinite(v.duration)||liveInline())return null;
+    const matching=cuts.filter(r=>Math.abs(r.durationMs-v.duration*1000)<=1000);
+    return matching.length===1 ? matching[0] : null;
+  }
+  function drawActions() {
+    const target=playbackMode==='inline' && kodikPlayer?.el?.() || onlinePlayer;
+    if(actions.parentElement!==target)target.append(actions);
+    const cut=deskCut(), ms=(ownVideo()?.currentTime??NaN)*1000;
+    full.hidden=playbackMode!=='iframe' || !onlinePlayer.requestFullscreen;
+    full.textContent=document.fullscreenElement ? 'Свернуть' : 'Во весь экран';
+    op.hidden=!(cut && cut.openStartMs!==null && openingTarget(ownVideo(),{start:cut.openStartMs/1000,stop:cut.openEndMs/1000},liveInline())!==null);
+    nextBtn.hidden=!(['inline','iframe'].includes(playbackMode) && nextInTranslation());
+    const runtime=playbackMode==='inline' && progressLoaded && !liveInline() ? ownVideo()?.duration*1000 : NaN;
+    const nearEnd=Number.isFinite(runtime) && runtime>0 && ms>=runtime-Math.min(90000,runtime*0.1) && ms<=runtime;
+    nextBtn.classList.toggle('btn-accent',cut?.endingStartMs!=null ? ms>=cut.endingStartMs && ms<cut.endingEndMs : nearEnd);
+  }
+  document.addEventListener('fullscreenchange',drawActions);
+  op.onclick=e=>{e.stopPropagation();drawActions();const cue=deskCut();if(!op.hidden && cue)jump(ownVideo(),cue.openEndMs/1000,{live:liveInline(),exact:true});drawActions();};
+  nextBtn.onclick=e=>{e.stopPropagation();if(!nextBtn.hidden && nextInTranslation() && performance.now()-lastNext>700){lastNext=performance.now();go(1);}};
   let frameRetryTimer;
   let framePlaying = false;
   let playbackMode = 'loading';
@@ -375,6 +421,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   function setPlaybackMode(mode) {
     clearTimeout(frameRetryTimer);
     playbackMode = mode;
+    drawActions();
     page.querySelector('[data-kodik-recovery]').hidden = true;
     page.dataset.playback = mode;
     modeLabel.textContent = { loading: 'Загрузка', native: 'Tsuzuki · Android', inline: 'Tsuzuki', iframe: 'Kodik', error: 'Ошибка загрузки' }[mode];
@@ -502,9 +549,11 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     on('loadedmetadata', () => {
       if (disposed || playbackMode !== 'inline') return;
       progressLoaded = true;
+      drawActions();
       applyPendingSeek();
     });
     on('timeupdate', () => {
+      drawActions();
       if (Date.now() - lastProgressSave >= 3000) saveWatchProgress();
     });
     on('pause', () => saveWatchProgress(true));
@@ -924,6 +973,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     kodikQualities = [];
     currentTr = tr;
     currentEp = tr.episodes[Math.max(0, Math.min(index, tr.episodes.length - 1))];
+    loadDeskCues(currentEp,tr);
     watchProgressKey = makeProgressKey(tr, currentEp);
     watchSourceKey = makeSourceKey(tr);
     const saved = store.getOnlineState(id);
@@ -1073,6 +1123,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     clearTimeout(frameRetryTimer);
     requestVersion++;
     if (phone) document.removeEventListener('keydown', closeOnEscape, true);
+    document.removeEventListener('fullscreenchange',drawActions);
     window.removeEventListener('beforeunload', saveOnLeave);
     detachKeys();
     detachSeekGestures();

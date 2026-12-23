@@ -1,7 +1,7 @@
 {
   "name": "tsuzuki",
   "productName": "Tsuzuki",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Каталог и трекер аниме: Shikimori, онлайн-просмотр Kodik, свои файлы, блокировка рекламы",
   "main": "src/main/main.js",
   "author": {
@@ -24,6 +24,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
+    "afterPack": "tools/after-pack.cjs",
     "appId": "local.tsuzuki.app",
     "productName": "Tsuzuki",
     "directories": {
