@@ -170,3 +170,34 @@
 .ts-resume-bar[hidden] { display: none; }
 .ts-resume-bar [data-resume-text] { min-width: 0; overflow-wrap: anywhere; }
 .ts-resume-bar .btn { flex: 0 0 auto; }
+
+/* Embedded phone player: the stage stays inside the page; surrounding controls
+   keep their normal hit targets. No overlay captures taps on the video. */
+.ts-player .ts-inline-actions {
+  position:absolute; z-index:5; inset:6px 6px auto auto; max-width:calc(100% - 12px);
+  display:flex; gap:4px; pointer-events:none;
+}
+.ts-player .ts-inline-actions .btn { pointer-events:auto; background:#201b2bea; color:#fff; min-height:40px; }
+.ts-player .online-player .video-js { --vjs-theme-primary:var(--sp-accent,#bd9cfa); }
+.ts-player .online-player .vjs-big-play-button { left:50%; top:50%; transform:translate(-50%,-50%); margin:0; border-radius:1em; background:#201b2bcc; }
+.ts-player .online-player .vjs-play-progress,.ts-player .online-player .vjs-volume-level { background:var(--sp-accent,#bd9cfa); }
+
+/* Android system PiP scales the SAME video element, not a second player.
+   The rest of the interface is occluded; it returns with its scroll position. */
+html.ts-inline-pip, html.ts-inline-pip body { background:#000!important; overflow:hidden!important; }
+html.ts-inline-pip body * { visibility:hidden!important; }
+html.ts-inline-pip :is(.app,#view,.watch-page,.player-main) {
+  transform:none!important; contain:none!important;
+  overflow:visible!important;
+}
+html.ts-inline-pip .watch-page[data-playback="inline"] .online-player {
+  visibility:visible!important; position:fixed!important; inset:0!important;
+  margin:0!important; padding:0!important; width:100vw!important; height:100vh!important;
+  min-height:0!important; max-height:none!important; max-width:none!important;
+  aspect-ratio:auto!important; border:0!important; border-radius:0!important; z-index:99999!important;
+  background:#000!important;
+}
+html.ts-inline-pip .watch-page[data-playback="inline"] .online-player :is(video,.video-js) {
+  visibility:visible!important; object-fit:contain!important;
+  position:absolute!important; inset:0!important; width:100%!important; height:100%!important;
+}

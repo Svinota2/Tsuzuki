@@ -9,6 +9,7 @@ package local.tsuzuki.tv;
 
 import android.app.Activity;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -79,9 +80,13 @@ public class DirectVideoActivity extends Activity {
     private long checkedDuration = -1, verifiedOpenA=-1, verifiedOpenB=-1, endingA=-1, endingB=-1;
     private TextView speedButton;
     private TextView qualityButton;
-    private ImageButton windowButton;
+    private TextView windowButton;
     private boolean enteringWindow;
     private boolean stopped;
+    private boolean leavingPlayer;
+    private boolean openingSettings;
+    private boolean pipModal;
+    private PhoneVideoWindow.Controls pipControls;
     private TextView downloadButton;
     private TextView timeLabel, durationLabel;
     private SeekBar seekBar;
@@ -189,6 +194,13 @@ public class DirectVideoActivity extends Activity {
         if (state != null) qualityIndex = Math.max(0, Math.min(qualityUrls.size()-1, state.getInt("quality",qualityIndex)));
         int startIndex = qualityIndex;
         player = new ExoPlayer.Builder(this).build();
+        player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(), true);
+        pipControls = new PhoneVideoWindow.Controls(this, playing -> {
+            if (canControlPip()) player.setPlayWhenReady(playing);
+        });
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
@@ -202,6 +214,7 @@ public class DirectVideoActivity extends Activity {
         playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        playerView.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> syncPip());
 
         try { cueRows = new JSONArray(getIntent().getStringExtra("cues")); }
         catch (Exception ignored) { cueRows = new JSONArray(); }
@@ -239,6 +252,11 @@ public class DirectVideoActivity extends Activity {
                 playbackError = true;
                 Toast.makeText(DirectVideoActivity.this, "Не удалось воспроизвести: " + error.getMessage(), Toast.LENGTH_LONG).show();
             }
+
+            @Override
+            public void onEvents(Player source, Player.Events events) {
+                syncPip();
+            }
         });
         player.prepare();
         if (state == null || state.getBoolean("playing",true)) player.play();
@@ -269,7 +287,8 @@ public class DirectVideoActivity extends Activity {
         topTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         top.addView(topTitle, titleParams);
-        windowButton = iconButton(6,"Картинка в картинке",48,false,v -> openVideoWindow());
+        windowButton = makeButton("В окне", -1, v -> openVideoWindow());
+        windowButton.setContentDescription("Картинка в картинке");
         top.addView(windowButton);
         updateWindowButton();
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
@@ -399,17 +418,66 @@ public class DirectVideoActivity extends Activity {
                 && size.width > 0 && size.height > 0;
     }
 
+    private boolean canControlPip() {
+        return !stopped && !leavingPlayer && !nextRequested && !playbackError
+                && !isFinishing() && !isDestroyed() && hasWindowVideo();
+    }
+
+    private boolean canAutoPip() {
+        return canControlPip() && !openingSettings && !pipModal && !windowUiHidden()
+                && player.isPlaying() && PhoneVideoWindow.available(this);
+    }
+
+    private void syncPip() {
+        if (pipControls == null || playerView == null || player == null) return;
+        VideoSize size = player.getVideoSize();
+        pipControls.update(playerView.getVideoSurfaceView(), size.width, size.height,
+                size.pixelWidthHeightRatio, canAutoPip(), canControlPip(), player.getPlayWhenReady());
+    }
+
     private void updateWindowButton() {
         if (windowButton == null) return;
-        boolean available = PhoneVideoWindow.available(this);
-        windowButton.setVisibility(available ? View.VISIBLE : View.GONE);
-        boolean ready = available && hasWindowVideo();
+        boolean supported = PhoneVideoWindow.supported(this);
+        windowButton.setVisibility(supported ? View.VISIBLE : View.GONE);
+        boolean ready = supported && canControlPip();
         windowButton.setEnabled(ready);
         windowButton.setAlpha(ready ? 1f : .45f);
     }
 
     private void openVideoWindow() {
-        if (stopped || windowUiHidden() || !hasWindowVideo()) return;
+        if (windowUiHidden() || !canControlPip()) return;
+        if (!PhoneVideoWindow.available(this)) {
+            // Only a deliberate tap can open the system permission explanation.
+            // Home/Recents never opens a settings dialog.
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Картинка в картинке")
+                    .setMessage("Разрешите режим «Картинка в картинке» для Tsuzuki в настройках Android.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Настройки", (dialog, which) -> {
+                        openingSettings = true;
+                        syncPip();
+                        try {
+                            startActivity(new android.content.Intent("android.settings.PICTURE_IN_PICTURE_SETTINGS",
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (RuntimeException unavailable) {
+                            try {
+                                startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:" + getPackageName())));
+                            } catch (RuntimeException missingSettings) {
+                                openingSettings = false;
+                                syncPip();
+                                Toast.makeText(this, "Откройте настройки приложения Tsuzuki вручную.", Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    }).show();
+            return;
+        }
+        enterVideoWindow(true);
+    }
+
+    private void enterVideoWindow(boolean manual) {
+        if (pipControls == null || windowUiHidden() || !canControlPip()
+                || !PhoneVideoWindow.available(this)) return;
         VideoSize size = player.getVideoSize();
         enteringWindow = true;
         prompts.setVisibility(View.GONE);
@@ -417,21 +485,33 @@ public class DirectVideoActivity extends Activity {
         handler.removeCallbacks(hideOverlayTask);
         setOverlayVisible(false);
         rememberPlaybackResult();
-        if (!PhoneVideoWindow.enter(this, playerView.getVideoSurfaceView(),
-                size.width, size.height, size.pixelWidthHeightRatio)) {
+        if (!pipControls.enter(playerView.getVideoSurfaceView(), size.width, size.height,
+                size.pixelWidthHeightRatio, true, player.getPlayWhenReady())) {
             enteringWindow = false;
+            syncPip();
             updateProgress();
             updateWindowButton();
             showOverlayTemporarily();
-            Toast.makeText(this, "Не удалось открыть окно. Проверьте разрешение «Картинка в картинке».",
+            if (manual) Toast.makeText(this, "Не удалось открыть окно. Проверьте разрешение «Картинка в картинке».",
                     Toast.LENGTH_SHORT).show();
         }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Android 12+ handles the gesture itself with setAutoEnterEnabled.
+        // Older versions get a single, silent request only while video is playing.
+        if (Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31 && canAutoPip())
+            enterVideoWindow(false);
     }
 
     @Override
     public void onPictureInPictureModeChanged(boolean inWindow, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(inWindow, config);
         enteringWindow = false;
+        syncPip();
+        if (!inWindow && !isFinishing() && hasWindowFocus()) PhoneSystemUi.reveal(this, true);
         androidx.core.view.ViewCompat.requestApplyInsets(getWindow().getDecorView());
         if (overlay == null) return;
         if(prompts!=null) prompts.setVisibility(inWindow ? View.GONE : View.VISIBLE);
@@ -742,7 +822,13 @@ public class DirectVideoActivity extends Activity {
             lp.topMargin=dp(4);panel.addView(row,lp);
         }
         dialog.setContentView(scroll);
-        dialog.setOnDismissListener(d->showOverlayTemporarily());
+        dialog.setOnDismissListener(d->{
+            pipModal=false;
+            syncPip();
+            showOverlayTemporarily();
+        });
+        pipModal=true;
+        syncPip();
         dialog.show();
         android.view.Window choiceWindow=dialog.getWindow();
         if(choiceWindow!=null){
@@ -924,7 +1010,10 @@ public class DirectVideoActivity extends Activity {
 
     @Override
     public void finish() {
+        leavingPlayer = true;
         rememberPlaybackResult();
+        if (player != null) player.pause();
+        syncPip();
         super.finish();
     }
 
@@ -948,6 +1037,8 @@ public class DirectVideoActivity extends Activity {
     protected void onResume() {
         super.onResume();
         stopped = false;
+        openingSettings = false;
+        syncPip();
         updateWindowButton(); // Respect changes in Android settings when returning to the player.
     }
 
@@ -959,13 +1050,18 @@ public class DirectVideoActivity extends Activity {
         handler.removeCallbacks(hideOverlayTask);
         enteringWindow = false;
         rememberPlaybackResult();
-        super.onStop();
         if (player != null) player.pause();
+        syncPip();
+        super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (pipControls != null) {
+            pipControls.release();
+            pipControls = null;
+        }
         if (player != null) player.release();
         super.onDestroy();
     }

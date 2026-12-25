@@ -1,4 +1,5 @@
-import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
+import { bindArrows, jump, openingTarget } from '../seek-input.js';
+import { bindInlinePip } from '../inline-pip.js';
 // ============================================================
 //  ОНЛАЙН-ПРОСМОТР (Kodik).
 //  Управляемый поток открывается в Video.js или на Android. Резерв — iframe.
@@ -271,6 +272,10 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <iframe id="kodik" title="Плеер Kodik" allowfullscreen hidden
                   allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                   referrerpolicy="no-referrer"></iframe>
+          <div class="ts-inline-actions" aria-label="Действия плеера" role="group">
+            <button type="button" class="btn" data-inline-opening hidden>Пропустить опенинг</button>
+            <button type="button" class="btn" data-inline-next hidden>Следующая серия</button>
+          </div>
           <div class="ts-native-stage" data-native-stage hidden>
             <button type="button" class="btn btn-accent ts-native-play" data-act="external">
               <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21"><path fill="currentColor" d="M8 5v14l11-7z"/></svg><span data-native-label>Смотреть серию</span>
@@ -383,20 +388,74 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   function setPlaybackMode(mode) {
     clearTimeout(frameRetryTimer);
     playbackMode = mode;
+    if (mode !== 'inline') { inlineOpening.hidden = true; inlineNext.hidden = true; pip.clear(); }
     page.querySelector('[data-kodik-recovery]').hidden = true;
     page.dataset.playback = mode;
     modeLabel.textContent = { loading: 'Загрузка', native: 'Tsuzuki · Android', inline: 'Tsuzuki', iframe: 'Kodik', error: 'Ошибка загрузки' }[mode];
     nativeStage.hidden = mode !== 'native';
     expand.hidden = mode !== 'inline' && mode !== 'iframe';
+    expand.title = mode === 'inline' && phone ? 'Полноэкранный плеер Tsuzuki с режимом «В окне»' : '';
     expand.textContent = mode === 'iframe' && !window.api?.manualInstall ? 'В отдельном окне ↗' : 'На весь экран ↗';
     gestureHint.hidden = !['inline','native','iframe'].includes(mode);
     gestureHint.textContent = mode === 'iframe'
-      ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция и жесты Tsuzuki здесь недоступны.'
+      ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция и жесты Tsuzuki здесь недоступны. Режим «В окне» и пропуск опенинга доступны только в собственном плеере при наличии поддержки и точных таймингов.'
       : 'Двойное касание по краям: ±10 секунд.';
     page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
     page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
     drawResumeBar();
   }
+  const inlineOpening = page.querySelector('[data-inline-opening]');
+  const inlineNext = page.querySelector('[data-inline-next]');
+  let cueEpisode = null, cueTranslation = null, cuePromise = null, inlineCues = [];
+  let openingNative = false;
+  function nextContiguous() {
+    const index = currentTr.episodes.indexOf(currentEp), next = currentTr.episodes[index + 1];
+    return !movie && tracked(currentEp) > 0 && index >= 0 && next?.link &&
+      next.season === currentEp.season && next.episode === currentEp.episode + 1;
+  }
+  async function episodeCues(startEp, startTr) {
+    if (startEp === cueEpisode && startTr === cueTranslation && cuePromise) return cuePromise;
+    cueEpisode = startEp; cueTranslation = startTr;
+    cuePromise = readCues(startEp, startTr);
+    return cuePromise;
+  }
+  async function readCues(startEp, startTr) {
+    if (window.api.episodeActions && !manual && !movie && Number(anime.malId) > 0 &&
+        startEp.cueTitleId === String(id) && startTr.episodes.every(ep => ep.season === 1) && startEp.season === 1 && startEp.episode > 0 &&
+        startEp.episode <= Number(anime.episodes || anime.episodesAired)) {
+      try {
+        const {fetchEpisodeCueCandidates} = await import('../api/episode-cues.js');
+        return await fetchEpisodeCueCandidates({malId:Number(anime.malId),episode:startEp.episode,verifiedMapping:true});
+      } catch { /* Optional metadata. */ }
+    }
+    return [];
+  }
+  function drawInlineActions() {
+    const v = ownVideo();
+    // A buffered seekable range is necessary for an exact intro seek, not for
+    // advancing to a known next episode. VHS can briefly report no seekable range.
+    const eligible = canStep() && v && !liveInline() && !v.seeking &&
+      Number.isFinite(v.duration) && v.duration > 0 && Number.isFinite(v.currentTime) && v.currentTime >= 0;
+    const ms = eligible ? v.currentTime * 1000 : NaN, duration = eligible ? v.duration * 1000 : NaN;
+    const matches = eligible ? inlineCues.filter(row => Math.abs(row.durationMs - duration) <= 1000) : [];
+    const cue = matches.length === 1 ? matches[0] : null;
+    const target = cue?.openStartMs != null && cue.openEndMs != null ?
+      openingTarget(v, {start:cue.openStartMs / 1000, stop:cue.openEndMs / 1000}) : null;
+    inlineOpening.hidden = target == null;
+    const ending = cue?.endingStartMs != null ? ((ms >= cue.endingStartMs && ms < cue.endingEndMs) || v.ended) :
+      ms >= duration - Math.min(90000, duration * 0.1);
+    inlineNext.hidden = !eligible || !nextContiguous() || !ending || target != null;
+    return target;
+  }
+  inlineOpening.onclick = e => {
+    e.stopPropagation();
+    const target = drawInlineActions();
+    if (target != null) jump(ownVideo(), target, {exact:true, live:liveInline()});
+  };
+  inlineNext.onclick = e => {
+    e.stopPropagation(); drawInlineActions();
+    if (!inlineNext.hidden) go(1);
+  };
   let kodikPlayer = null;
   let kodikQualities = [];
   let kodikQuality = 0;
@@ -404,6 +463,12 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   const ownVideo = () => onlinePlayer.querySelector('video');
   const liveInline = () => !!kodikPlayer?.liveTracker?.isLive?.();
   const canStep = () => playbackMode === 'inline' && progressLoaded && !disposed;
+  const pip = bindInlinePip({
+    page, video:ownVideo,
+    ready:() => canStep() && iframe.hidden && !openingNative,
+    save:() => saveWatchProgress(true),
+    routeMatches:() => location.hash === `#/watch/${encodeURIComponent(id)}/${encodeURIComponent(trKey(currentTr))}/${currentEp.season}/${currentEp.episode}`,
+  });
   const detachKeys = bindArrows(onlinePlayer,ownVideo,{ready:canStep, live:liveInline,bodyFallback:true});
   const seekBy = (delta) => { const v=ownVideo(); if (canStep() && v && jump(v,v.currentTime+delta,{live:liveInline()})) showTapSeek(); };
   const showTapSeek = () => {
@@ -512,6 +577,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       progressLoaded = true;
       applyPendingSeek();
     });
+    for (const event of ['loadedmetadata','timeupdate','seeking','seeked','ended','durationchange','canplay']) on(event, drawInlineActions);
+    for (const event of ['loadedmetadata','play','playing','pause','ended','resize','canplay','emptied','error','seeked']) on(event,pip.refresh);
     on('timeupdate', () => {
       if (Date.now() - lastProgressSave >= 3000) saveWatchProgress();
     });
@@ -661,6 +728,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   function kodikPlayInline(index, autoplay = true) {
     const quality = kodikQualities[index];
     if (!quality) return;
+    pip.clear();
     kodikQuality = index;
     setPlaybackMode('inline');
     loading.style.display = 'none';
@@ -671,7 +739,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (window.videojs) {
       if (!kodikPlayer) {
         kodikPlayer = window.videojs(kodikVideoEl, {
-          controls: true, autoplay: true, fluid: false, fill: true,
+          controls: true, autoplay: false, fluid: false, fill: true,
+          ...(phone && window.api?.openDirectVideo ? {controlBar:{fullscreenToggle:false,pictureInPictureToggle:false}, disablePictureInPicture:true} : {}),
           playsinline: true, preload: 'metadata', responsive: false,
         });
       }
@@ -679,28 +748,70 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
         kodikPlayer.one('error', () => {
           if (!disposed && qualityVersion === requestVersion && generation === streamGeneration && playbackMode === 'inline' && kodikPlayer.error()) {
             const err = kodikPlayer.error();
-            handleKodikFailure(err.status ? 'HTTP ' + err.status : err, currentEp.link);
+            inlineFailure(err);
           }
         });
       }
       bindProgressEvents();
       kodikPlayer.autoplay?.(autoplay);
-      kodikPlayer.src({ src: quality.url, type: 'application/x-mpegURL' });
+      kodikPlayer.src({ src: quality.url, type: /\.mp4$/i.test(new URL(quality.url).pathname) ? 'video/mp4' : 'application/x-mpegURL' });
       if (autoplay) kodikPlayer.play()?.catch(() => {});
       else kodikPlayer.pause();
     } else {
       bindProgressEvents();
       kodikVideoEl.onerror = () => {
-        if (!disposed && generation === streamGeneration && qualityVersion === requestVersion && playbackMode === 'inline') handleKodikFailure(kodikVideoEl.error, currentEp.link);
+        if (!disposed && generation === streamGeneration && qualityVersion === requestVersion && playbackMode === 'inline') inlineFailure(kodikVideoEl.error);
       };
       kodikVideoEl.src = quality.url;
       if (autoplay) kodikVideoEl.play().catch(() => {});
     }
     kodikFillQualities();
-
+    const ep = currentEp, tr = currentTr;
+    episodeCues(ep,tr).then(rows => {
+      if (!disposed && qualityVersion === requestVersion && currentEp === ep && currentTr === tr) {
+        inlineCues = rows; drawInlineActions();
+      }
+    });
     showTapSeek();
   }
 
+  function inlineFailure(err) {
+    const failure = err?.status ? 'HTTP ' + err.status : err;
+    const kind = failureKind(failure);
+    // WebView may not decode the stream. Offer the native renderer, never
+    // auto-launch it or replace a denied/restricted URL with an alternate.
+    if (phone && window.api?.openDirectVideo && kind === 'unknown') {
+      saveWatchProgress(true);
+      setPlaybackMode('native'); kodikShowTools(false);
+      nativeSub.textContent = 'Этот поток не открылся в мини-плеере. Открыть на весь экран?';
+    } else handleKodikFailure(failure, currentEp.link);
+  }
+  async function nativeFromPage() {
+    if (openingNative || disposed || !['inline','native'].includes(playbackMode)) return;
+    const inline = playbackMode === 'inline';
+    const version = requestVersion;
+    const inlinePlayback = inline && progressLoaded ? currentPlayback() : null;
+    if (inline) {
+      saveWatchProgress(true);
+      setPlaybackMode('native');
+      kodikShowTools(false);
+      if (kodikPlayer) kodikPlayer.pause(); else kodikVideoEl.pause();
+    }
+    openingNative = true;
+    try { await openNative(inlinePlayback ? inlinePlayback.time : undefined); }
+    finally {
+      openingNative = false;
+      if (inline && !disposed && version === requestVersion && playbackMode === 'native') {
+        setPlaybackMode('inline'); kodikShowTools(true);
+        // Returning from PiP/fullscreen never starts a second audio track.
+        if (progressLoaded && Number.isFinite(pendingSeekMs) && pendingSeekMs >= 0 && pendingSeekMs < 1000) {
+          const v = ownVideo();
+          if (v) { v.currentTime = pendingSeekMs / 1000; pendingSeekMs = null; }
+        }
+        applyPendingSeek(); drawInlineActions();
+      }
+    }
+  }
   page.querySelector('[data-native-fallback]').onclick = () => kodikFallback(currentEp.link);
   function showRecovery(message, retry) {
     const hint = page.querySelector('[data-kodik-recovery]');
@@ -775,7 +886,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
   }
 
-  async function openNative() {
+  async function openNative(fromInlineMs) {
     const quality = kodikQualities[kodikQuality] || kodikQualities[0];
     if (!quality || !window.api?.openDirectVideo) return;
     const label = `${titleOf(anime)} · ${currentTr.title}${movie ? '' : ' · серия ' + currentEp.episode}`;
@@ -786,21 +897,14 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const startEp = currentEp;
     const localSaved = getKodikPosition(id, trKey(startTr), startEp.season, startEp.episode);
     const cloudSaved = store.getOnlineState(id);
-    const startPosition = newestPosition(localSaved,cloudSaved,startKey,makeSourceKey(startTr))?.positionMs ?? 0;
+    const startPosition = Number.isFinite(fromInlineMs) && fromInlineMs >= 0 ? Math.round(fromInlineMs)
+      : newestPosition(localSaved,cloudSaved,startKey,makeSourceKey(startTr))?.positionMs ?? 0;
 
     const nextIndex = startTr.episodes.indexOf(startEp) + 1;
     const candidate = startTr.episodes[nextIndex];
     const canNext = !!(!movie && tracked(startEp) > 0 && candidate?.link && nextIndex > 0 &&
       candidate.season === startEp.season && candidate.episode === startEp.episode + 1);
-    let cues = [];
-    if (window.api.episodeActions && !manual && !movie && Number(anime.malId) > 0 &&
-        startEp.cueTitleId === String(id) && lengths.size === 1 && startEp.season === 1 && startEp.episode > 0 &&
-        startEp.episode <= Number(anime.episodes || anime.episodesAired)) {
-      try {
-        const {fetchEpisodeCueCandidates} = await import('../api/episode-cues.js');
-        cues = await fetchEpisodeCueCandidates({malId:Number(anime.malId),episode:startEp.episode,verifiedMapping:true});
-      } catch { /* Optional metadata never blocks playback on failure. */ }
-    }
+    const cues = window.api.episodeActions ? await episodeCues(startEp,startTr) : [];
     if (disposed || seq !== nativeRequest || startVersion !== requestVersion || startEp !== currentEp) return;
     const result = await window.api.openDirectVideo(quality.url, {
       canNext, cues,
@@ -839,8 +943,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   page.querySelectorAll('[data-act="resume"]').forEach((button) => button.addEventListener('click', async () => {
     const savedCurrent = currentLocalPosition();
     if (!savedCurrent || !(Number(savedCurrent.positionMs) > 1000)) return;
-    if (playbackMode === 'native' || window.api?.manualInstall) {
-      await openNative();
+    if (playbackMode === 'native') {
+      await nativeFromPage();
       return;
     }
     pendingSeekMs = Number(savedCurrent.positionMs);
@@ -873,15 +977,16 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       if (!data || !Array.isArray(data.qualities) || !data.qualities.length) throw new Error('Kodik не отдал ссылки');
       kodikQualities = data.qualities.filter(q=>q && typeof q.url === 'string' && /^https:\/\//i.test(q.url));
       if (!kodikQualities.length) throw new Error('Нет HTTPS-потоков');
-      kodikQuality = 0;
-      if (window.api.manualInstall && window.api.openDirectVideo) {
+      const preferred = kodikQualities.findIndex(q => /^720p?$/i.test(String(q.label).trim()));
+      kodikQuality = preferred < 0 ? 0 : preferred;
+      if (!phone && window.api.manualInstall && window.api.openDirectVideo) {
         setPlaybackMode('native');
         loading.style.display = 'none';
         tapSeek?.classList.remove('on');
         await openNative();
         return;
       }
-      kodikPlayInline(0);
+      kodikPlayInline(kodikQuality);
       if (version === requestVersion) kodikShowTools(true);
     } catch (err) {
       if (disposed || !page.isConnected || version !== requestVersion) return;
@@ -930,6 +1035,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (iframe.getAttribute('src')) iframe.removeAttribute('src');
     tapSeek?.classList.remove('on');
     kodikQualities = [];
+    inlineCues = [];
     currentTr = tr;
     currentEp = tr.episodes[Math.max(0, Math.min(index, tr.episodes.length - 1))];
     watchProgressKey = makeProgressKey(tr, currentEp);
@@ -1047,7 +1153,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   });
   page.querySelectorAll('[data-act="external"]').forEach((btn) => btn.addEventListener('click', async () => {
     try {
-      if (playbackMode === 'native') await openNative();
+      if (playbackMode === 'native' || (playbackMode === 'inline' && phone && window.api?.openDirectVideo)) await nativeFromPage();
       else if (playbackMode === 'iframe' && window.api?.openPlayer && iframe.getAttribute('src')) await window.api.openPlayer(iframe.src, titleOf(anime));
       else if (playbackMode === 'inline' && kodikPlayer?.requestFullscreen) kodikPlayer.requestFullscreen();
       else if (onlinePlayer.requestFullscreen) await onlinePlayer.requestFullscreen();
@@ -1078,6 +1184,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   return () => {
     saveWatchProgress(true);
     disposed = true;
+    pip.destroy();
     clearTimeout(frameRetryTimer);
     requestVersion++;
     if (phone) document.removeEventListener('keydown', closeOnEscape, true);

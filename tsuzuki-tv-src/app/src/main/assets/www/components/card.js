@@ -24,6 +24,8 @@ export function shortNumber(n) {
 // anime — объект Shikimori ИЛИ запись из библиотеки (у них похожие поля)
 // options.showPlus — показывать кнопку «+1 серия» (в библиотеке)
 // options.stack — сколько ещё сезонов этой франшизы спрятано под карточкой
+export const stackBadgeHtml = stack => `<span class="card-stack" title="Ещё ${stack} из этой франшизы (сезоны, фильмы, OVA) — список на странице тайтла">+${stack} ${plural(stack, ['часть', 'части', 'частей'])}</span>`;
+
 export function cardHtml(anime, { showPlus = false, stack = 0 } = {}) {
   if (isBlocked(anime.id)) return '';
   const entry = getEntry(anime.id);
@@ -50,7 +52,7 @@ export function cardHtml(anime, { showPlus = false, stack = 0 } = {}) {
   return `
     <div class="card ${stack ? 'stacked' : ''}" data-open="${anime.id}" title="${esc(title)}" tabindex="0" role="link">
       <div class="card-poster">
-        ${stack ? `<span class="card-stack" title="Ещё ${stack} из этой франшизы (сезоны, фильмы, OVA) — список на странице тайтла">+${stack} ${plural(stack, ['часть', 'части', 'частей'])}</span>` : ''}
+        ${stack ? stackBadgeHtml(stack) : ''}
         ${poster ? `<img src="${esc(poster)}" loading="lazy" alt="">` : ''}
         ${score ? `<span class="card-score ${isLibraryEntry ? 'mine' : ''}" title="${isLibraryEntry ? 'Твоя оценка' : 'Оценка на Shikimori'}">★ ${score}</span>` : ''}
         ${status ? `<span class="card-badge" style="background:${status.color}" title="${esc(status.label)}"></span>` : ''}

@@ -1,7 +1,7 @@
 {
   "name": "tsuzuki",
   "productName": "Tsuzuki",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "Каталог и трекер аниме: Shikimori, онлайн-просмотр Kodik, свои файлы, блокировка рекламы",
   "main": "src/main/main.js",
   "author": {
@@ -38,7 +38,7 @@
     "linux": {
       "target": [
         {
-          "target": "AppImage",
+          "target": "tar.gz",
           "arch": [
             "x64"
           ]
@@ -54,7 +54,8 @@
       "category": "AudioVideo",
       "synopsis": "Каталог и трекер аниме",
       "maintainer": "Tsuzuki",
-      "artifactName": "Tsuzuki-${version}-${arch}.${ext}"
+      "artifactName": "Tsuzuki-${version}-${arch}.${ext}",
+      "syncDesktopName": true
     },
     "deb": {
       "depends": [
@@ -95,5 +96,6 @@
   "homepage": "http://localhost/tsuzuki",
   "dependencies": {
     "video.js": "^8.23.4"
-  }
+  },
+  "desktopName": "tsuzuki.desktop"
 }

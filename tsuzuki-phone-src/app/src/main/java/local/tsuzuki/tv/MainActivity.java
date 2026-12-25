@@ -39,6 +39,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private NativeBridge bridge;
+    private InlinePictureInPicture inlinePip;
+    private View surface;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,6 +49,7 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xFF0F1115);
         android.widget.FrameLayout surface = new android.widget.FrameLayout(this);
+        this.surface = surface;
         surface.setBackgroundColor(0xFF000000);
         surface.addView(web, new android.widget.FrameLayout.LayoutParams(-1, -1));
         setContentView(surface);
@@ -121,6 +124,12 @@ public class MainActivity extends Activity {
                 return true;
             }
 
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
+                super.doUpdateVisitedHistory(view, url, reload);
+                if (inlinePip != null) inlinePip.navigationChanged();
+            }
+
             // ДОБАВЛЕНО В 1.8.10: после загрузки страницы снимаем фокус,
             // чтобы Android не открывал клавиатуру сам.
             @Override
@@ -147,6 +156,7 @@ public class MainActivity extends Activity {
         bridge = new NativeBridge(this, web);
         web.addJavascriptInterface(bridge, "AndroidBridge");
         AccountHttp.install(web);
+        inlinePip = new InlinePictureInPicture(this, web);
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(openAnimeUrl(getIntent()));
@@ -162,6 +172,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         int id = intent.getIntExtra(EXTRA_OPEN_ANIME, 0);
+        if (id > 0 && inlinePip != null) inlinePip.disable();
         if (id > 0) web.evaluateJavascript("location.hash = '#/anime/" + id + "'", null);
     }
 
@@ -207,6 +218,46 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         web.saveState(outState);
+    }
+
+    void beforeExternalPlayer() { if (inlinePip != null) inlinePip.beforeExternalPlayer(); }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (inlinePip != null) inlinePip.onStart();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (inlinePip != null) inlinePip.onResume();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (inlinePip != null) inlinePip.onUserLeaveHint();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        if (inlinePip != null) inlinePip.onPipChanged(inPip);
+        if (surface != null) ViewCompat.requestApplyInsets(surface);
+        if (!inPip) PhoneSystemUi.reveal(this, false);
+    }
+
+    @Override
+    protected void onStop() {
+        if (inlinePip != null) inlinePip.onStop();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (inlinePip != null) inlinePip.onDestroy();
+        super.onDestroy();
     }
 
     @Override

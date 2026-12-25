@@ -438,6 +438,7 @@ public class NativeBridge {
                 intent.putExtra("url", url).putExtra("title", title).putExtra("qualities", qualities)
                       .putExtra("position", Math.max(0L, positionMs)).putExtra("canNext", canNext)
                       .putExtra("cues", cues != null && cues.length() <= 8192 ? cues : "[]");
+                if (activity instanceof MainActivity) ((MainActivity) activity).beforeExternalPlayer();
                 activity.startActivityForResult(intent, REQ_TRACKED_VIDEO);
             } catch (RuntimeException error) {
                 pendingId.remove(REQ_TRACKED_VIDEO);

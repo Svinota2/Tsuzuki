@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const src=fs.readFileSync('tsuzuki-phone-src/app/src/main/assets/www/views/watch.js','utf8');
-const open=src.slice(src.indexOf('  async function openNative()'),src.indexOf("  page.querySelectorAll('[data-act=\"resume\"]'"));
+const open=src.slice(src.indexOf('  async function openNative('),src.indexOf("  page.querySelectorAll('[data-act=\"resume\"]'"));
 const go=src.slice(src.indexOf('  function go(delta)'),src.indexOf('  // ---------- События',src.indexOf('  function go(delta)')));
 const scenario=new Function('opts', `return (async()=>{
  const id=20,anime={id,malId:20,episodes:220},manual=null,movie=!!opts.movie, lengths=new Map([[1,220]]);

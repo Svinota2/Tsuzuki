@@ -232,7 +232,7 @@ function restAnime(item) {
   const year = /^\d{4}/.test(date) ? Number(date.slice(0, 4)) : null;
   const previewUrl = restPoster(item.image?.preview);
   return {
-    id: String(item.id), name: firstText(item.name), russian: firstText(item.russian),
+    id: String(item.id), malId: snapshotById.get(String(item.id))?.malId || null, name: firstText(item.name), russian: firstText(item.russian),
     english: firstText(item.english), japanese: firstText(item.japanese),
     kind: item.kind, status: item.status, rating: item.rating, score: Number(item.score) || 0,
     episodes: Number(item.episodes) || 0, episodesAired: Number(item.episodes_aired) || 0,

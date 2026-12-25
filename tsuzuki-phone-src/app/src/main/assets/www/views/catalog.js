@@ -12,7 +12,7 @@ import { cachedCatalog, regularCatalogKey, saveCatalog, MAX_AGE } from '../api/c
 import { isBlocked } from '../api/blocklist.js';
 import { CONFIG } from '../config.js';
 import { searchAnimes, getGenres, retryCatalogConnection, catalogConnectionText, getLocalCatalog } from '../api/shikimori.js';
-import { cardHtml } from '../components/card.js';
+import { cardHtml, stackBadgeHtml } from '../components/card.js';
 import { esc, debounce } from '../utils.js';
 import { getPrefs } from '../store.js';
 import { rememberAnime } from './anime.js';
@@ -105,14 +105,14 @@ export async function render(root) {
 
   // Склейка сезонов: из одной франшизы показываем первую попавшуюся карточку,
   // остальные прячем и пишем на ней «+N сезонов».
-  function stackItems(items) {
+  function stackItems(items, changed) {
     if (!CONFIG.STACK_FRANCHISES) return items.map((a) => ({ anime: a, stack: 0 }));
     const out = [];
     for (const a of items) {
       const f = a.franchise;
       if (!f) { out.push({ anime: a, stack: 0 }); continue; }
       const seen = state.franchises.get(f);
-      if (seen) { seen.stack++; continue; }
+      if (seen) { seen.stack++; changed?.add(seen); continue; }
       const rec = { anime: a, stack: 0 };
       state.franchises.set(f, rec);
       out.push(rec);
@@ -122,14 +122,21 @@ export async function render(root) {
 
   function drawItems(items, append) {
     items = items.filter(a => !isBlocked(a.id));
-    const recs = append ? stackItems(items) : rebuildStacks(items);
+    const changed = append ? new Set() : null;
+    const recs = append ? stackItems(items, changed) : rebuildStacks(items);
     const html = recs.map((r) => cardHtml(r.anime, { stack: r.stack })).join('');
     if (append) {
       grid.insertAdjacentHTML('beforeend', html);
-      // у старых карточек могло прибавиться спрятанных сезонов — перерисуем их значки
-      for (const rec of state.franchises.values()) {
-        const el = grid.querySelector(`[data-open="${rec.anime.id}"]`);
-        if (el && rec.stack) el.outerHTML = cardHtml(rec.anime, { stack: rec.stack });
+      // Existing cards keep their poster, keyboard/remote focus and scroll anchor.
+      for (const rec of recs) changed.delete(rec);
+      for (const rec of changed) {
+        const card = grid.querySelector(`[data-open="${rec.anime.id}"]`);
+        const poster = card?.querySelector('.card-poster');
+        if (!poster) continue;
+        card.classList.add('stacked');
+        const badge = poster.querySelector('.card-stack');
+        if (badge) badge.outerHTML = stackBadgeHtml(rec.stack);
+        else poster.insertAdjacentHTML('afterbegin', stackBadgeHtml(rec.stack));
       }
     } else grid.innerHTML = html;
   }

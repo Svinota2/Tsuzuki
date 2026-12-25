@@ -35,9 +35,15 @@ final class PhoneSystemUi {
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         controller.setAppearanceLightStatusBars(false);
         controller.setAppearanceLightNavigationBars(false);
-        controller.show(WindowInsetsCompat.Type.navigationBars());
-        if (theatre) controller.hide(WindowInsetsCompat.Type.statusBars());
-        else controller.show(WindowInsetsCompat.Type.statusBars());
+        if (theatre) {
+            // An edge swipe still reveals Android's own controls temporarily.
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+        } else {
+            // The title page, its inline player and the rest of the app are not immersive.
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
+            controller.show(WindowInsetsCompat.Type.systemBars());
+        }
     }
     private PhoneSystemUi() {}
 }
