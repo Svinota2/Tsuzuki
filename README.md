@@ -4,10 +4,10 @@
 
 
 <p align="center">
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/github/v/release/Svinota2/Tsuzuki?sort=semver&amp;label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&amp;color=ff5d48&amp;style=for-the-badge" alt="Последняя версия Tsuzuki"></a>
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Linux-deb%20%7C%20tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><img src="https://img.shields.io/badge/Android-6.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 6.0+"></a>
+  <a href="#скачать-для-своего-устройства"><img src="https://img.shields.io/github/v/release/Svinota2/Tsuzuki?sort=semver&amp;label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F&amp;color=ff5d48&amp;style=for-the-badge" alt="Последняя версия Tsuzuki"></a>
+  <a href="#скачать-для-своего-устройства"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows"></a>
+  <a href="#скачать-для-своего-устройства"><img src="https://img.shields.io/badge/Linux-deb%20%7C%20tar.gz-FCC624?style=for-the-badge&logo=linux&logoColor=black" alt="Linux"></a>
+  <a href="#скачать-для-своего-устройства"><img src="https://img.shields.io/badge/Android-6.0+-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 6.0+"></a>
   <a href="https://shikimori.io"><img src="https://img.shields.io/badge/Shikimori-синхронизация-343434?style=for-the-badge" alt="Shikimori"></a>
   <a href="https://t.me/TsuzukiAnime"><img src="https://img.shields.io/badge/Telegram-канал-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram"></a>
 </p>
@@ -20,9 +20,9 @@
 
 
 <p align="center">
-  <a href="https://github.com/Svinota2/Tsuzuki/releases/latest"><b>⬇&nbsp;&nbsp;Скачать Tsuzuki</b></a>
-  &nbsp;·&nbsp; <a href="#-установка">Установка</a>
-  &nbsp;·&nbsp; <a href="#-возможности">Возможности</a>
+  <a href="#скачать-для-своего-устройства"><b>⬇&nbsp;&nbsp;Скачать Tsuzuki</b></a>
+  &nbsp;·&nbsp; <a href="#скачать-для-своего-устройства">Установка</a>
+  &nbsp;·&nbsp; <a href="#возможности">Возможности</a>
   &nbsp;·&nbsp; <a href="#-сборка">Сборка</a>
   &nbsp;·&nbsp; <a href="https://t.me/TsuzukiAnime">Новости</a>
   &nbsp;·&nbsp; <a href="https://svinota2.github.io/Tsuzuki/">Веб-версия</a>
@@ -30,102 +30,28 @@
 
 ---
 
-## ✨ Главное
+## Скачать для своего устройства
 
-| | |
-|:---:|---|
-| 📚 | **Каталог** — поиск, постеры, описания, рейтинги и статистика Shikimori; сезоны одной франшизы склеены в одну карточку |
-| ✅ | **Трекер** — «смотрю», «в планах», «просмотрено», «брошено», отметки серий, оценки, заметки и подборки |
-| 🔄 | **Синхронизация с Shikimori** — вход через аккаунт, отметки и оценки уходят в обе стороны, работает офлайн |
-| ☁️ | **Аккаунт Tsuzuki** — общая библиотека между ПК, ТВ и телефоном: вход по логину и паролю, перенос тайтлов |
-| ▶️ | **Встроенный плеер** — досмотрел серию, и она отметилась сама; субтитры .srt и .ass |
-| ⧉ | **Мини-плеер** — отдельное окно без рамки поверх всех окон, как в Discord |
-| 🎮 | **Статус в Discord** — друзья видят, что ты смотришь: «название · Серия 5 из 12» |
-| 📂 | **Автораскладка папки** — Tsuzuki сам находит тайтлы по названиям папок и понимает «2 сезон», «S2», «[группа] 1080p» |
-| 📊 | **Статистика и итоги года** — часы, жанры, серии подряд, достижения и картинка для сторис |
-| 🔔 | **Уведомления** — о новых сериях на ПК и на Android, даже когда приложение закрыто |
-| 🎲 | **Рулетка и «Для тебя»** — случайный тайтл из списка и рекомендации по любимым жанрам и студиям |
-| ⬆️ | **Автообновление** — в один клик, с проверкой файла по SHA-256 |
-| 🎨 | **Темы** — тёмная, OLED, сине-серая и светлая; свой акцентный цвет, масштаб и размер карточек |
-| 🚫 | **Без рекламы** — Kodik и AniLibria играют в своём плеере по прямым ссылкам, реклама не загружается |
-| ⤓ | **Скачивание серий** — в MP4 (ПК) или MPEG-TS (телефон/ТВ), с прогрессом, для Kodik, AniLibria и своих ссылок |
-| 📱 | **Выбор плеера** — перед просмотром: Kodik, AniLibria, свои файлы или своя ссылка |
+Сборки Tsuzuki 2.2.6. Выбери файл для своей платформы:
 
-## ⬇ Скачать
+| Платформа | Файл | Как установить |
+|---|---|---|
+| Windows 10/11 | [Установщик 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-Setup.exe) | Запусти EXE. |
+| Windows без установки | [ZIP 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-2.2.6-win.zip) | Распакуй архив целиком и запусти приложение. |
+| Android | [Телефон 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-Phone.apk) | Открой APK на телефоне. |
+| Android TV | [Телевизор 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-TV.apk) | Перенеси APK на ТВ и открой файловым менеджером. |
+| Linux x86-64 | [DEB 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-2.2.6-amd64.deb) · [Архив 2.2.6](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.6/Tsuzuki-2.2.6-x64.tar.gz) | В Debian/Ubuntu открой DEB менеджером пакетов. Для архива распакуй файлы целиком и запусти приложение из полученной папки. Если система не поддерживает изоляцию Electron, используй DEB или настрой штатную песочницу; не отключай её. |
 
-Все файлы — на странице **[последнего релиза](https://github.com/Svinota2/Tsuzuki/releases/latest)**.
+На Android при необходимости разреши установку для конкретного приложения, которым открываешь APK. Перед установкой проверь источник и сравни сумму файла с опубликованной в соответствующем выпуске, если она указана. Для старых версий Android-приложения с другой подписью заранее сохрани библиотеку перед переустановкой.
 
-| Устройство | Файл |
-|---|---|
-| 💻 Windows 10/11 | [`Tsuzuki-Setup.exe`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Setup.exe) — установщик, обновляется сам |
-| 💻 Windows без установки | [`Tsuzuki-2.1.6-win.zip`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-win.zip) |
-| 🐧 Linux (Ubuntu, Debian, Mint) | [`Tsuzuki-2.1.6-amd64.deb`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-amd64.deb) |
-| 🐧 Linux, любой дистрибутив | [`Tsuzuki-2.1.6-linux-x64.tar.gz`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-2.1.6-linux-x64.tar.gz) |
-| 📺 Android TV и приставки | [`Tsuzuki-TV.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-TV.apk) |
-| 📱 Android-телефон | [`Tsuzuki-Phone.apk`](https://github.com/Svinota2/Tsuzuki/releases/latest/download/Tsuzuki-Phone.apk) |
+[Все предыдущие выпуски](https://github.com/Svinota2/Tsuzuki/releases) остаются доступны.
 
-## 🛠 Установка
+## Возможности
 
-### Windows
-
-1. Скачай `Tsuzuki-Setup.exe` и запусти.
-2. Если Windows покажет «Система Windows защитила ваш компьютер», нажми **«Подробнее» → «Выполнить в любом случае»**.
-
-> [!NOTE]
-> Предупреждение SmartScreen появляется у всех новых программ без платной подписи кода. Проверить, что файл настоящий, можно по SHA-256 на странице релиза.
-
-### Linux
-
-```bash
-sudo apt install ./Tsuzuki-2.1.6-amd64.deb        # Ubuntu, Debian, Mint
-# или портативно:
-tar xzf Tsuzuki-2.1.6-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuzuki
-```
-
-### Android TV и телефон
-
-1. Скачай APK для своего устройства (на ТВ удобно через приложение-загрузчик или флешку).
-2. Разреши установку из неизвестных источников, когда Android спросит.
-3. Дальше Tsuzuki обновляется сам: кнопка **«Обновить»** скачает новую версию.
-
-> [!IMPORTANT]
-> На телевизор ставь `Tsuzuki-TV.apk`, на телефон — `Tsuzuki-Phone.apk`. У них разные раскладки интерфейса и разные каналы обновлений.
-
-> [!WARNING]
-> **Обновляешься на Android с 1.6.0 или старше?** С версии 1.6.1 у APK новая подпись, поэтому поверх старой версии он не встанет. Один раз: синхронизируй список с Shikimori или сделай резервную копию («Настройки»), удали старую Tsuzuki и поставь новую. Дальше обновления снова ставятся сами. На ПК это не касается.
-
-## 🚀 Возможности
-
-**Библиотека и каталог**
-- Сезоны и части франшизы в одной карточке, отдельный переключатель «OVA и спешлы»
-- Чистый поиск без клипов и промо, сортировка «Лучшие» с учётом числа оценок
-- Календарь онгоингов, история просмотра, «Продолжить просмотр»
-- «Люди»: профили пользователей Shikimori, друзья, их оценки и активность
-- Импорт списков из MyAnimeList, Shikimori, Kitsu (файл .xml), AniList (по нику) и **Anixart** (экспорт закладок .txt/.csv)
-- Общая библиотека в аккаунте Tsuzuki: вход по логину и паролю, перенос тайтлов в аккаунт и на устройство
-
-**Просмотр**
-- Выбор плеера перед просмотром: Kodik, AniLibria, свои файлы или своя ссылка
-- Kodik без рекламы: серии играют в своём плеере по прямым HLS-ссылкам, сторонний iframe не запускается
-- Скачивание серий с прогрессом: MP4 на ПК, MPEG-TS на телефоне/ТВ (папка `Movies/Tsuzuki`)
-- Свой плеер: ±10 секунд, пропуск опенинга, качество и скорость; автоотметка серий
-- Автораскладка общей папки с аниме: таблица «папка → тайтл» с процентом уверенности, ничего не привязывается без подтверждения
-
-**Статистика**
-- Часы, серии, «дней подряд», сравнение твоих оценок с оценками Shikimori
-- Итоги года: лучший месяц, любимые жанры, топ-5 постеров, картинка 1080×1920 и 1080×1080
-- Достижения
-
-**ПК**
-- Мини-плеер в отдельном окне: без рамки, поверх всех окон (булавка 📌), горячие клавиши, запоминает размер и место
-- Статус в Discord: что открыто в приложении и какая серия идёт; отключается в настройках
-- Трей, автозапуск, фоновые проверки новых серий с системными уведомлениями
-- Автообновление: тихая установка и перезапуск, на Linux — ссылка на страницу релиза
-
-**Android TV и телефон**
-- Управление с пульта, крупный интерфейс для ТВ, отдельная раскладка для телефона
-- Фоновые уведомления о новых сериях (раз в ~6 часов) и кнопка «Проверить сейчас»
-- Обновление в одно касание с проверкой SHA-256
+- Каталог, календарь и карточки помогают выбрать тайтл; библиотека хранит списки и отметки о просмотренных сериях.
+- На Windows, Linux и Android в поддерживаемом собственном плеере кнопка пропуска появляется при наличии разметки опенинга. Переход к следующей серии относится к окончанию серии, а не к её началу.
+- На Android 8+ с поддержкой «Картинка в картинке» собственный плеер предлагает кнопку «В окне». Включение зависит от разрешений системы. Внешние встроенные страницы имеют собственные ограничения. Раскладки телефона и телевизора различаются. Качество, субтитры, перемотка и оконные режимы зависят от платформы и источника.
+- Внешним каталогам, изображениям, синхронизации и онлайн-видео требуется сеть. Доступность может различаться у разных провайдеров.
 
 ## 🧩 Как устроено
 
@@ -151,35 +77,35 @@ tar xzf Tsuzuki-2.1.6-linux-x64.tar.gz   # затем chmod +x tsuzuki и ./tsuz
           └─────────────────────────────────────────────┘
 ```
 
-Данные библиотеки хранятся локально на устройстве. Наружу уходят только запросы к Shikimori, проверка обновлений на GitHub и, если ты сам разрешишь, анонимная статистика запусков. Подробно — в [политике конфиденциальности](docs/).
+Часть данных сохраняется на устройстве; сетевые функции обращаются к соответствующим сервисам. Документация находится в [docs](docs/).
 
 ## 🔧 Сборка
+
+Точные исходники текущего выпуска: [ветка release/v2.2.6](https://github.com/Svinota2/Tsuzuki/tree/release/v2.2.6) и [исходный архив релиза](https://github.com/Svinota2/Tsuzuki/releases/tag/v2.2.6). Для воспроизводимой сборки сначала переключись на этот выпуск.
 
 **ПК (Electron 45):**
 ```bash
 cd tsuzuki-src
-npm install
+npm ci
 npm start                  # запуск из исходников
 npm run build:win          # установщик Windows
 npm run build:linux        # deb и tar.gz
 npm run release            # файлы релиза + version.json
 ```
 
-**Android TV:**
+**Android TV:** (в релизном архиве платформенные ресурсы уже подготовлены; не перезаписывай их при сборке)
 ```bash
 cd tsuzuki-tv-src
-./sync-www.sh              # копирует интерфейс из tsuzuki-src
 ./gradlew assembleRelease
 ```
 
-**Android-телефон:**
+**Android-телефон:** (используй подготовленные ресурсы)
 ```bash
 cd tsuzuki-phone-src
-./sync-www.sh ../tsuzuki-src ../tsuzuki-tv-src
 ./gradlew assembleRelease
 ```
 
-**Релиз:** `node tools/make-release.mjs` в `tsuzuki-src` собирает файлы с постоянными именами, считает SHA-256 и пишет `version*.json` для автообновления. Перед публикацией обнови описание и бейдж версии: `node tools/update-readme.mjs` (подставит номер версии из `package.json`).
+**Релиз:** `node tools/make-release.mjs` в `tsuzuki-src` собирает файлы с постоянными именами, считает SHA-256 и пишет `version*.json` для автообновления. Перед публикацией сверяй версии, имена файлов и SHA-256 по фактическим собранным артефактам.
 
 > [!WARNING]
 > Ключ подписи и пароли в репозитории не хранятся. Для релизной сборки Android нужен `keystore.properties` рядом с проектом — создать ключ и этот файл: `tsuzuki-src\tools\make-keystore.bat`. Храни ключ в надёжном месте: без того же ключа обновление не встанет поверх установленной версии.
@@ -208,25 +134,3 @@ Tsuzuki/
   Сделано с любовью к аниме · <a href="https://t.me/TsuzukiAnime">t.me/TsuzukiAnime</a><br>
   <sub>続き (tsuzuki) — по-японски «продолжение»</sub>
 </p>
-
----
-
-## ✈ Telegram Mini App
-
-Tsuzuki теперь можно открыть прямо в Telegram:
-
-**[@TsuzukiMiniApp_bot](https://t.me/TsuzukiMiniApp_bot?startapp)** — кнопка **«Открыть в Telegram»** также есть на главной странице веб-версии.
-
-- каталог, поиск, карточки и плеер внутри Telegram;
-- вход в тот же аккаунт Tsuzuki;
-- друзья, библиотека друга, приватность и достижения;
-- кастомные аватарки;
-- безопасные отступы, BackButton и работа с клавиатурой.
-
-## 👥 Друзья и приватность
-
-- поиск человека по логину;
-- заявки в друзья и список друзей;
-- библиотека друга — тайтлы, статусы и число серий;
-- видимость библиотеки: всем друзьям, никому или отдельно для каждого;
-- достижения в профиле и общие аватарки.
