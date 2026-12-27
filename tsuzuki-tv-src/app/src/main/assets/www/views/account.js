@@ -1,6 +1,6 @@
 import * as store from '../store.js';
 import { CONFIG } from '../config.js';
-import { api as request } from './cloud-api.js';
+import { api as request, storedIdentity } from './cloud-api.js';
 import { mountAuth } from './auth-form.js';
 import { syncNow } from '../api/cloud-sync.js';
 import { ACHIEVEMENTS } from '../achievements.js'; // ИЗМЕНЕНО В 1.9.5: общая синхронизация
@@ -72,6 +72,7 @@ export async function render(root) {
   }
 
   function form() {
+    syncBadge.textContent='Не выполнен вход';
     box.className='box account-auth-box';
     const intro=element('div',null,'account-auth-intro');
     intro.append(
@@ -251,14 +252,17 @@ export async function render(root) {
     try { await library(); }
     catch(error){
       if(!page.isConnected || login!==owner) return;
-      if(error.status===401){
+      if(error.status===401 && !storedIdentity()){
         login=null;
         form();
         feedback.textContent='Сессия истекла. Войди ещё раз.';
         return;
       }
+      syncBadge.textContent='Библиотека не загружена';
+      if(storedIdentity()?.login && storedIdentity().login!==owner){login=null;await restoreProfile();return;}
       box.replaceChildren(element('h3',owner),
-        element('p','Вход выполнен. Не удалось загрузить библиотеку. '+error.message,'muted'),
+        element('p','Вход сохранён. Облачная библиотека пока недоступна. '+error.message,'muted'),
+        element('p','Тайтлы и история на устройстве остаются доступны. Можно повторить загрузку позже.','muted'),
         button('Повторить загрузку',openProfile),
         button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
     }
@@ -266,7 +270,13 @@ export async function render(root) {
   async function library() {
     const current=++revision;
     const owner=login;
-    const rows=await request('library');
+    let rows;
+    try { rows=await request('library'); }
+    catch(error) {
+      if(current===revision && page.isConnected && login===owner)
+        syncBadge.textContent='Библиотека не синхронизирована';
+      throw error;
+    }
     if(current!==revision || !page.isConnected || !login || login!==owner) return;
     syncBadge.textContent='Автосинхронизация';
     box.className='box account-box';
@@ -362,14 +372,29 @@ export async function render(root) {
     box.append(list);
   }
 
-  // Форму показываем сразу — страница не должна зависать без ответа Supabase.
-  form();
-  try {
-    const me=await request('me');
-    if(!login && me.login && page.isConnected){ login=me.login; await openProfile(); }
-  } catch(e) {
-    if(!login && page.isConnected) feedback.textContent=e.message;
+  async function restoreProfile(){
+    const saved=storedIdentity();
+    if(!saved){form();return;}
+    syncBadge.textContent='Подключение…';
+    box.replaceChildren(element('p','Открываем профиль…','muted'));
+    try {
+      const me=await request('me');
+      if(!page.isConnected) return;
+      if(!me.login){form();return;}
+      login=me.login;feedback.textContent='';await openProfile();
+    } catch(e) {
+      if(!page.isConnected) return;
+      syncBadge.textContent='Не синхронизировано';
+      feedback.textContent=e.message;
+      const currentIdentity=storedIdentity();
+      if(!currentIdentity){form();return;}
+      box.replaceChildren(element('h3',currentIdentity.login || 'Твой профиль'),
+        element('p','Не удалось подтвердить соединение. Вход сохранён на устройстве.','muted'),
+        button('Повторить подключение',restoreProfile),
+        button('Выйти на этом устройстве',async()=>{await request('logout','POST',{}); login=null;feedback.textContent='';form();},'btn btn-ghost'));
+    }
   }
+  await restoreProfile();
 
   const refreshFromCloud=()=>{
     if(login) syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';

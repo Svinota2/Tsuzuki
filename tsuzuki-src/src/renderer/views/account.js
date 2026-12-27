@@ -1,6 +1,6 @@
 import * as store from '../store.js';
 import { CONFIG } from '../config.js';
-import { api as request } from './cloud-api.js';
+import { api as request, hasStoredSession } from './cloud-api.js';
 import { mountAuth } from './auth-form.js';
 import { syncNow } from '../api/cloud-sync.js';
 import { ACHIEVEMENTS } from '../achievements.js'; // ИЗМЕНЕНО В 1.9.5: общая синхронизация
@@ -246,12 +246,12 @@ export async function render(root) {
   let revision=0;
   async function openProfile(){
     box.className='box account-box';
-    box.replaceChildren(element('h3',login),element('p','Вход выполнен. Загружаем библиотеку…','muted'));
+    box.replaceChildren(element('h3',login),element('p','Вход выполнен. Подключаемся к библиотеке (до 30 секунд)…','muted'));
     const owner=login;
     try { await library(); }
     catch(error){
       if(!page.isConnected || login!==owner) return;
-      if(error.status===401){
+      if(error.status===401 && !error.libraryDenied && !hasStoredSession()){
         login=null;
         form();
         feedback.textContent='Сессия истекла. Войди ещё раз.';
@@ -362,20 +362,44 @@ export async function render(root) {
     box.append(list);
   }
 
-  // Форму показываем сразу — страница не должна зависать без ответа Supabase.
-  form();
-  try {
-    const me=await request('me');
-    if(!login && me.login && page.isConnected){ login=me.login; await openProfile(); }
-  } catch(e) {
-    if(!login && page.isConnected) feedback.textContent=e.message;
+  // A saved session is not an authenticated user until the service confirms it.
+  let onlineRetry=null, autoRecheckAvailable=true;
+  function detachOnlineRetry(){ if(onlineRetry){window.removeEventListener('online',onlineRetry);onlineRetry=null;} }
+  async function checkSession(){
+    detachOnlineRetry();
+    if(!hasStoredSession()) {form();return;}
+    box.className='box account-box';
+    box.replaceChildren(element('p','Проверяем сохранённый вход…','muted'));
+    feedback.textContent='';
+    try {
+      const me=await request('me');
+      if(!page.isConnected || login) return;
+      if(me?.login) {login=me.login;await openProfile();} else form();
+    } catch(e) {
+      if(!page.isConnected || login) return;
+      if(!hasStoredSession()){form();feedback.textContent=e.message;return;}
+      if(autoRecheckAvailable){
+        onlineRetry=()=>{
+          detachOnlineRetry();autoRecheckAvailable=false;
+          if(page.isConnected && !login && hasStoredSession()) void checkSession();
+        };
+        window.addEventListener('online',onlineRetry,{once:true});
+      }
+      box.replaceChildren(element('h3','Не удалось проверить сохранённый вход'),
+        element('p','Пароль заново вводить не нужно. Когда сеть вернётся, попробуем ещё раз. Можно также нажать «Повторить подключение».','muted'),
+        button('Повторить подключение',checkSession),
+        button('Другой аккаунт',async()=>{detachOnlineRetry();feedback.textContent='';form();},'btn btn-ghost'));
+      feedback.textContent=e.message;
+    }
   }
+  await checkSession();
 
   const refreshFromCloud=()=>{
     if(login) syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';
   };
   window.addEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   return ()=>{
+    detachOnlineRetry();
     revision++;
     window.removeEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   };

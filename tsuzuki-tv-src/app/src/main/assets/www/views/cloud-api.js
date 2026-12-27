@@ -6,38 +6,122 @@ let refresh;
 function readSession() {
   try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }
 }
-function saveSession(data) {
+function saveSession(data, previousLogin) {
+  const expiry=Number(data?.expires_at || Math.floor(Date.now()/1000)+Number(data?.expires_in));
+  if(typeof data?.access_token!=='string' || !data.access_token ||
+     typeof data?.refresh_token!=='string' || !data.refresh_token || !Number.isFinite(expiry))
+    throw Error('Сервер аккаунтов вернул неполные данные входа.');
   const session = {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
-    expires_at: data.expires_at || Math.floor(Date.now() / 1000) + data.expires_in
+    login: typeof data.user?.email === "string" ? displayLogin(data.user.email) : previousLogin,
+    expires_at: expiry
   };
   localStorage.setItem(sessionKey, JSON.stringify(session));
   return session;
 }
+export function storedIdentity() { const s=readSession(); return s?.access_token ? { login:s.login || null } : null; }
 function clearSession() { localStorage.removeItem(sessionKey); }
 
-async function call(path, { method = 'GET', body, session, prefer } = {}) {
+const channel = undefined; // TV uses the WebView HTTPS client.
+const pending = new Map();
+let sequence = 0;
+const networkErrors = {
+  dns: 'Не удалось найти сервер аккаунтов Tsuzuki. Попробуй другую сеть или проверь частный DNS.',
+  tls: 'Не удалось проверить сертификат сервера. Проверь дату и время телефона.',
+  timeout: 'Сервер аккаунтов Tsuzuki не ответил вовремя. Повтори попытку.',
+  network: 'Нет соединения с сервером аккаунтов Tsuzuki. Попробуй переключиться между Wi-Fi и мобильной сетью.'
+};
+if (channel) channel.onmessage = event => {
+  let packet;
+  try { packet = JSON.parse(event.data); } catch { return; }
+  pending.get(packet.id)?.(packet);
+};
+function networkError(kind) {
+  return Object.assign(Error(networkErrors[kind] || networkErrors.network), {kind});
+}
+function androidRequest(path, body, session, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(()=>finish({error:'timeout'}), timeoutMs);
+    function finish(packet) {
+      pending.delete(id);
+      clearTimeout(timer);
+      if (packet.error) return reject(networkError(packet.error));
+      resolve({status:packet.status,ok:packet.status>=200 && packet.status<300,text:async()=>packet.text});
+    }
+    pending.set(id,finish);
+    try { channel.postMessage(JSON.stringify({id,path,body,key:publishableKey,token:session?.access_token})); }
+    catch { finish({error:'network'}); }
+  });
+}
+
+// Exactly one retry budget per profile or complete library read. The original
+// provider/route is unchanged; authentication, writes and access denials are not retried.
+const retryBudget = () => ({left:1, deadline:Date.now()+50000});
+const mayRetry = error => ['timeout','network'].includes(error?.kind) ||
+  [502,503,504].includes(error?.status);
+const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+function assertSameSession(session) {
+  if(session && readSession()?.access_token!==session.access_token)
+    throw Error('Аккаунт изменился. Открой профиль снова.');
+}
+
+async function call(path, { method = 'GET', body, session, prefer, budget } = {}) {
   if (!configured) throw Error('Облачные аккаунты ещё не подключены.');
   const headers = { apikey: publishableKey };
   if (session) headers.Authorization = 'Bearer ' + session.access_token;
   if (body) headers['Content-Type'] = 'application/json';
   if (prefer) headers.Prefer = prefer;
-  let response;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    response = await fetch(projectUrl + path, {
-      method, headers, credentials: 'omit', redirect: 'error',
-      signal: controller.signal, body: body && JSON.stringify(body)
-    });
-  } catch {
-    throw Error('Не удалось подключиться к аккаунту Tsuzuki. Проверьте интернет.');
-  } finally {
-    clearTimeout(timer);
+  const libraryRead = method === 'GET' && path.startsWith('/rest/v1/tsuzuki_library?select=');
+  const retryableRead = method==='GET' && (path==='/auth/v1/user' || libraryRead);
+  const readBudget = retryableRead ? (budget || retryBudget()) : null;
+  const native = channel && projectUrl === 'https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud' &&
+    ((method === 'POST' && path === '/auth/v1/token?grant_type=password') ||
+     (method === 'GET' && (path === '/auth/v1/user' || libraryRead)));
+  const remaining = () => readBudget ? readBudget.deadline-Date.now() : Infinity;
+  async function webRequest(timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response=await fetch(projectUrl + path, {
+        method, headers, credentials:'omit', redirect:'error',
+        signal:controller.signal, body: body && JSON.stringify(body)
+      });
+      // Keep the timeout active while downloading the response body too.
+      return {status:response.status,ok:response.ok,raw:await response.text()};
+    } catch {
+      throw networkError(controller.signal.aborted ? 'timeout' : 'network');
+    } finally { clearTimeout(timer); }
   }
-  const raw = await response.text();
-  const data = raw ? JSON.parse(raw) : null;
+  async function oneAttempt() {
+    if(retryableRead) assertSameSession(session);
+    const timeoutMs=Math.min(native ? 23000 : 15000, remaining());
+    if(timeoutMs<=0) throw networkError('timeout');
+    if(native) {
+      const response=await androidRequest(path,body,session,timeoutMs);
+      return {status:response.status,ok:response.ok,raw:await response.text()};
+    }
+    return webRequest(timeoutMs);
+  }
+  async function requestOnce() {
+    const response=await oneAttempt();
+    if(response.status>=500)
+      throw Object.assign(Error('Сервис аккаунтов временно недоступен (HTTP '+response.status+').'),{status:response.status});
+    return response;
+  }
+  let response;
+  try { response=await requestOnce(); }
+  catch(error) {
+    if(!readBudget || readBudget.left<=0 || !mayRetry(error) || remaining()<1000) throw error;
+    readBudget.left--;
+    await delay(700);
+    // Same HTTPS client/URL, once; no fallback to another route, no automatic writes.
+    response=await requestOnce();
+  }
+  let data;
+  try { data=response.raw ? JSON.parse(response.raw) : null; }
+  catch { throw Object.assign(Error('Сервер аккаунтов вернул неожиданный ответ (HTTP '+response.status+').'),{status:response.status}); }
   if (!response.ok) {
     const messages = {
       invalid_credentials: 'Проверьте логин и пароль.',
@@ -46,26 +130,26 @@ async function call(path, { method = 'GET', body, session, prefer } = {}) {
       weak_password: 'Выберите более надёжный пароль.'
     };
     throw Object.assign(new Error(messages[data?.error_code ?? data?.code] ||
-      (response.status === 429 ? 'Слишком много запросов. Попробуйте позже.' : 'Запрос отклонён. Попробуйте снова.')), { status: response.status });
+      (response.status === 429 ? 'Слишком много запросов. Попробуйте позже.' : 'Запрос отклонён. Попробуйте снова.')), { status: response.status, code: data?.error_code ?? data?.code });
   }
   return data;
 }
 
-export async function validSession() {
+export async function validSession(rejectedAccess) {
   const session = readSession();
   if (!session) return null;
-  if (session.expires_at > Date.now() / 1000 + 45) return session;
+  if (session.access_token !== rejectedAccess && session.expires_at > Date.now() / 1000 + 45) return session;
   if (refresh) return refresh;
   const renew = async () => {
     const current = readSession();
-    if (!current || current.expires_at > Date.now() / 1000 + 45) return current;
+    if (!current || (current.access_token !== rejectedAccess && current.expires_at > Date.now() / 1000 + 45)) return current;
     try {
       const result = await call('/auth/v1/token?grant_type=refresh_token', {
         method: 'POST', body: { refresh_token: current.refresh_token }
       });
-      return readSession()?.refresh_token === current.refresh_token ? saveSession(result) : readSession();
+      return readSession()?.refresh_token === current.refresh_token ? saveSession(result,current.login) : readSession();
     } catch (error) {
-      if (![400, 401, 403].includes(error.status)) throw error;
+      if (!['refresh_token_not_found','refresh_token_already_used','session_not_found','user_not_found','invalid_grant'].includes(error.code)) throw error;
       if (readSession()?.refresh_token === current.refresh_token) clearSession();
       return readSession();
     }
@@ -110,15 +194,31 @@ export async function api(path, method = 'GET', body) {
     return { login: displayLogin(result.user.email) };
   }
   if (path === 'me' && !configured) return { login: null };
+  if (path === 'logout') {
+    const previous=readSession();
+    clearSession();
+    if(previous?.access_token) await call('/auth/v1/logout?scope=local',{method:'POST',session:previous}).catch(()=>{});
+    return;
+  }
   const session = await validSession();
   if (path === 'me') {
     if (!session) return { login: null };
-    try { return { login: displayLogin((await call('/auth/v1/user', { session })).email) }; }
-    catch(e) { if (e.status !== 401 && e.status !== 403) throw e; if(readSession()?.access_token === session.access_token) clearSession(); return { login: null }; }
-  }
-  if (path === 'logout') {
-    if (session) await call('/auth/v1/logout?scope=local', { method, session });
-    clearSession(); return;
+    const getLogin=async(active)=>{
+      const user=await call('/auth/v1/user',{session:active});
+      if(typeof user?.email!=='string') throw Error('Не удалось проверить профиль.');
+      const latest=readSession();
+      if(latest?.access_token!==active.access_token) throw Error('Аккаунт изменился. Открой профиль снова.');
+      const login=displayLogin(user.email);
+      if(latest.login!==login) localStorage.setItem(sessionKey,JSON.stringify({...latest,login}));
+      return {login};
+    };
+    try{return await getLogin(session);}
+    catch(e){
+      if(e.status!==401) throw e;
+      const renewed=await validSession(session.access_token);
+      if(!renewed) return {login:null};
+      return getLogin(renewed);
+    }
   }
   if (!session) throw Object.assign(Error('Войдите в аккаунт.'), { status: 401 });
   if (path === 'friends') {
@@ -181,11 +281,24 @@ export async function api(path, method = 'GET', body) {
     const entries = [];
     const limit = 500;
     let last = 0;
+    const budget = retryBudget();
     for (;;) {
-      const page = await call(table + '?select=id,title,poster,status,watched&order=id&limit=' + limit + '&id=gt.' + last, { session });
+      const query = new URLSearchParams({select:'id,title,poster,status,watched', order:'id', limit:String(limit), id:'gt.'+last});
+      const page = await call(table + '?' + query, { session, budget });
+      // Never interpret a partial or malformed response as an empty cloud library.
+      if(!Array.isArray(page) || page.length>limit)
+        throw Error('Библиотека вернула неполный или неожиданный ответ.');
+      for(const row of page) {
+        const id=Number(row?.id);
+        if(!Number.isSafeInteger(id) || id<=last)
+          throw Error('Библиотека вернула неверный порядок записей.');
+        last=id;
+      }
       entries.push(...page);
-      if (page.length < limit) return entries;
-      last = page.at(-1).id;
+      if(page.length<limit) {
+        assertSameSession(session);
+        return entries;
+      }
     }
   }
   if (method === 'POST') return call(table + '?on_conflict=user_id,id', {

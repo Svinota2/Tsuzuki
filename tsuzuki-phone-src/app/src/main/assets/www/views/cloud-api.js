@@ -7,11 +7,15 @@ function readSession() {
   try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }
 }
 function saveSession(data, previousLogin) {
+  const expiry=Number(data?.expires_at || Math.floor(Date.now()/1000)+Number(data?.expires_in));
+  if(typeof data?.access_token!=='string' || !data.access_token ||
+     typeof data?.refresh_token!=='string' || !data.refresh_token || !Number.isFinite(expiry))
+    throw Error('Сервер аккаунтов вернул неполные данные входа.');
   const session = {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     login: typeof data.user?.email === "string" ? displayLogin(data.user.email) : previousLogin,
-    expires_at: data.expires_at || Math.floor(Date.now() / 1000) + data.expires_in
+    expires_at: expiry
   };
   localStorage.setItem(sessionKey, JSON.stringify(session));
   return session;
@@ -33,14 +37,17 @@ if (channel) channel.onmessage = event => {
   try { packet = JSON.parse(event.data); } catch { return; }
   pending.get(packet.id)?.(packet);
 };
-function androidRequest(path, body, session) {
+function networkError(kind) {
+  return Object.assign(Error(networkErrors[kind] || networkErrors.network), {kind});
+}
+function androidRequest(path, body, session, timeoutMs) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
-    const timer = setTimeout(()=>finish({error:'timeout'}), 23000);
+    const timer = setTimeout(()=>finish({error:'timeout'}), timeoutMs);
     function finish(packet) {
       pending.delete(id);
       clearTimeout(timer);
-      if (packet.error) return reject(Error(networkErrors[packet.error] || networkErrors.network));
+      if (packet.error) return reject(networkError(packet.error));
       resolve({status:packet.status,ok:packet.status>=200 && packet.status<300,text:async()=>packet.text});
     }
     pending.set(id,finish);
@@ -49,47 +56,72 @@ function androidRequest(path, body, session) {
   });
 }
 
-async function call(path, { method = 'GET', body, session, prefer } = {}) {
+// Exactly one retry budget per profile or complete library read. The original
+// provider/route is unchanged; authentication, writes and access denials are not retried.
+const retryBudget = () => ({left:1, deadline:Date.now()+50000});
+const mayRetry = error => ['timeout','network'].includes(error?.kind) ||
+  [502,503,504].includes(error?.status);
+const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+function assertSameSession(session) {
+  if(session && readSession()?.access_token!==session.access_token)
+    throw Error('Аккаунт изменился. Открой профиль снова.');
+}
+
+async function call(path, { method = 'GET', body, session, prefer, budget } = {}) {
   if (!configured) throw Error('Облачные аккаунты ещё не подключены.');
   const headers = { apikey: publishableKey };
   if (session) headers.Authorization = 'Bearer ' + session.access_token;
   if (body) headers['Content-Type'] = 'application/json';
   if (prefer) headers.Prefer = prefer;
-  async function webRequest() {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    try {
-      return await fetch(projectUrl + path, {
-        method, headers, credentials: 'omit', redirect: 'error',
-        signal: controller.signal, body: body && JSON.stringify(body)
-      });
-    } catch {
-      throw Error(controller.signal.aborted ? networkErrors.timeout : networkErrors.network);
-    } finally { clearTimeout(timer); }
-  }
-
   const libraryRead = method === 'GET' && path.startsWith('/rest/v1/tsuzuki_library?select=');
+  const retryableRead = method==='GET' && (path==='/auth/v1/user' || libraryRead);
+  const readBudget = retryableRead ? (budget || retryBudget()) : null;
   const native = channel && projectUrl === 'https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud' &&
     ((method === 'POST' && path === '/auth/v1/token?grant_type=password') ||
      (method === 'GET' && (path === '/auth/v1/user' || libraryRead)));
-  let response = native ? await androidRequest(path,body,session) : await webRequest();
-  let raw = await response.text();
-  let data;
-  // A non-JSON 400 for a read can be a transport/gateway rejection; retry
-  // once through the other built-in HTTPS client on the same origin. Do
-  // not retry credentials, writes, access denials, rate/region limits.
-  try { data = raw ? JSON.parse(raw) : null; }
-  catch {
-    if (native && (libraryRead || path === '/auth/v1/user') && response.status === 400) {
-      response = await webRequest();
-      raw = await response.text();
-      try { data = raw ? JSON.parse(raw) : null; } catch { data = undefined; }
-    }
-    if (data === undefined) {
-      throw Error('Сервер аккаунтов вернул неожиданный ответ (HTTP ' + response.status + ').');
-    }
+  const remaining = () => readBudget ? readBudget.deadline-Date.now() : Infinity;
+  async function webRequest(timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response=await fetch(projectUrl + path, {
+        method, headers, credentials:'omit', redirect:'error',
+        signal:controller.signal, body: body && JSON.stringify(body)
+      });
+      // Keep the timeout active while downloading the response body too.
+      return {status:response.status,ok:response.ok,raw:await response.text()};
+    } catch {
+      throw networkError(controller.signal.aborted ? 'timeout' : 'network');
+    } finally { clearTimeout(timer); }
   }
-  if (response.status >= 500) throw Error('Сервис аккаунтов временно недоступен (HTTP ' + response.status + ').');
+  async function oneAttempt() {
+    if(retryableRead) assertSameSession(session);
+    const timeoutMs=Math.min(native ? 23000 : 15000, remaining());
+    if(timeoutMs<=0) throw networkError('timeout');
+    if(native) {
+      const response=await androidRequest(path,body,session,timeoutMs);
+      return {status:response.status,ok:response.ok,raw:await response.text()};
+    }
+    return webRequest(timeoutMs);
+  }
+  async function requestOnce() {
+    const response=await oneAttempt();
+    if(response.status>=500)
+      throw Object.assign(Error('Сервис аккаунтов временно недоступен (HTTP '+response.status+').'),{status:response.status});
+    return response;
+  }
+  let response;
+  try { response=await requestOnce(); }
+  catch(error) {
+    if(!readBudget || readBudget.left<=0 || !mayRetry(error) || remaining()<1000) throw error;
+    readBudget.left--;
+    await delay(700);
+    // Same HTTPS client/URL, once; no fallback to another route, no automatic writes.
+    response=await requestOnce();
+  }
+  let data;
+  try { data=response.raw ? JSON.parse(response.raw) : null; }
+  catch { throw Object.assign(Error('Сервер аккаунтов вернул неожиданный ответ (HTTP '+response.status+').'),{status:response.status}); }
   if (!response.ok) {
     const messages = {
       invalid_credentials: 'Проверьте логин и пароль.',
@@ -249,13 +281,24 @@ export async function api(path, method = 'GET', body) {
     const entries = [];
     const limit = 500;
     let last = 0;
+    const budget = retryBudget();
     for (;;) {
       const query = new URLSearchParams({select:'id,title,poster,status,watched', order:'id', limit:String(limit), id:'gt.'+last});
-      const page = await call(table + '?' + query, { session });
-      if (!Array.isArray(page)) throw Error('Не удалось прочитать данные библиотеки.');
+      const page = await call(table + '?' + query, { session, budget });
+      // Never interpret a partial or malformed response as an empty cloud library.
+      if(!Array.isArray(page) || page.length>limit)
+        throw Error('Библиотека вернула неполный или неожиданный ответ.');
+      for(const row of page) {
+        const id=Number(row?.id);
+        if(!Number.isSafeInteger(id) || id<=last)
+          throw Error('Библиотека вернула неверный порядок записей.');
+        last=id;
+      }
       entries.push(...page);
-      if (page.length < limit) return entries;
-      last = page.at(-1).id;
+      if(page.length<limit) {
+        assertSameSession(session);
+        return entries;
+      }
     }
   }
   if (method === 'POST') return call(table + '?on_conflict=user_id,id', {

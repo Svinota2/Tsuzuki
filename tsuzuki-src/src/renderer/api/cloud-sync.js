@@ -22,6 +22,7 @@ let timer = null;
 let pushTimer = null;
 let unsubscribe = null;
 let inFlight = false;
+let failedSyncs = 0, retryAt = 0;
 let applyingRemote = false;
 let startedAt = 0;
 let tickCount = 0;
@@ -238,6 +239,7 @@ async function tick() {
   if (!sub) return;
   if (sub !== accountId) {
     accountId = sub;
+    failedSyncs=0;retryAt=0;
     lastRemote = new Map();
     lastRemoteContinue = '';
     continueReady = false;
@@ -246,12 +248,18 @@ async function tick() {
     firstPull = true;
     loadSnapshot();
   }
+  if(performance.now()<retryAt)return;
   inFlight = true;
   tickCount += 1;
   try {
     await pushLocalChanges();
     await pullRemote();
+    failedSyncs=0;retryAt=0;
   } catch (error) {
+    // Background polling is not an aggressive retry loop after a failed read.
+    failedSyncs=Math.min(failedSyncs+1,6);
+    retryAt=performance.now()+Math.min(60000,1000*Math.pow(2,failedSyncs));
+
     if (error && error.status !== 401) console.warn('Облачная синхронизация:', error.message || error);
   } finally {
     inFlight = false;
@@ -309,4 +317,5 @@ export function stopCloudSync() {
   tickCount = 0;
   inFlight = false;
   accountId = null;
+  failedSyncs=0;retryAt=0;
 }

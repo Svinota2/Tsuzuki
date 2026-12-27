@@ -1,10 +1,11 @@
-import { api } from './cloud-api.js';
+import { api, warmAccountAuth, awaitAuthWarmBriefly } from './cloud-api.js';
 
 export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass = '', buttonClass = '' }) {
   const form = document.createElement('form');
   form.className = 'tsuzuki-auth';
   root.replaceChildren(form);
-  let login = '';
+  let login = '', submitting=false;
+  warmAccountAuth(); // Wake Auth while the user is entering credentials.
 
   function field(label, properties) {
     const wrapper = document.createElement('label');
@@ -38,18 +39,22 @@ export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass
     toggle.onclick = () => { login = name.value; notify(''); draw(registering ? 'login' : 'register'); form.querySelector('input').focus(); };
     form.onsubmit = async event => {
       event.preventDefault();
-      notify('');
+      if(submitting) return;
+      submitting=true;form.setAttribute('aria-busy','true');
+      notify('Подключаемся к серверу аккаунтов…');
       const controls = [...form.elements];
       controls.forEach(node => { node.disabled = true; });
       try {
         if (repeated && repeated.value !== password.value) throw Error('Пароли не совпадают.');
         if (registering && new TextEncoder().encode(password.value).length > 72) throw Error('Выбери пароль покороче.');
+        await awaitAuthWarmBriefly();
         const result = await api(mode, 'POST', { login: name.value, password: password.value });
-        form.reset();
+        notify('');form.reset();
         await onLogin(result.login);
       } catch (error) {
         notify(error.message);
       } finally {
+        submitting=false;form.removeAttribute('aria-busy');
         controls.forEach(node => { node.disabled = false; });
       }
     };

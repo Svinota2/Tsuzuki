@@ -261,7 +261,8 @@ export async function render(root) {
       syncBadge.textContent='Библиотека не загружена';
       if(storedIdentity()?.login && storedIdentity().login!==owner){login=null;await restoreProfile();return;}
       box.replaceChildren(element('h3',owner),
-        element('p','Вход выполнен. Не удалось загрузить библиотеку. '+error.message,'muted'),
+        element('p','Вход сохранён. Облачная библиотека пока недоступна. '+error.message,'muted'),
+        element('p','Тайтлы и история на устройстве остаются доступны. Можно повторить загрузку позже.','muted'),
         button('Повторить загрузку',openProfile),
         button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
     }
@@ -269,7 +270,13 @@ export async function render(root) {
   async function library() {
     const current=++revision;
     const owner=login;
-    const rows=await request('library');
+    let rows;
+    try { rows=await request('library'); }
+    catch(error) {
+      if(current===revision && page.isConnected && login===owner)
+        syncBadge.textContent='Библиотека не синхронизирована';
+      throw error;
+    }
     if(current!==revision || !page.isConnected || !login || login!==owner) return;
     syncBadge.textContent='Автосинхронизация';
     box.className='box account-box';
