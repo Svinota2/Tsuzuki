@@ -32,15 +32,15 @@
 
 ## Скачать для своего устройства
 
-Сборки Tsuzuki 2.2.7. Выбери файл для своей платформы:
+Сборки Tsuzuki 2.2.8. Выбери файл для своей платформы:
 
 | Платформа | Файл | Как установить |
 |---|---|---|
-| Windows 10/11 | [Установщик 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-Setup.exe) | Запусти EXE. |
-| Windows без установки | [ZIP 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-2.2.7-win.zip) | Распакуй архив целиком и запусти приложение. |
-| Android | [Телефон 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-Phone.apk) | Открой APK на телефоне. |
-| Android TV | [Телевизор 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-TV.apk) | Перенеси APK на ТВ и открой файловым менеджером. |
-| Linux x86-64 | [DEB 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-2.2.7-amd64.deb) · [Архив 2.2.7](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.7/Tsuzuki-2.2.7-x64.tar.gz) | В Debian/Ubuntu открой DEB менеджером пакетов. Для архива распакуй файлы целиком и запусти приложение из полученной папки. Если система не поддерживает изоляцию Electron, используй DEB или настрой штатную песочницу; не отключай её. |
+| Windows 10/11 | [Установщик 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-Setup.exe) | Запусти EXE. |
+| Windows без установки | [ZIP 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-2.2.8-win.zip) | Распакуй архив целиком и запусти приложение. |
+| Android | [Телефон 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-Phone.apk) | Открой APK на телефоне. |
+| Android TV | [Телевизор 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-TV.apk) | Перенеси APK на ТВ и открой файловым менеджером. |
+| Linux x86-64 | [DEB 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-2.2.8-amd64.deb) · [Архив 2.2.8](https://github.com/Svinota2/Tsuzuki/releases/download/v2.2.8/Tsuzuki-2.2.8-x64.tar.gz) | В Debian/Ubuntu открой DEB менеджером пакетов. Для архива распакуй файлы целиком и запусти приложение из полученной папки. Если система не поддерживает изоляцию Electron, используй DEB или настрой штатную песочницу; не отключай её. |
 
 На Android при необходимости разреши установку для конкретного приложения, которым открываешь APK. Перед установкой проверь источник и сравни сумму файла с опубликованной в соответствующем выпуске, если она указана. Для старых версий Android-приложения с другой подписью заранее сохрани библиотеку перед переустановкой.
 
@@ -81,7 +81,7 @@
 
 ## 🔧 Сборка
 
-Точные исходники текущего выпуска: [ветка release/v2.2.7](https://github.com/Svinota2/Tsuzuki/tree/release/v2.2.7) и [исходный архив релиза](https://github.com/Svinota2/Tsuzuki/releases/tag/v2.2.7). Для воспроизводимой сборки сначала переключись на этот выпуск.
+Точные исходники текущего выпуска: [ветка release/v2.2.8](https://github.com/Svinota2/Tsuzuki/tree/release/v2.2.8) и [исходный архив релиза](https://github.com/Svinota2/Tsuzuki/releases/tag/v2.2.8). Для воспроизводимой сборки сначала переключись на этот выпуск.
 
 **ПК (Electron 45):**
 ```bash
