@@ -56,14 +56,100 @@ function strictLibraryRow(row,last){
 }
 function milliseconds(v){return v!=null && v!=='' && Number.isFinite(Number(v)) && Number(v)>=0?Math.round(Number(v)):null;}
 function timestamp(v){const t=Date.parse(v||'');return Number.isFinite(t)?t:0;}
-function mergeRows(existing,incoming,timeKey){
-  const merged=new Map();
-  for(const item of [...existing,...incoming]){
-    if(!item||item.id==null||!item.title||!item.episode)continue;
-    const key=String(item.id), prev=merged.get(key);
-    if(!prev || timestamp(item[timeKey]||item.at)>=timestamp(prev[timeKey]||prev.at))merged.set(key,item);
+// Watch state v1 uses a dedicated RLS table. Auth metadata is deliberately not
+// read or written here; the operator must finish the lossless migration first.
+// A short, server-issued bearer is still required. No alternate host or bypass.
+const watchTable='/rest/v1/tsuzuki_watch_state_v1';
+const watchPath=(kind,revision)=>watchTable+'?'+new URLSearchParams({
+  select:'kind,entries,revision',kind:'eq.'+kind,...(revision==null?{}:{revision:'eq.'+revision})
+});
+const watchTimestamp=(kind,row)=>Date.parse(kind==='progress'?(row.progressAt||row.at):row.at);
+function validWatchEntry(kind,row){
+  return row && typeof row==='object' && !Array.isArray(row) &&
+    /^-?[0-9]{1,39}$/.test(String(row.id??'')) && typeof row.title==='string' && row.title.trim() &&
+    (typeof row.episode==='number'||typeof row.episode==='string') && /^[0-9]{1,16}$/.test(String(row.episode)) && Number.isSafeInteger(Number(row.episode)) && Number(row.episode)>0 &&
+    Number.isFinite(watchTimestamp(kind,row));
+}
+function validateWatchRow(kind,data,allowEmpty=false){
+  if(!Array.isArray(data)||data.length>1)throw Error('Сервер не подтвердил целостность истории просмотра.');
+  if(!data.length){if(allowEmpty)return null;throw Error('Сервер не подтвердил сохранение истории просмотра.');}
+  const row=data[0];
+  if(row?.kind!==kind || !Number.isSafeInteger(Number(row.revision)) || Number(row.revision)<1 ||
+     !Array.isArray(row.entries) || row.entries.length>30 || !row.entries.every(e=>validWatchEntry(kind,e)) ||
+     new Set(row.entries.map(e=>String(e.id))).size!==row.entries.length)
+    throw Error('Сервер вернул неполные данные истории. Локальные данные не изменены.');
+  return {...row,revision:Number(row.revision)};
+}
+function cloudSchemaError(error){
+  if(['42P01','PGRST205','PGRST204','42703'].includes(error?.code))
+    return Object.assign(Error('Новое хранилище истории ещё не настроено. Вход и локальные данные сохранены. Обратитесь к администратору приложения.'),{status:error.status,code:error.code});
+  return error;
+}
+async function readWatchRow(kind,session,context){
+  ensureAccountContext(context);
+  const data=await call(watchPath(kind),{session}).catch(e=>{throw cloudSchemaError(e);});
+  ensureAccountContext(context);
+  return validateWatchRow(kind,data,true);
+}
+function watchInput(kind,body){
+  if(!Array.isArray(body)||body.length>30||!body.every(row=>validWatchEntry(kind,row)))
+    throw Error('Некорректные данные истории просмотра. Локальные данные сохранены.');
+  const rows=body.map(row=>{
+    const base={id:String(row.id),title:row.title.slice(0,500),
+      tr:String(row.tr||'').slice(0,160),trTitle:String(row.trTitle||'').slice(0,200),
+      season:Number.isSafeInteger(Number(row.season))?Math.max(0,Number(row.season)):0,episode:Number(row.episode),hidden:!!row.hidden};
+    if(kind==='continue')return {...base,poster:String(row.poster||'').slice(0,2048),
+      kind:String(row.kind||'').slice(0,40),animeStatus:String(row.animeStatus||'').slice(0,40),at:String(row.at)};
+    return {...base,episodeKey:String(row.episodeKey||'').slice(0,220),sourceKey:String(row.sourceKey||'').slice(0,220),
+      sourceKind:String(row.sourceKind||'').slice(0,32),positionMs:milliseconds(row.positionMs),durationMs:milliseconds(row.durationMs),
+      progressAt:String(row.progressAt||row.at)};
+  });
+  return rows;
+}
+function mergeWatchRows(kind,existing,incoming){
+  const merged=new Map(existing.map(row=>[String(row.id),row]));let changed=false;
+  for(const row of incoming){
+    const key=String(row.id),previous=merged.get(key);
+    // Server wins equal timestamps; avoids stale equal-time retries resetting resume state.
+    if(!previous||watchTimestamp(kind,row)>watchTimestamp(kind,previous)){merged.set(key,row);changed=true;}
   }
-  return [...merged.values()].sort((a,b)=>timestamp(b[timeKey]||b.at)-timestamp(a[timeKey]||a.at)).slice(0,30);
+  return {changed,rows:[...merged.values()].sort((a,b)=>watchTimestamp(kind,b)-watchTimestamp(kind,a)||String(a.id).localeCompare(String(b.id))).slice(0,30)};
+}
+function stableWatchJSON(v){
+  if(Array.isArray(v))return '['+v.map(stableWatchJSON).join(',')+']';
+  if(v && typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stableWatchJSON(v[k])).join(',')+'}';
+  return JSON.stringify(v);
+}
+async function writeWatchRows(kind,body,session,context){
+  const incoming=watchInput(kind,body);
+  if(!incoming.length)return {ok:true};
+  // CAS is safe to repeat only after a positively acknowledged zero-row update
+  // or explicit unique-constraint conflict. No write retries after timeout,
+  // network errors, permission denials, rate limiting, or malformed responses.
+  for(let attempt=0;attempt<3;attempt++){
+    const current=await readWatchRow(kind,session,context);
+    const merged=mergeWatchRows(kind,current?.entries||[],incoming);
+    if(!merged.changed || stableWatchJSON(current?.entries||[])===stableWatchJSON(merged.rows))return {ok:true};
+    if(new TextEncoder().encode(JSON.stringify(merged.rows)).length>120000)throw Error('Размер истории просмотра превышает лимит нового хранилища. Данные не удалены.');
+    ensureAccountContext(context);
+    let response;
+    try{
+      response=current
+        ?await call(watchPath(kind,current.revision),{method:'PATCH',session,prefer:'return=representation',body:{entries:merged.rows}})
+        :await call(watchTable+'?select=kind,entries,revision',{method:'POST',session,prefer:'return=representation',body:{kind,entries:merged.rows}});
+    }catch(error){
+      if(!current && error.status===409 && error.code==='23505')continue;
+      throw cloudSchemaError(error);
+    }
+    ensureAccountContext(context);
+    if(current && Array.isArray(response) && response.length===0)continue;
+    const saved=validateWatchRow(kind,response);
+    if((current?saved.revision!==current.revision+1:saved.revision!==1) ||
+       stableWatchJSON(saved.entries)!==stableWatchJSON(merged.rows))
+      throw Error('Сервер не подтвердил запись истории просмотра. Локальные данные сохранены.');
+    return {ok:true};
+  }
+  throw Error('История просмотра изменилась на другом устройстве. Повторим синхронизацию позже.');
 }
 
 
@@ -118,11 +204,45 @@ function assertSameSession(session) {
     throw Error('Аккаунт изменился. Открой профиль снова.');
 }
 
+function isHeaderRejected(status,raw) {return status===431 || (status===400 && /request header or cookie too large|request header fields too large|request header (?:is )?too (?:large|long)|header field exceeds/i.test(String(raw||'').slice(0,4096)));}
+// HTTP400/431 may mean the server's signed JWT no longer fits an HTTP header.
+// No token is truncated, logged or sent to another origin. If server configuration
+// was repaired since issuance, one normal refresh may provide a smaller token.
+const HEADER_RECOVERY_COOLDOWN_MS=120000;
+let headerRecovery=null;
+function meaningfulHeaderShrink(oldSession,newSession) {
+  return typeof newSession?.access_token==='string' && newSession.access_token!==oldSession.access_token &&
+    newSession.access_token.length<8192 && newSession.access_token.length+128<oldSession.access_token.length;
+}
+async function recoverHeaderRead(error,oldSession,context,runRead) {
+  if(!error?.headerRejected || (oldSession?.access_token?.length||0)<4096)throw error;
+  ensureAccountContext(context);
+  const current=readSession();
+  if(current?.access_token!==oldSession.access_token) {
+    if(meaningfulHeaderShrink(oldSession,current))return runRead(current);
+    throw error;
+  }
+  let job=headerRecovery;
+  if(!job || !contextMatches(job.context) || Date.now()>=job.until) {
+    job={context,until:Date.now()+HEADER_RECOVERY_COOLDOWN_MS,promise:null};
+    headerRecovery=job;
+    // Token refresh is the ordinary supported Auth endpoint; no Authorization header.
+    // It may be attempted only once in this cooldown; never resend an auth POST.
+    job.promise=validSession(oldSession.access_token,{preserveOnRejection:true});
+    job.promise.catch(()=>{}); // callers await the same flight
+  }
+  let renewed;
+  try { renewed=await job.promise; } catch { ensureAccountContext(context);throw error; }
+  ensureAccountContext(context);
+  if(!meaningfulHeaderShrink(oldSession,renewed) || readSession()?.access_token!==renewed.access_token)throw error;
+  return runRead(renewed); // one read on the newly issued, meaningfully smaller bearer
+}
+
 // Expose the operation, not a server page, token, personal fields or untrusted message.
 function serviceReplyError(path, status, raw, session) {
   const phase=path.startsWith('/auth/v1/token?grant_type=refresh_token')?'продление входа':
     path==='/auth/v1/user'?'проверка профиля':path.startsWith('/rest/v1/tsuzuki_library')?'загрузка библиотеки':'запрос к аккаунту';
-  const headerRejected=status===431 || (status===400 && /request header or cookie too large|request header fields too large|request header (?:is )?too (?:large|long)|header field exceeds/i.test(raw.slice(0,4096)));
+  const headerRejected=isHeaderRejected(status,raw);
   // This is a diagnostic hint only; never log the token, its contents, or the raw reply.
   const large=status===400 && (session?.access_token?.length||0)>=8192;
   const detail=headerRejected?'Сервер отклонил размер заголовка запроса.':
@@ -198,6 +318,7 @@ async function call(path, { method = 'GET', body, session, prefer, budget } = {}
     }
   }
   verifyBoundSession(session,path);
+  if(isHeaderRejected(response.status,response.raw))throw serviceReplyError(path,response.status,response.raw,session);
   let data;
   try { data=response.raw ? JSON.parse(response.raw) : null; }
   catch { throw serviceReplyError(path,response.status,response.raw,session); }
@@ -214,7 +335,7 @@ async function call(path, { method = 'GET', body, session, prefer, budget } = {}
   return data;
 }
 
-export async function validSession(rejectedAccess) {
+export async function validSession(rejectedAccess, {preserveOnRejection=false}={}) {
   const session = readSession();
   if (!session) return null;
   if (session.access_token !== rejectedAccess && session.expires_at > Date.now() / 1000 + 45) return session;
@@ -228,10 +349,13 @@ export async function validSession(rejectedAccess) {
       const result = await call('/auth/v1/token?grant_type=refresh_token', {
         method: 'POST', body: { refresh_token: current.refresh_token }
       });
+      const returned=identityOf(result);
+      if(context.owner && (returned?.owner!==context.owner || (context.sid && returned.sid!==context.sid)))throw Error('Сервер не подтвердил владельца обновлённого входа. Сохранённые данные не изменены.');
       return contextMatches(context) && readSession()?.refresh_token === current.refresh_token ? saveSession(result,current.login) : readSession();
     } catch (error) {
       if (![400,401,403].includes(error.status) ||
           !['refresh_token_not_found','refresh_token_already_used','session_not_found','user_not_found'].includes(error.code)) throw error;
+      if(preserveOnRejection)throw error;
       if (contextMatches(context) && readSession()?.refresh_token === current.refresh_token) clearSession();
       return readSession();
     }
@@ -306,6 +430,7 @@ export async function api(path, method = 'GET', body, options = {}) {
     };
     try{return await getLogin(session);}
     catch(e){
+      if(e.headerRejected)return recoverHeaderRead(e,session,context,getLogin);
       if(e.status!==401 || e.unexpectedFormat || !['bad_jwt','session_not_found','user_not_found','jwt_expired'].includes(e.code)) throw e;
       ensureAccountContext(context);
       const renewed=await validSession(session.access_token);
@@ -321,50 +446,17 @@ export async function api(path, method = 'GET', body, options = {}) {
   if (path === 'profile') return call('/rest/v1/rpc/tsuzuki_public_profile', { method: 'POST', session, body: body || {} });
   if (path === 'profile-settings') return call('/rest/v1/rpc/tsuzuki_profile_settings', { method: 'POST', session, body: body || {} });
   if (path === 'friend-access') return call('/rest/v1/rpc/tsuzuki_friend_access', { method: 'POST', session, body: body || {} });
-  // ИЗМЕНЕНО В 1.9.7: «Продолжить просмотр» хранится в user_metadata Supabase Auth —
-  // это работает без изменения схемы БД и синхронизирует карточки между устройствами.
-  if (path === 'progress') {
-    const user = await call('/auth/v1/user', { session });
-    if(!user || typeof user!=='object' || Array.isArray(user) || !user.user_metadata || typeof user.user_metadata!=='object' || Array.isArray(user.user_metadata))throw Error('Сервер не подтвердил данные профиля.');
-    if (method === 'GET') {
-      return Array.isArray(user.user_metadata?.tsuzuki_progress_v1) ? user.user_metadata.tsuzuki_progress_v1 : [];
+  if(path==='progress'||path==='continue'){
+    if(method==='GET'){
+      const read=async(active)=>((await readWatchRow(path,active,context))?.entries||[]);
+      try{return await read(session);}catch(error){return recoverHeaderRead(error,session,context,read);}
     }
-    if(method!=='PUT'||!Array.isArray(body))throw Error('Некорректное обновление позиции.');
-    const source = body;
-    const rows = source.slice(0, 30).map((row) => ({
-      id: String(row?.id || '').slice(0, 40),
-      title: String(row?.title || '').slice(0, 300),
-      tr: String(row?.tr || '').slice(0, 160),
-      trTitle: String(row?.trTitle || '').slice(0, 200),
-      season: Math.max(0, Number(row?.season) || 0),
-      episode: Math.max(0, Number(row?.episode) || 0),
-      episodeKey: String(row?.episodeKey || '').slice(0, 220),
-      sourceKey: String(row?.sourceKey || '').slice(0, 220),
-      sourceKind: String(row?.sourceKind || '').slice(0, 32),
-      positionMs: milliseconds(row?.positionMs),
-      durationMs: milliseconds(row?.durationMs),
-      progressAt: String(row?.progressAt || row?.at || '').slice(0, 40),
-      hidden: !!row?.hidden,
-    })).filter((row) => row.id && row.title && row.episode);
-    const existing=Array.isArray(user.user_metadata.tsuzuki_progress_v1)?user.user_metadata.tsuzuki_progress_v1:[];
-    const metadata = { tsuzuki_progress_v1: mergeRows(existing,rows,'progressAt') };
-    ensureAccountContext(context);
-    await call('/auth/v1/user', { method: 'PUT', session, body: { data: metadata } });
-    return { ok: true };
-  }
-  if(path==='continue') {
-    const user=await call('/auth/v1/user',{session});
-    if(!user || typeof user!=='object' || Array.isArray(user) || !user.user_metadata || typeof user.user_metadata!=='object' || Array.isArray(user.user_metadata))throw Error('Сервер не подтвердил данные профиля.');
-    const existing=Array.isArray(user.user_metadata.tsuzuki_continue)?user.user_metadata.tsuzuki_continue:[];
-    if(method==='GET')return existing;
-    if(method!=='PUT'||!Array.isArray(body))throw Error('Некорректное обновление просмотра.');
-    const metadata={tsuzuki_continue:mergeRows(existing,body,'at')};
-    ensureAccountContext(context);
-    await call('/auth/v1/user',{method:'PUT',session,body:{data:metadata}});
-    return {ok:true};
+    if(method==='PUT')return writeWatchRows(path,body,session,context);
+    throw Error('Некорректный запрос истории просмотра.');
   }
   const table = '/rest/v1/tsuzuki_library';
-  if (method === 'GET') {
+  if(method==='GET') {
+    const readLibrary=async(session)=>{
     const entries = [];
     const limit = 500;
     let last = 0;
@@ -387,6 +479,8 @@ export async function api(path, method = 'GET', body, options = {}) {
         return entries;
       }
     }
+    };
+    try{return await readLibrary(session);}catch(error){return recoverHeaderRead(error,session,context,readLibrary);}
   }
   if (method === 'POST') return call(table + '?on_conflict=user_id,id', {
     method, session, prefer: 'resolution=ignore-duplicates',
