@@ -1,8 +1,8 @@
 import * as store from '../store.js';
 import { CONFIG } from '../config.js';
-import { api as request, storedIdentity } from './cloud-api.js';
+import { api as cloudRequest, storedIdentity, accountContext, contextMatches, ensureAccountContext } from './cloud-api.js';
 import { mountAuth } from './auth-form.js';
-import { syncNow } from '../api/cloud-sync.js';
+import { syncNow, cloudSyncOwnerBlocked } from '../api/cloud-sync.js';
 import { ACHIEVEMENTS } from '../achievements.js'; // ИЗМЕНЕНО В 1.9.5: общая синхронизация
 
 function element(tag, text, cls) {
@@ -12,7 +12,7 @@ function element(tag, text, cls) {
   return node;
 }
 
-async function pickAvatar(done){
+async function pickAvatar(done,request,guard,canStore){
   const input=document.createElement('input');
   input.type='file'; input.accept='image/png,image/jpeg,image/webp';
   input.addEventListener('change',async()=>{
@@ -20,9 +20,10 @@ async function pickAvatar(done){
     if(!file) return;
     try{
       const data=await resizeAvatar(file);
-      store.setPref('avatar',data);
-      request('friends','POST',{p_action:'avatar',p_avatar:data}).catch(()=>{});
-      done();
+      guard();const result=await request('friends','POST',{p_action:'avatar',p_avatar:data});guard();
+      if(!result?.ok)throw Error('Не удалось изменить аватар.');
+      if(canStore())store.setPref('avatar',data);
+      done(data);
     }catch(e){ console.warn('avatar',e); }
   },{once:true});
   input.click();
@@ -43,7 +44,20 @@ async function resizeAvatar(file){
 }
 
 export async function render(root) {
-  let login;
+  let login, binding=accountContext(), remoteAvatar='';
+  const guard=()=>ensureAccountContext(binding);
+  const canStore=()=>Boolean(binding?.owner && store.getCloudOwner?.()===binding.owner);
+  const request=async(path,method='GET',body,expected=binding)=>{
+    ensureAccountContext(expected);
+    const result=await cloudRequest(path,method,body,{context:expected});
+    if(path!=='logout' && !(path==='me'&&!result?.login))ensureAccountContext(expected);
+    return result;
+  };
+  async function signOut(){
+    await request('logout','POST',{});
+    if(accountContext())throw Error('На устройстве уже открыт другой аккаунт. Открой профиль снова.');
+    binding=null;login=null;feedback.textContent='';form();
+  }
   const page=element('div',null,'page account-page');
   const head=element('div',null,'page-head account-page-head');
   const headText=element('div',null,'account-page-title');
@@ -65,28 +79,29 @@ export async function render(root) {
     b.type='button';
     b.onclick=async()=>{
       b.disabled=true;feedback.textContent='';
-      try { await action(); } catch(e) { feedback.textContent=e.message; }
+      try { if(login)guard();await action(); } catch(e) { feedback.textContent=e.message; }
       finally { b.disabled=false; }
     };
     return b;
   }
 
-  function form() {
-    syncBadge.textContent='Не выполнен вход';
+  function form(reauthLogin = '') {
+    syncBadge.textContent=reauthLogin?'Подтверждение входа':'Не выполнен вход';
     box.className='box account-auth-box';
     const intro=element('div',null,'account-auth-intro');
     intro.append(
       element('span','ВХОД','account-overline'),
-      element('h3','Войди в Tsuzuki'),
+      element('h3',reauthLogin?'Войти снова в '+reauthLogin:'Войди в Tsuzuki'),
       element('p','Аккаунт по логину и паролю — без почты. Один вход на всех устройствах.','muted')
     );
     const host=element('div',null,'account-auth-host');
     box.replaceChildren(intro,host);
     mountAuth(host,{
+      reauthLogin,
       notify:text=>{feedback.textContent=text;},
       inputClass:'input',
       buttonClass:'btn',
-      async onLogin(email){ login=email; syncNow(); await openProfile(); }
+      async onLogin(email){binding=accountContext();remoteAvatar='';login=email;syncNow();await openProfile();}
     });
   }
 
@@ -117,6 +132,9 @@ export async function render(root) {
   }
 
   function friendsPanel(){
+    const expected=binding;
+    const request=(path,method,body)=>cloudRequest(path,method,body,{context:expected});
+    const guard=()=>ensureAccountContext(expected);
     const panel=element('section',null,'account-friends');
     panel.append(element('h3','Друзья'),element('p','Найди друга по логину — библиотека и история останутся личными.','muted'));
     const form=element('form',null,'friend-search');
@@ -171,17 +189,13 @@ export async function render(root) {
     const refresh=async()=>{
       try{
         const data=await request('friends','POST',{p_action:'list'});
-        if(!data || !data.ok) return;
+        guard();if(!data || !data.ok)return;
         request('profile','POST',{p_login:login}).then(self=>{ if(self?.found) vis.value=self.library_visibility; }).catch(()=>{});
-        const earned=store.getState().achievements || {};
-        const selected=store.getPrefs().profileAchievements;
-        const ids=Array.isArray(selected)?selected:Object.keys(earned).slice(0,20);
-        const shown=ids.map(id=>{const a=ACHIEVEMENTS.find(x=>x.id===id);return a?{id,icon:a.icon,title:a.title,desc:a.desc}:null;}).filter(Boolean).slice(0,20);
-        request('profile-settings','POST',{p_achievements:shown}).catch(()=>{});
-        const local=store.getPrefs().avatar || '';
-        const remote=data.me?.avatar || '';
-        if(!local && remote){ store.setPref('avatar',remote); setTimeout(()=>library(),0); }
-        else if(local && local!==remote){ request('friends','POST',{p_action:'avatar',p_avatar:local}).catch(()=>{}); }
+        guard();
+        remoteAvatar=typeof data.me?.avatar==='string'?data.me.avatar:'';
+        // Profile refresh is read-only. Only explicit avatar/achievement edits upload.
+        const avatar=box.querySelector?.('.account-avatar');
+        if(avatar){avatar.replaceChildren();if(remoteAvatar){const img=element('img',null,'account-avatar-img');img.src=remoteAvatar;img.alt='';avatar.append(img);}else avatar.append(element('span',String(login||'?').slice(0,1).toUpperCase(),'account-initial'));}
         lists.replaceChildren();
         if(data.incoming?.length){
           lists.append(element('h4','Заявки в друзья'));
@@ -264,7 +278,7 @@ export async function render(root) {
         element('p','Вход сохранён. Облачная библиотека пока недоступна. '+error.message,'muted'),
         element('p','Тайтлы и история на устройстве остаются доступны. Можно повторить загрузку позже.','muted'),
         button('Повторить загрузку',openProfile),
-        button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
+        button('Выйти',signOut,'btn btn-ghost'));
     }
   }
   async function library() {
@@ -277,8 +291,9 @@ export async function render(root) {
         syncBadge.textContent='Библиотека не синхронизирована';
       throw error;
     }
-    if(current!==revision || !page.isConnected || !login || login!==owner) return;
-    syncBadge.textContent='Автосинхронизация';
+    if(current!==revision || !page.isConnected || !login || login!==owner || !contextMatches(binding))return;
+    const blocked=cloudSyncOwnerBlocked(binding), unbound=store.needsCloudBinding?.()||false;
+    syncBadge.textContent=blocked?'Локальная библиотека другого аккаунта':unbound?'Локальная библиотека не привязана':'Автосинхронизация';
     box.className='box account-box';
     box.replaceChildren();
     const profile=element('div',null,'account-profile');
@@ -288,7 +303,7 @@ export async function render(root) {
     avatar.setAttribute('aria-label','Сменить аватар');
     const paintAvatar=()=>{
       avatar.replaceChildren();
-      const url=store.getPrefs().avatar;
+      const url=remoteAvatar;
       if(url){
         const img=element('img',null,'account-avatar-img');
         img.src=url; img.alt='';
@@ -298,13 +313,19 @@ export async function render(root) {
       }
     };
     paintAvatar();
-    avatar.addEventListener('click',()=>pickAvatar(paintAvatar));
+    const expected=binding;
+    const ownedRequest=(path,method,body)=>request(path,method,body,expected);
+    const ownedGuard=()=>ensureAccountContext(expected);
+    avatar.addEventListener('click',()=>pickAvatar(data=>{remoteAvatar=data;paintAvatar();},ownedRequest,ownedGuard,canStore));
     const who=element('div',null,'account-who');
     who.append(element('span','ВЫ ВОШЛИ КАК','account-overline'),element('h3',login));
-    profile.append(avatar,who,button('Выйти',async()=>{await request('logout','POST',{});login=null;form();},'btn btn-ghost'));
-    if(store.getPrefs().avatar){
-      profile.append(button('Сбросить фото',()=>{store.setPref('avatar',null);request('friends','POST',{p_action:'avatar',p_avatar:''}).catch(()=>{});paintAvatar();},'btn btn-sm btn-ghost'));
-    }
+    profile.append(avatar,who,button('Выйти',signOut,'btn btn-ghost'));
+    profile.append(button('Сбросить фото',async()=>{
+      const result=await ownedRequest('friends','POST',{p_action:'avatar',p_avatar:''});ownedGuard();
+      if(!result?.ok)throw Error('Не удалось сбросить аватар.');
+      if(canStore())store.setPref('avatar',null);
+      remoteAvatar='';paintAvatar();
+    },'btn btn-sm btn-ghost'));
     box.append(profile);
 
     const stats=element('div',null,'account-stats');
@@ -317,24 +338,30 @@ export async function render(root) {
 
     const toolbar=element('div',null,'account-toolbar');
     toolbar.append(
-      button('Обновить',library,'btn btn-sm'),
-      button('Мои тайтлы в аккаунт',async()=>{
+      button('Обновить',async()=>{await library();syncNow();},'btn btn-sm'),
+      button(unbound?'Привязать локальную библиотеку':'Мои тайтлы в аккаунт',async()=>{
+        ownedGuard();if(cloudSyncOwnerBlocked(expected))throw Error('Локальные данные принадлежат другому аккаунту. Войди в него для синхронизации.');
         const existing=new Set(rows.map(a=>a.id));
         const entries=store.listEntries().filter(e=>e.id>0 && !existing.has(e.id))
           .map(entry=>({id:entry.id,title:entry.title,poster:entry.poster,status:entry.status,watched:entry.watched.length}));
         for(let offset=0;offset<entries.length;offset+=100){
-          await request('library','POST',entries.slice(offset,offset+100));
+          await ownedRequest('library','POST',entries.slice(offset,offset+100));
         }
-        await library();
+        ownedGuard();
+        if(expected?.owner&&!store.bindCloudOwner?.(expected.owner))throw Error('Не удалось привязать локальную библиотеку.');
+        await library();syncNow();
         feedback.textContent=entries.length ? 'Отправлено тайтлов: '+entries.length : 'Все местные тайтлы уже в аккаунте.';
       },'btn btn-sm'),
       button('Недостающие на устройство',async()=>{
+        ownedGuard();if(cloudSyncOwnerBlocked(expected)||unbound)throw Error('Сначала привяжи локальную библиотеку к этому аккаунту.');
         const missing=rows.filter(a=>!store.getEntry(a.id));
         const result=store.importRates(missing.map(a=>({anime:{id:a.id,russian:a.title,poster:{mainUrl:a.poster}},status:a.status,episodes:a.watched})),'skip');
         feedback.textContent='Добавлено на устройство: '+result.added;
       },'btn btn-sm btn-ghost')
     );
     box.append(toolbar);
+    if(blocked)box.append(element('p','Автосинхронизация остановлена: локальная библиотека принадлежит другому аккаунту. Данные не удалены и не отправляются. Войди в исходный аккаунт для синхронизации.','muted'));
+    else if(unbound)box.append(element('p','У этой локальной библиотеки пока нет подтверждённого владельца. Чтобы объединить её с текущим аккаунтом, нажми «Привязать локальную библиотеку». До этого данные не отправляются.','muted'));
 
     box.append(friendsPanel());
 
@@ -357,12 +384,12 @@ export async function render(root) {
       for(const s of CONFIG.STATUSES) select.add(new Option(s.label,s.id,false,s.id===a.status));
       select.onchange=async()=>{
         select.disabled=true;
-        try{await request('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
+        try{await ownedRequest('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
         catch(e){select.value=a.status;feedback.textContent=e.message;}finally{select.disabled=false;}
       };
       const counter=element('span','Серий: '+a.watched,'account-count');
       const actions=element('div',null,'account-cloud-actions');
-      const adjust=async delta=>{await request('library','PATCH',{id:a.id,delta});a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;};
+      const adjust=async delta=>{await ownedRequest('library','PATCH',{id:a.id,delta});a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;};
       actions.append(button('−',()=>adjust(-1),'btn btn-sm'),counter,button('+',()=>adjust(1),'btn btn-sm'));
       meta.append(select,actions);
       content.append(meta);
@@ -383,7 +410,7 @@ export async function render(root) {
       if(!me.login){form();return;}
       login=me.login;feedback.textContent='';await openProfile();
     } catch(e) {
-      if(!page.isConnected) return;
+      if(!page.isConnected || (accountContext() && !contextMatches(binding)))return;
       syncBadge.textContent='Не синхронизировано';
       feedback.textContent=e.message;
       const currentIdentity=storedIdentity();
@@ -391,13 +418,19 @@ export async function render(root) {
       box.replaceChildren(element('h3',currentIdentity.login || 'Твой профиль'),
         element('p','Не удалось подтвердить соединение. Вход сохранён на устройстве.','muted'),
         button('Повторить подключение',restoreProfile),
-        button('Выйти на этом устройстве',async()=>{await request('logout','POST',{}); login=null;feedback.textContent='';form();},'btn btn-ghost'));
+        button('Войти снова без выхода',async()=>{feedback.textContent='';form(currentIdentity.login || '');},'btn btn-ghost'),
+        button('Выйти на этом устройстве',signOut,'btn btn-ghost'));
     }
   }
   await restoreProfile();
 
-  const refreshFromCloud=()=>{
-    if(login) syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';
+  const refreshFromCloud=event=>{
+    if(!login||!contextMatches(binding))return;
+    const status=event?.detail?.status;
+    if(status==='owner-blocked')syncBadge.textContent='Локальная библиотека другого аккаунта';
+    else if(status==='needs-binding')syncBadge.textContent='Локальная библиотека не привязана';
+    else if(status==='failed')syncBadge.textContent='Не синхронизировано · повторим позже';
+    else if(status==='synced')syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';
   };
   window.addEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   return ()=>{

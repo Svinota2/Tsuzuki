@@ -1,321 +1,185 @@
-// ============================================================
-//  Фоновая синхронизация аккаунта Tsuzuki (1.9.11)
-//  ПК / телефон / ТВ ↔ Supabase:
-//   - локальные изменения и удаления уходят почти сразу;
-//   - чужие изменения и удаления подтягиваются каждую секунду;
-//   - «Продолжить просмотр» синхронизируется через metadata;
-//   - снимок последнего облака помогает не воскрешать удалённые тайтлы
-//     даже после перезапуска приложения;
-//   - в фоне сеть не опрашивается; при возврате — синхронизация сразу.
-// ============================================================
-import { api as request, configured } from '../views/cloud-api.js';
+// Account synchronization. A device has one local library; never mix the
+// unpartitioned local library, queues or progress of two cloud accounts.
+import { api as request, configured, accountContext, contextMatches } from '../views/cloud-api.js';
 import * as store from '../store.js';
 
-const SESSION_KEY = 'tsuzuki.cloud.tatnet.session.v1';
-const INTERVAL_MS = 1200;
-const PUSH_DEBOUNCE_MS = 120;
-const CONTINUE_EVERY_TICKS = 4;
-const PROGRESS_EVERY_TICKS = 4;
-
-let started = false;
-let timer = null;
-let pushTimer = null;
-let unsubscribe = null;
-let inFlight = false;
-let failedSyncs = 0, retryAt = 0;
-let applyingRemote = false;
-let startedAt = 0;
-let tickCount = 0;
-let firstPull = true;
-let accountId = null;
-let lastRemote = new Map();
-let lastRemoteContinue = '';
-let continueReady = false;
-let progressReady = false;
-let lastRemoteProgress = '';
-
-function session() {
-  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+const INTERVAL_MS=15000, PUSH_DEBOUNCE_MS=1000, META_INTERVAL_MS=60000;
+let started=false, timer=null, initialTimer=null, pushTimer=null, unsubscribe=null;
+let generation=0, inFlight=null, applyingRemote=false, startedAt=0;
+let accountId=null, accountEpoch=null, lastRemote=new Map(), firstPull=true, lastMetaAt=0;
+let ownedBeforeFirstPull=false, syncBaseline=0, retryAt=0, failedSyncs=0;
+let touchedDuringRun=false, pendingForce=false;
+const metaState=new Map();
+const dirtyIds=new Set(), removedIds=new Set();
+const time=v=>{const t=Date.parse(v||'');return Number.isFinite(t)?t:0;};
+const count=e=>Array.isArray(e?.watched)?e.watched.length:0;
+const recent=e=>time(e?.updatedAt)>=syncBaseline;
+const match=(e,r)=>!!e && !!r && String(e.status||'planned')===String(r.status||'planned') && count(e)===Number(r.watched);
+const body=e=>({id:e.id,title:String(e.title||'Без названия').slice(0,500),poster:e.poster||'',status:e.status||'planned',watched:count(e)});
+function assertJob(job){
+  if(!started||generation!==job.generation||!contextMatches(job.context)||store.getCloudOwner()&&store.getCloudOwner()!==job.context.owner)
+    throw Object.assign(Error('Владелец синхронизации изменился.'),{accountChanged:true});
 }
-
-function hasSession() {
-  const value = session();
-  return !!(value && value.access_token);
+async function call(job,path,method='GET',data){
+  assertJob(job);
+  const value=await request(path,method,data,{context:job.context});
+  assertJob(job);
+  return value;
 }
-
-function sessionSub() {
-  try {
-    const token = session()?.access_token;
-    if (!token) return null;
-    let payload = token.split('.')[1] || '';
-    payload = payload.replace(/-/g, '+').replace(/_/g, '/');
-    payload += '='.repeat((4 - (payload.length % 4)) % 4);
-    return JSON.parse(atob(payload)).sub || null;
-  } catch {
-    return null;
+function dispatch(status){try{window.dispatchEvent(new CustomEvent('tsuzuki:cloud-sync',{detail:{status}}));}catch{}}
+export function cloudSyncOwnerBlocked(context=accountContext()){
+  const owner=store.getCloudOwner();return Boolean(owner && context?.owner && context.owner!==owner);
+}
+function local(fn){applyingRemote=true;try{return fn();}finally{applyingRemote=false;}}
+function resetAccount(owner){
+  accountId=owner;lastRemote=new Map();firstPull=true;lastMetaAt=0;
+  retryAt=0;failedSyncs=0;dirtyIds.clear();removedIds.clear();metaState.clear();
+  ownedBeforeFirstPull=store.getCloudOwner()===owner;
+  const saved=store.getCloudSnapshot();
+  syncBaseline=ownedBeforeFirstPull?(time(saved?.savedAt)||startedAt):Date.now();
+  if(saved?.account===owner && saved.rows){
+    lastRemote=new Map(Object.entries(saved.rows).map(([id,row])=>[id,{id:Number(id),status:row.status,watched:row.watched}]));
   }
 }
-
-function watchedCount(entry) {
-  return Array.isArray(entry?.watched) ? entry.watched.length : 0;
+function saveSnapshot(job){
+  assertJob(job);
+  const rows=Object.fromEntries([...lastRemote].map(([id,r])=>[id,{status:r.status,watched:Number(r.watched)}]));
+  local(()=>store.setCloudSnapshot({account:job.context.owner,savedAt:new Date().toISOString(),rows}));
 }
-
-function cloudBody(entry) {
-  return {
-    id: entry.id,
-    title: entry.title || 'Без названия',
-    poster: entry.poster || '',
-    status: entry.status || 'planned',
-    watched: watchedCount(entry),
-  };
-}
-
-function isRecentLocal(entry) {
-  return !!(entry && entry.updatedAt && Date.parse(entry.updatedAt) >= startedAt);
-}
-
-function dispatch() {
-  try { window.dispatchEvent(new CustomEvent('tsuzuki:cloud-sync')); } catch { /* ignore */ }
-}
-
-function snapshotRows() {
-  return Object.fromEntries([...lastRemote].map(([id, row]) => [id, {
-    status: row.status || 'planned',
-    watched: Number(row.watched) || 0,
-  }]));
-}
-
-function loadSnapshot() {
-  const saved = store.getCloudSnapshot ? store.getCloudSnapshot() : null;
-  const sub = sessionSub();
-  if (!saved || !sub || saved.account !== sub || !saved.rows) return;
-  lastRemote = new Map(Object.entries(saved.rows).map(([id, row]) => [String(id), {
-    id: Number(id),
-    status: row.status || 'planned',
-    watched: Number(row.watched) || 0,
-  }]));
-}
-
-function saveSnapshot() {
-  const sub = sessionSub();
-  if (!sub) return;
-  applyingRemote = true;
-  try {
-    store.setCloudSnapshot?.({
-      account: sub,
-      savedAt: new Date().toISOString(),
-      rows: snapshotRows(),
-    });
-  } finally {
-    applyingRemote = false;
+async function syncLibrary(job){
+  // Fetch and validate all pages before doing anything with local data.
+  const rows=await call(job,'library');
+  if(!Array.isArray(rows))throw Error('Неполный ответ библиотеки.');
+  local(()=>{if(!store.bindCloudOwner(job.context.owner))throw Error('Локальная библиотека принадлежит другому аккаунту.');});
+  assertJob(job);
+  const next=new Map(rows.map(r=>[String(r.id),r]));
+  const deletions=new Map(store.getCloudDeletes(job.context.owner).map(item=>[item.id,item]));
+  // Keep actual local edits, including edits made while awaiting the server.
+  // A pre-existing unowned local library is not pushed into a newly signed-in account.
+  const toApply=[];
+  for(const row of rows){
+    const id=String(row.id), old=lastRemote.get(id), entry=store.getEntry(id);
+    if(deletions.has(id))continue;
+    if(entry && (dirtyIds.has(id) || (old && !match(entry,old)) || (!old && recent(entry))) && !match(entry,row)){
+      dirtyIds.add(id);continue;
+    }
+    toApply.push(row);
   }
+  const gone=[];
+  for(const [id,old] of lastRemote){
+    if(next.has(id))continue;
+    const entry=store.getEntry(id);
+    if(entry && !match(entry,old)){dirtyIds.add(id);continue;}
+    if(!deletions.has(id)){gone.push(id);removedIds.add(id);}
+  }
+  local(()=>{store.applyCloudRows(toApply);if(gone.length)store.applyCloudDeletions(gone);});
+  lastRemote=next;
+  // An explicit deletion is sent only to its owning account, and only if a
+  // fresh read shows the entry still exists. Unverified legacy queue stays local.
+  for(const [id,item] of deletions){
+    assertJob(job);
+    if(store.getEntry(id))continue;
+    if(!store.getCloudDeletes(job.context.owner).some(x=>x.id===id&&x.marker===item.marker))continue;
+    if(lastRemote.has(id))await call(job,'library','DELETE',{id:Number(id)});
+    local(()=>store.clearCloudDeletes([item]));lastRemote.delete(id);removedIds.add(id);
+    if(store.getEntry(id))dirtyIds.add(id); // re-added while deletion was in flight
+  }
+  const changes=[];
+  for(const e of store.listEntries('all')){
+    const id=String(e.id);
+    if(e.manual||!Number.isSafeInteger(Number(e.id))||Number(e.id)<=0||(!e.status&&!count(e)))continue;
+    if(!dirtyIds.has(id) && !recent(e))continue;
+    if(!match(e,lastRemote.get(id)))changes.push(body(e));
+  }
+  for(let offset=0;offset<changes.length;offset+=100){
+    const batch=changes.slice(offset,offset+100).filter(item=>{const e=store.getEntry(item.id);return e && match(e,item);});
+    if(!batch.length)continue;
+    await call(job,'library','PUT',batch);
+    for(const item of batch){
+      const id=String(item.id);lastRemote.set(id,item);removedIds.delete(id);
+      if(match(store.getEntry(id),item))dirtyIds.delete(id);else dirtyIds.add(id);
+    }
+  }
+  saveSnapshot(job);
+  firstPull=false;ownedBeforeFirstPull=true;
 }
-
-async function pushLocalChanges() {
-  // Удаления: если тайтл был в облаке, но локально его уже нет — удаляем и в облаке.
-  // Очередь удалений хранится в данных приложения, поэтому переживает перезапуск.
-  const deletionSet = new Set((store.getCloudDeletes ? store.getCloudDeletes() : []).map(String));
-  for (const id of lastRemote.keys()) if (!store.getEntry(id)) deletionSet.add(String(id));
-  const deletions = [...deletionSet];
-  for (const id of deletions) {
-    await request('library', 'DELETE', { id: Number(id) });
-    lastRemote.delete(String(id));
-  }
-  if (deletions.length) {
-    store.clearCloudDeletes?.(deletions);
-    saveSnapshot();
-  }
-
-  const changes = [];
-  for (const entry of store.listEntries('all')) {
-    if (!entry || entry.manual || !(Number(entry.id) > 0)) continue;
-    const remote = lastRemote.get(String(entry.id));
-    if (remote) {
-      if (String(remote.status || 'planned') !== String(entry.status || 'planned') ||
-          Number(remote.watched) !== watchedCount(entry)) {
-        changes.push(cloudBody(entry));
+async function syncMetadata(job,path,get,apply,timeField,force){
+  const before=get();
+  if(!force && metaState.get(path)===JSON.stringify(before))return;
+  const remote=await call(job,path);
+  if(!Array.isArray(remote))throw Error('Неполный ответ позиции просмотра.');
+  const map=new Map(remote.map(row=>[String(row.id),row]));
+  local(()=>apply(remote.filter(row=>!removedIds.has(String(row.id)))));
+  const compared=get();
+  const incoming=compared.filter(row=>{
+    const old=map.get(String(row.id));
+    const ts=time(row[timeField]||row.at);
+    return !removedIds.has(String(row.id)) && (old?ts>time(old[timeField]||old.at):ts>=syncBaseline);
+  });
+  if(incoming.length)await call(job,path,'PUT',incoming);
+  // Record exactly the rows compared/sent, not edits during the last await.
+  metaState.set(path,JSON.stringify(compared));
+}
+async function tick(force=false){
+  if(!started||!configured||document.hidden)return;
+  const context=accountContext();
+  if(!context?.owner)return;
+  if(cloudSyncOwnerBlocked(context)){dispatch('owner-blocked');return;}
+  if(store.needsCloudBinding()){dispatch('needs-binding');return;}
+  if(inFlight){if(force)pendingForce=true;return inFlight.promise;}
+  if(context.owner!==accountId)resetAccount(context.owner);
+  if(context.epoch!==accountEpoch){accountEpoch=context.epoch;retryAt=0;failedSyncs=0;}
+  if(!force&&performance.now()<retryAt)return;
+  const job={generation,context};
+  inFlight=job;touchedDuringRun=false;
+  job.promise=(async()=>{
+    try{
+      await syncLibrary(job);
+      const nextMeta=force||!lastMetaAt||(performance.now()-lastMetaAt>=META_INTERVAL_MS);
+      await syncMetadata(job,'continue',store.getCloudContinue,store.applyCloudContinue,'at',nextMeta);
+      await syncMetadata(job,'progress',store.getCloudProgress,store.applyCloudProgress,'progressAt',nextMeta);
+      if(nextMeta)lastMetaAt=performance.now()||1;
+      failedSyncs=0;retryAt=0;dispatch('synced');
+    }catch(error){
+      // Do not clear the session or data on a temporary failure. Separate manual
+      // retries from automatic polling: generic 400/429 must not spam refresh POST.
+      if(!error?.accountChanged){
+        failedSyncs=Math.min(failedSyncs+1,6);
+        retryAt=performance.now()+Math.max(error?.status===429?60000:5000,Math.min(300000,5000*2**failedSyncs));
+        dispatch('failed');
+        // Error text is already safe, but never log a server payload or token.
+        if(error && error.status!==401)console.warn('Облачная синхронизация:',error.message||'ошибка');
       }
-    } else if (isRecentLocal(entry)) {
-      changes.push(cloudBody(entry));
+    }finally{
+      if(inFlight===job){
+        inFlight=null;
+        if(started&&generation===job.generation){
+          if(pendingForce){pendingForce=false;scheduleSync(true);}
+          else if(touchedDuringRun)scheduleSync();
+        }
+      }
     }
-  }
-  if (changes.length) {
-    await request('library', 'PUT', changes);
-    for (const item of changes) {
-      lastRemote.set(String(item.id), {
-        id: item.id, title: item.title, poster: item.poster, status: item.status, watched: item.watched,
-      });
-    }
-    saveSnapshot();
-  }
-
-  if (continueReady) {
-    const localContinue = store.getCloudContinue ? store.getCloudContinue() : [];
-    const serialized = JSON.stringify(localContinue);
-    if (serialized !== lastRemoteContinue) {
-      await request('continue', 'PUT', localContinue);
-      lastRemoteContinue = serialized;
-    }
-  }
-
-  if (progressReady) {
-    const localProgress = store.getCloudProgress ? store.getCloudProgress() : [];
-    const serialized = JSON.stringify(localProgress);
-    if (serialized !== lastRemoteProgress) {
-      await request('progress', 'PUT', localProgress);
-      lastRemoteProgress = serialized;
-    }
-  }
+  })();
+  return job.promise;
 }
-
-async function pullRemote() {
-  const rows = await request('library');
-  const next = new Map();
-  for (const row of rows) next.set(String(row.id), row);
-
-  // Удаления в облаке. Если локально тайтл только что вернули/изменили — не удаляем,
-  // а отправим его обратно на следующем проходе.
-  const removed = [...lastRemote.keys()]
-    .filter((id) => !next.has(id))
-    .filter((id) => {
-      const local = store.getEntry(id);
-      if (!local) return false; // локально уже удалён — нечего делать
-      const old = lastRemote.get(String(id));
-      if (!old) return true;
-      // Если локальные данные отличаются от последнего известного облака,
-      // значит пользователь вернул/изменил тайтл — отправим его обратно.
-      return String(local.status || 'planned') === String(old.status || 'planned') &&
-        watchedCount(local) === Number(old.watched);
-    });
-
-  const rowsToApply = firstPull
-    ? rows.filter((row) => {
-        const local = store.getEntry(row.id);
-        if (!local || !isRecentLocal(local)) return true;
-        return String(local.status || 'planned') === String(row.status || 'planned') &&
-          watchedCount(local) === Number(row.watched);
-      })
-    : rows;
-
-  applyingRemote = true;
-  let changed = 0;
-  let removedCount = 0;
-  try {
-    changed = store.applyCloudRows(rowsToApply);
-    if (removed.length) removedCount = store.applyCloudDeletions(removed);
-  } finally { applyingRemote = false; }
-
-  lastRemote = next;
-  saveSnapshot();
-
-  let continueChanged = 0;
-  const shouldPullContinue = !continueReady || firstPull || tickCount % CONTINUE_EVERY_TICKS === 0;
-  if (shouldPullContinue && store.applyCloudContinue) {
-    const gone = new Set(removed.map(String));
-    const continueRows = (await request('continue')).filter((item) => !gone.has(String(item.id)));
-    applyingRemote = true;
-    try { continueChanged = store.applyCloudContinue(continueRows); } finally { applyingRemote = false; }
-    continueReady = true;
-    lastRemoteContinue = JSON.stringify(store.getCloudContinue());
-  }
-
-  let progressChanged = 0;
-  const shouldPullProgress = !progressReady || firstPull || tickCount % PROGRESS_EVERY_TICKS === 0;
-  if (shouldPullProgress && store.applyCloudProgress) {
-    const progressRows = await request('progress');
-    applyingRemote = true;
-    try { progressChanged = store.applyCloudProgress(progressRows); } finally { applyingRemote = false; }
-    progressReady = true;
-    lastRemoteProgress = JSON.stringify(store.getCloudProgress());
-  }
-
-  firstPull = false;
-  if (changed || removedCount || continueChanged || progressChanged) dispatch();
+function scheduleSync(force=false){
+  if(!started)return;
+  clearTimeout(pushTimer);pushTimer=setTimeout(()=>{pushTimer=null;void tick(force);},force?0:PUSH_DEBOUNCE_MS);
 }
-
-async function tick() {
-  if (!started || inFlight || !configured || !hasSession() || document.hidden) return;
-  const sub = sessionSub();
-  if (!sub) return;
-  if (sub !== accountId) {
-    accountId = sub;
-    failedSyncs=0;retryAt=0;
-    lastRemote = new Map();
-    lastRemoteContinue = '';
-    continueReady = false;
-    progressReady = false;
-    lastRemoteProgress = '';
-    firstPull = true;
-    loadSnapshot();
-  }
-  if(performance.now()<retryAt)return;
-  inFlight = true;
-  tickCount += 1;
-  try {
-    await pushLocalChanges();
-    await pullRemote();
-    failedSyncs=0;retryAt=0;
-  } catch (error) {
-    // Background polling is not an aggressive retry loop after a failed read.
-    failedSyncs=Math.min(failedSyncs+1,6);
-    retryAt=performance.now()+Math.min(60000,1000*Math.pow(2,failedSyncs));
-
-    if (error && error.status !== 401) console.warn('Облачная синхронизация:', error.message || error);
-  } finally {
-    inFlight = false;
-  }
+export function syncNow(){if(!started)return;clearTimeout(pushTimer);pushTimer=null;return tick(true);}
+const onVisibility=()=>{if(!document.hidden)void tick();};
+export function startCloudSync(){
+  if(started||!configured)return;
+  started=true;startedAt=Date.now();generation++;
+  unsubscribe=store.onChange(()=>{if(!applyingRemote){if(inFlight)touchedDuringRun=true;scheduleSync();}});
+  timer=setInterval(()=>void tick(),INTERVAL_MS);initialTimer=setTimeout(()=>void tick(),800);
+  document.addEventListener('visibilitychange',onVisibility);
 }
-
-function scheduleSync() {
-  if (!started || !hasSession()) return;
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    pushTimer = null;
-    tick();
-  }, PUSH_DEBOUNCE_MS);
-}
-
-export function syncNow() {
-  if (!started) return;
-  clearTimeout(pushTimer);
-  pushTimer = null;
-  tick();
-}
-
-export function startCloudSync() {
-  if (started) return;
-  started = true;
-  startedAt = Date.now();
-  if (!configured) return;
-
-  unsubscribe = store.onChange(() => {
-    if (applyingRemote) return;
-    scheduleSync();
-  });
-
-  timer = setInterval(tick, INTERVAL_MS);
-  setTimeout(tick, 800);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) tick();
-  });
-}
-
-export function stopCloudSync() {
-  started = false;
-  clearInterval(timer);
-  timer = null;
-  clearTimeout(pushTimer);
-  pushTimer = null;
-  if (unsubscribe) unsubscribe();
-  unsubscribe = null;
-  lastRemote = new Map();
-  lastRemoteContinue = '';
-  continueReady = false;
-  progressReady = false;
-  lastRemoteProgress = '';
-  firstPull = true;
-  tickCount = 0;
-  inFlight = false;
-  accountId = null;
-  failedSyncs=0;retryAt=0;
+export function stopCloudSync(){
+  started=false;generation++;clearInterval(timer);clearTimeout(initialTimer);clearTimeout(pushTimer);
+  timer=initialTimer=pushTimer=null;unsubscribe?.();unsubscribe=null;
+  document.removeEventListener('visibilitychange',onVisibility);
+  // Keep the old flight reference until it completes so a restart never overlaps
+  // old/new writes. Its generation guard prevents applying a late reply.
+  accountId=null;retryAt=0;failedSyncs=0;pendingForce=false;
 }

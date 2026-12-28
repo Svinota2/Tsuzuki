@@ -41,6 +41,7 @@ const EMPTY = () => ({
     // ИЗМЕНЕНО В 1.9.11: очередь удалений и снимок облака для синхронизации
     cloudDeletes: {},
     cloudSnapshot: null,
+    cloudOwner: null,
   },
   online: {},           // id → последняя озвучка/серия в онлайн-плеере
   // ИЗМЕНЕНО В 1.3: анонимная статистика, рекомендации, очередь синхронизации
@@ -167,12 +168,12 @@ export function countByStatus() {
 
 // ---------- Создание и обновление записи ----------
 // anime — объект с Shikimori (из каталога или страницы тайтла)
-export function ensureEntry(anime) {
+export function ensureEntry(anime,{preserveDelete=false}={}) {
   const id = String(anime.id);
   const now = new Date().toISOString();
   const prev = state.library[id];
   // Если тайтл вернули в список — отменяем отложенное удаление из облака.
-  if (Number(anime.id) > 0 && state.prefs.cloudDeletes?.[id]) {
+  if (!preserveDelete && Number(anime.id) > 0 && state.prefs.cloudDeletes?.[id]) {
     delete state.prefs.cloudDeletes[id];
   }
   state.library[id] = {
@@ -252,9 +253,11 @@ export function applyCloudContinue(rows) {
     const local = state.online[id];
     const remoteAt = new Date(row.at || 0).getTime();
     const localAt = new Date(local?.at || 0).getTime();
-    if (!local || remoteAt > localAt) {
+    if (Number.isFinite(remoteAt) && (!local || !Number.isFinite(localAt) || remoteAt > localAt)) {
+      const sameEpisode=local && Number(local.season||0)===Number(row.season||0) && Number(local.episode)===Number(row.episode) && String(local.tr||'')===String(row.tr||'');
       state.online[id] = {
         ...(local || {}),
+        ...(sameEpisode?{}:{episodeKey:'',sourceKey:'',sourceKind:'',positionMs:null,durationMs:null,progressAt:null}),
         id: Number(id),
         tr: row.tr || '',
         trTitle: row.trTitle || '',
@@ -279,6 +282,7 @@ export function applyCloudContinue(rows) {
 // 2.0.3: отдельное хранилище тайм-кода. Старые клиенты не знают этот ключ
 // и не могут стереть позицию, потому что она живёт отдельно от карточки continue.
 const PROGRESS_MAX_ROWS = 30;
+function cloudMilliseconds(v){return v!=null && v!=='' && Number.isFinite(Number(v)) && Number(v)>=0?Math.round(Number(v)):null;}
 
 export function getCloudProgress() {
   return Object.entries(state.online || {})
@@ -294,8 +298,8 @@ export function getCloudProgress() {
         episodeKey: v.episodeKey || '',
         sourceKey: v.sourceKey || '',
         sourceKind: v.sourceKind || '',
-        positionMs: Number.isFinite(Number(v.positionMs)) ? Math.max(0, Math.round(Number(v.positionMs))) : null,
-        durationMs: Number.isFinite(Number(v.durationMs)) ? Math.max(0, Math.round(Number(v.durationMs))) : null,
+        positionMs: cloudMilliseconds(v.positionMs),
+        durationMs: cloudMilliseconds(v.durationMs),
         progressAt: v.progressAt || v.at || '',
         hidden: !!v.hidden,
       };
@@ -315,8 +319,9 @@ export function applyCloudProgress(rows) {
     if (!id || !row?.title || !row?.episode) continue;
     const local = state.online[id];
     const remoteAt = new Date(row.progressAt || row.at || 0).getTime();
-    const localAt = new Date(local?.progressAt || local?.at || 0).getTime();
-    if (local && remoteAt <= localAt) continue;
+    const sameEpisode=local && Number(local.season||0)===Number(row.season||0) && Number(local.episode)===Number(row.episode) && String(local.tr||'')===String(row.tr||'');
+    const localAt=new Date(local?.progressAt || (sameEpisode?0:local?.at) || 0).getTime();
+    if(!Number.isFinite(remoteAt) || (local && (remoteAt<=localAt || (!sameEpisode && remoteAt<new Date(local.at||0).getTime()))))continue;
     state.online[id] = {
       ...(local || {}),
       id: Number(id),
@@ -328,11 +333,12 @@ export function applyCloudProgress(rows) {
       episodeKey: row.episodeKey || '',
       sourceKey: row.sourceKey || '',
       sourceKind: row.sourceKind || '',
-      positionMs: Number.isFinite(Number(row.positionMs)) ? Math.max(0, Math.round(Number(row.positionMs))) : null,
-      durationMs: Number.isFinite(Number(row.durationMs)) ? Math.max(0, Math.round(Number(row.durationMs))) : null,
+      positionMs: cloudMilliseconds(row.positionMs),
+      durationMs: cloudMilliseconds(row.durationMs),
       progressAt: row.progressAt || row.at || new Date().toISOString(),
       at: row.progressAt || row.at || local?.at || new Date().toISOString(),
-      hidden: !!row.hidden,
+      hidden: local && new Date(local.at||0).getTime()>remoteAt?!!local.hidden:!!row.hidden,
+      ...(local && new Date(local.at||0).getTime()>remoteAt?{at:local.at}:{}),
     };
     changed++;
   }
@@ -422,7 +428,7 @@ export function removeEntry(id) {
   // ИЗМЕНЕНО В 1.9.11: удаление уходит в облако и переживает перезапуск приложения.
   if (Number(id) > 0) {
     if (!state.prefs.cloudDeletes) state.prefs.cloudDeletes = {};
-    state.prefs.cloudDeletes[key] = new Date().toISOString();
+    state.prefs.cloudDeletes[key] = {owner:getCloudOwner(),at:new Date().toISOString()};
   }
   persist();
 }
@@ -611,7 +617,7 @@ export function applyCloudRows(rows) {
         russian: String(row.title || 'Без названия'),
         name: String(row.title || ''),
         poster: { mainUrl: row.poster || '' },
-      });
+      },{preserveDelete:true});
       e.status = status;
       e.watched = range(1, watched);
       e.updatedAt = now;
@@ -620,12 +626,14 @@ export function applyCloudRows(rows) {
     }
     let dirty = false;
     if (e.status !== status) { e.status = status; dirty = true; }
-    const max = Number(e.episodes) > 0 ? Number(e.episodes) : watched;
-    const target = range(1, Math.min(watched, max));
-    const current = Array.isArray(e.watched) ? e.watched : [];
-    if (current.length !== target.length || current.some((value, index) => value !== target[index])) {
-      e.watched = target;
-      dirty = true;
+    const count=Math.floor(watched);
+    const current=Array.isArray(e.watched)?e.watched:[];
+    // Cloud stores only the count, not the specific watched episode numbers.
+    // Keep exact local IDs if the count agrees, and minimise changes otherwise.
+    if(current.length!==count){
+      const target=current.slice(0,count), used=new Set(target);
+      for(let ep=1;target.length<count;ep++)if(!used.has(ep)){target.push(ep);used.add(ep);}
+      e.watched=target.sort((a,b)=>a-b);dirty=true;
     }
     if (dirty) { e.updatedAt = now; changed++; }
   }
@@ -639,11 +647,15 @@ export function applyCloudDeletions(ids) {
   let changed = 0;
   for (const raw of ids) {
     const key = String(raw);
-    if (state.library[key]) { delete state.library[key]; changed++; }
-    delete state.online[key];
-    for (const collection of state.collections || []) {
-      collection.ids = (collection.ids || []).filter((item) => item !== key);
+    let removed=false;
+    if(state.library[key]){delete state.library[key];removed=true;}
+    if(state.online[key]){delete state.online[key];removed=true;}
+    for(const collection of state.collections||[]){
+      const before=(collection.ids||[]).length;
+      collection.ids=(collection.ids||[]).filter(item=>item!==key);
+      if(collection.ids.length!==before)removed=true;
     }
+    if(removed)changed++;
   }
   if (changed) persist();
   return changed;
@@ -652,26 +664,49 @@ export function applyCloudDeletions(ids) {
 // Снимок последнего известного облака — чтобы после перезапуска приложения
 // понять, что тайтл удалили на другом устройстве, а не создать его заново.
 export const getCloudSnapshot = () => state.prefs.cloudSnapshot || null;
+export const getCloudOwner=()=>state.prefs.cloudOwner||state.prefs.cloudSnapshot?.account||null;
+export function needsCloudBinding(){
+  return !getCloudOwner() && (Object.keys(state.library||{}).length>0 || Object.keys(state.online||{}).length>0 || (state.history||[]).length>0 || Object.keys(state.prefs.cloudDeletes||{}).length>0);
+}
+export function bindCloudOwner(owner){
+  if(!owner || (getCloudOwner()&&getCloudOwner()!==owner))return false;
+  let changed=false;
+  if(state.prefs.cloudOwner!==owner){state.prefs.cloudOwner=owner;changed=true;}
+  // Legacy deletion records have no owner. Keep them quarantined, never infer
+  // ownership from a matching title ID in a subsequently saved snapshot.
+  for(const [id,item] of Object.entries(state.prefs.cloudDeletes||{})){
+    if(typeof item==='string'){
+      state.prefs.cloudDeletes[id]={owner:null,at:item};changed=true;
+    }
+  }
+  if(changed)persist();
+  return true;
+}
 export function setCloudSnapshot(value) {
-  const next = value || null;
-  if (JSON.stringify(state.prefs.cloudSnapshot || null) === JSON.stringify(next)) return;
+  const next=value||null;
+  if(next && getCloudOwner() && getCloudOwner()!==next.account)return;
+  const old=state.prefs.cloudSnapshot;
+  if(old && next && old.account===next.account && JSON.stringify(old.rows||{})===JSON.stringify(next.rows||{}))return;
+  if(JSON.stringify(old||null)===JSON.stringify(next))return;
   state.prefs.cloudSnapshot = next;
   persist();
 }
 
-export const getCloudDeletes = () => Object.keys(state.prefs.cloudDeletes || {});
-export function clearCloudDeletes(ids) {
-  if (!Array.isArray(ids) || !ids.length) return;
-  let changed = false;
-  for (const id of ids) {
-    if (state.prefs.cloudDeletes && state.prefs.cloudDeletes[String(id)]) {
-      delete state.prefs.cloudDeletes[String(id)];
-      changed = true;
+// Unscoped legacy deletes are retained but are never automatically sent.
+export function getCloudDeletes(owner){
+  if(!owner||getCloudOwner()!==owner)return [];
+  return Object.entries(state.prefs.cloudDeletes||{}).filter(([id,item])=>item?.owner===owner)
+    .map(([id,item])=>({id,marker:JSON.stringify(item)}));
+}
+export function clearCloudDeletes(items){
+  let changed=false;
+  for(const item of items||[]){
+    if(state.prefs.cloudDeletes && JSON.stringify(state.prefs.cloudDeletes[item.id])===item.marker){
+      delete state.prefs.cloudDeletes[item.id];changed=true;
     }
   }
-  if (changed) persist();
+  if(changed)persist();
 }
-
 // ---------- Дозаполнение сведений у старых записей ----------
 // Записи, у которых нет франшизы или оценки Shikimori (созданы до обновления)
 export const entriesMissingMeta = () =>

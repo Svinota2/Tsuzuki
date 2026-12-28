@@ -10,7 +10,7 @@
 
 import { CONFIG } from '../config.js';
 import * as store from '../store.js';
-import { api as request } from './cloud-api.js';
+import { api as request, accountContext } from './cloud-api.js';
 import { esc, toast } from '../utils.js';
 // ДОБАВЛЕНО В 1.4: достижения
 import { ACHIEVEMENTS, progressOf, earned } from '../achievements.js';
@@ -266,7 +266,8 @@ export function render(root) {
   }
   store.setPref('profileAchievements', selected);
   const shown = selected.map((id) => { const a = ACHIEVEMENTS.find((x) => x.id === id); return a ? { id, icon: a.icon, title: a.title, desc: a.desc } : null; }).filter(Boolean).slice(0, 20);
-  request('profile-settings', 'POST', { p_achievements: shown }).catch(() => {});
+  const context=accountContext();
+  if(context?.owner && store.getCloudOwner?.()===context.owner)request('profile-settings','POST',{p_achievements:shown},{context}).catch(()=>{});
   if (box.checked) toast('Достижение появится в профиле', 'ok');
 });
 root.querySelector('.page').addEventListener('click', (e) => {

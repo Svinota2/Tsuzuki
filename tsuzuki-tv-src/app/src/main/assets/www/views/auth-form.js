@@ -1,10 +1,10 @@
 import { api } from './cloud-api.js';
 
-export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass = '', buttonClass = '' }) {
+export function mountAuth(root, { onLogin, notify, initial = 'login', reauthLogin = '', inputClass = '', buttonClass = '' }) {
   const form = document.createElement('form');
   form.className = 'tsuzuki-auth';
   root.replaceChildren(form);
-  let login = '';
+  let login = reauthLogin, submitting=false;
 
   function field(label, properties) {
     const wrapper = document.createElement('label');
@@ -23,7 +23,7 @@ export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass
   function draw(mode) {
     form.replaceChildren();
     const registering = mode === 'register';
-    const name = field('Логин', { value: login, autocomplete: 'username', autocapitalize: 'none', spellcheck: false,
+    const name = field('Логин', { value: login, readOnly: Boolean(reauthLogin), autocomplete: 'username', autocapitalize: 'none', spellcheck: false,
       minLength: 3, maxLength: 32, title: 'Латинские буквы, цифры, дефис или подчёркивание' });
     if (registering) {
       const hint=document.createElement('small');
@@ -34,10 +34,11 @@ export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass
       minLength: registering ? 10 : 1, maxLength: 72 });
     const repeated = registering && field('Повтори пароль', { type: 'password', autocomplete: 'new-password', minLength: 10, maxLength: 72 });
     button(registering ? 'Создать аккаунт' : 'Войти', 'submit');
-    const toggle = button(registering ? 'У меня уже есть аккаунт' : 'Создать аккаунт', 'button');
-    toggle.onclick = () => { login = name.value; notify(''); draw(registering ? 'login' : 'register'); form.querySelector('input').focus(); };
+    const toggle = !reauthLogin && button(registering ? 'У меня уже есть аккаунт' : 'Создать аккаунт', 'button');
+    if(toggle) toggle.onclick = () => { login = name.value; notify(''); draw(registering ? 'login' : 'register'); form.querySelector('input').focus(); };
     form.onsubmit = async event => {
       event.preventDefault();
+      if(submitting)return;submitting=true;
       notify('');
       const controls = [...form.elements];
       controls.forEach(node => { node.disabled = true; });
@@ -50,6 +51,7 @@ export function mountAuth(root, { onLogin, notify, initial = 'login', inputClass
       } catch (error) {
         notify(error.message);
       } finally {
+        submitting=false;
         controls.forEach(node => { node.disabled = false; });
       }
     };

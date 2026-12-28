@@ -42,7 +42,8 @@ final class AccountHttp {
     private static void send(JSONObject req, JSONObject out) throws Exception {
         String path = req.getString("path");
         boolean login = path.equals("/auth/v1/token?grant_type=password");
-        if (!login && !path.equals("/auth/v1/user") &&
+        boolean refresh = path.equals("/auth/v1/token?grant_type=refresh_token");
+        if (!login && !refresh && !path.equals("/auth/v1/user") &&
             !path.startsWith("/rest/v1/tsuzuki_library?select=")) throw new IOException();
         HttpsURLConnection c = (HttpsURLConnection) new URL(
             "https://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud" + path).openConnection();
@@ -53,11 +54,13 @@ final class AccountHttp {
             c.setReadTimeout(12000);
             c.setRequestProperty("apikey", req.getString("key"));
             c.setRequestProperty("Accept", "application/json");
-            if (login) {
+            if (login || refresh) {
                 c.setRequestMethod("POST");
                 c.setRequestProperty("Content-Type","application/json");
                 c.setDoOutput(true);
-                byte[] data = req.getJSONObject("body").toString().getBytes(StandardCharsets.UTF_8);
+                JSONObject body = req.getJSONObject("body");
+                if (refresh) body = new JSONObject().put("refresh_token",body.getString("refresh_token"));
+                byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
                 c.setFixedLengthStreamingMode(data.length);
                 try (OutputStream stream=c.getOutputStream()) { stream.write(data); }
             } else c.setRequestProperty("Authorization","Bearer " + req.getString("token"));

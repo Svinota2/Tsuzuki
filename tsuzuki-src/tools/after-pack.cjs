@@ -21,6 +21,7 @@ exports.default = async function afterPack(context) {
   const icon = path.join(project, 'build', 'icon.ico');
   const editor = path.join(project, 'node_modules', 'electron-winstaller', 'vendor', 'rcedit.exe');
   for (const f of [exe, icon, editor]) if (!fs.existsSync(f)) throw new Error(`Missing Windows icon resource: ${f}`);
-  execFileSync(editor, [exe, '--set-icon', icon], {timeout: 30000, windowsHide: true});
+  const version = context.packager.appInfo.version;
+  execFileSync(editor, [exe, '--set-icon', icon, '--set-file-version', version, '--set-product-version', version, '--set-version-string', 'ProductName', 'Tsuzuki', '--set-version-string', 'FileDescription', 'Tsuzuki', '--set-version-string', 'InternalName', 'Tsuzuki', '--set-version-string', 'OriginalFilename', 'Tsuzuki.exe'], {timeout: 30000, windowsHide: true});
   console.log('Verified Windows icon resource edited before installer packaging');
 };
