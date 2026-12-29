@@ -84,19 +84,27 @@ function args(obj) {
 // ------------------------------------------------------------
 export const votesOf = (a) => (a?.scoresStats || []).reduce((sum, x) => sum + (x.count || 0), 0);
 
-const hasPoster = (a) => a?.poster?.mainUrl && !/missing/.test(a.poster.mainUrl);
+const realPoster = u => typeof u === 'string' && u.length > 0 && !/missing/i.test(u);
+function withDisplayPoster(a) {
+  if (realPoster(a.poster?.mainUrl) || !realPoster(a.poster?.previewUrl)) return a;
+  return {...a, poster:{...a.poster, mainUrl:a.poster.previewUrl}};
+}
+const hasPoster = a => realPoster(a?.poster?.mainUrl);
 
 // Строгий поиск: оставляем только тайтлы, в названии которых есть все слова запроса
 const norm = (t) => String(t || '').toLowerCase().replaceAll('ё', 'е');
 function matchesAllWords(a, search) {
-  const words = norm(search).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
-  if (!words.length) return true;
+  const tokens = t => norm(t).match(/[\p{L}\p{N}]+/gu) || [];
+  const words = tokens(search);
+  if (!words.length) return false;
   const hay = norm([a.russian, a.name, a.english].join(' '));
-  return words.every((w) => hay.includes(w));
+  const parts = new Set(tokens(hay));
+  // A sequel number (2 vs 20) or a short title (K, X) is a real search term.
+  return words.every(w => w.length === 1 || /^\d+$/.test(w) ? parts.has(w) : hay.includes(w));
 }
 
 function cleanList(list, { kindChosen, statusChosen, order, search, allowMissingPoster = false } = {}) {
-  return list.filter((a) => {
+  return list.filter(a => a && !isBlocked(a.id)).map(withDisplayPoster).filter((a) => {
     if (CONFIG.STRICT_SEARCH && search?.trim() && !matchesAllWords(a, search)) return false;
     if (!allowMissingPoster && CONFIG.HIDE_NO_POSTER && !hasPoster(a)) return false;
     if (CONFIG.HIDE_ANONS && !statusChosen && a.status === 'anons') return false;
@@ -107,9 +115,9 @@ function cleanList(list, { kindChosen, statusChosen, order, search, allowMissing
 }
 
 const snapshotTime = Date.parse(snapshot.at);
-let unavailableUntil = 0;
+const unavailableUntil = new Map();
 let lastCatalogProblem = '';
-export function retryCatalogConnection() { unavailableUntil=0; }
+export function retryCatalogConnection() { unavailableUntil.clear(); lastCatalogProblem=''; }
 export function catalogConnectionText(error) {
   const message=String(error?.message||'');
   if (/(?:HTTP|Shikimori ответил)\s*(?:403|451)\b/i.test(message)) return 'Источник отклонил запрос каталога.';
@@ -135,9 +143,9 @@ function networkUnavailable(error) {
 }
 // Airplane mode: immediately use bundled metadata. An online hint only
 // re-enables requests; it never certifies that a remote service is reachable.
-function availableNow(){return window.navigator?.onLine !== false && Date.now() >= unavailableUntil;}
-window.addEventListener?.('online',()=>{ unavailableUntil=0; });
-function publicOutage(){unavailableUntil=Date.now()+fallbackDelay;}
+function availableNow(scope){return window.navigator?.onLine !== false && Date.now() >= (unavailableUntil.get(scope)||0);}
+window.addEventListener?.('online',retryCatalogConnection);
+function publicOutage(scope){if(Date.now()>=(unavailableUntil.get(scope)||0))unavailableUntil.set(scope,Date.now()+fallbackDelay);}
 
 const safeGenres=new Map(snapshot.genres.map(([id,russian,kind])=>[String(id),{id,russian,kind}]));
 const snapshotCards=snapshot.rows.map(([id,name,russian,english,kind,status,rating,score,episodes,episodesAired,franchise,date,year,poster,count,genres,malId])=>({
@@ -159,19 +167,21 @@ function savedTitle(id) {
 }
 function offlineSearch(params) {
   const {search,page,order,kind,status,genre,year,season,rating} = params;
+  const seasonYear=year || (season ? new Date().getFullYear() : null);
   const monthRanges={winter:[1,3],spring:[4,6],summer:[7,9],fall:[10,12]};
   const initial=snapshotCards.filter(a=>{
     const month=Number(a.airedOn.date.slice(5,7));
     return !isBlocked(a.id) && (!search || matchesAllWords(a,search)) &&
       (!kind || String(kind).split(',').includes(a.kind)) && (!status || String(status).split(',').includes(a.status)) &&
       (!genre || String(genre).split(',').some(g=>a.genres.some(v=>String(v.id)===g))) &&
-      (!year || Number(year)===a.airedOn.year) &&
+      (!seasonYear || Number(seasonYear)===a.airedOn.year) &&
       (!season || (monthRanges[season] && month>=monthRanges[season][0] && month<=monthRanges[season][1])) &&
       (!rating || String(rating).split(',').includes(a.rating));
   });
   const result=cleanList(initial,{kindChosen:!!kind,statusChosen:!!status,order,search,allowMissingPoster:true});
   if(['ranked','top','score'].includes(order))result.sort((a,b)=>b.score-a.score || votesOf(b)-votesOf(a));
   else if(['aired_on','released_on','recent'].includes(order))result.sort((a,b)=>b.airedOn.date.localeCompare(a.airedOn.date));
+  else if (order==='name') result.sort((a,b)=>a.name.localeCompare(b.name,'en') || Number(a.id)-Number(b.id));
   const size=CONFIG.PAGE_SIZE,offset=(page-1)*size;
   const list=result.slice(offset,offset+size);
   list.rawCount=list.length;
@@ -180,7 +190,8 @@ function offlineSearch(params) {
 }
 export function getLocalCatalog(params={}) {
   const page=Number(params.page);
-  return offlineSearch({...params,page:Number.isSafeInteger(page) && page>0 ? page : 1,order:params.order || CONFIG.DEFAULT_ORDER});
+  const requested=params.order || CONFIG.DEFAULT_ORDER;
+  return offlineSearch({...params,page:Number.isSafeInteger(page) && page>0 ? page : 1,order:requested==='top' && params.search?.trim() ? 'popularity' : requested});
 }
 function bundledCalendar() {
   const today=Date.now();
@@ -197,26 +208,39 @@ function bundledCalendar() {
 // access denials, rate limiting, GraphQL schema errors, or invalid results here.
 let preferListRESTUntil=0;
 async function animeRead(query, restPath, normalize) {
-  if (!availableNow()) throw fallbackError;
   const publicList=restPath.startsWith('/api/animes?');
+  const scope=publicList?'list':restPath==='/api/genres'?'genres':'title';
+  if (!availableNow(scope)) throw fallbackError;
   if (publicList && window.api?.shikiGet && Date.now()<preferListRESTUntil) {
     try {
       const result=normalize(await withinBudget(window.api.shikiGet(restPath),5000));
       if(result)return result;
       throw new Error('Неверный ответ каталога');
-    }catch(e){if(networkUnavailable(e)){preferListRESTUntil=0;publicOutage();lastCatalogProblem=catalogConnectionText(e);}throw e;}
+    } catch(e) {
+      // REST was temporarily preferred after GraphQL failed. If the transport
+      // now fails in the other direction, the primary may already be healthy.
+      if (!networkUnavailable(e)) throw e;
+      preferListRESTUntil=0;
+      try { return await withinBudget(gql(query),2400); }
+      catch(primary) {
+        if(networkUnavailable(primary)){publicOutage(scope);lastCatalogProblem=catalogConnectionText(primary);}
+        throw primary;
+      }
+    }
   }
   try { return await withinBudget(gql(query), 2400); }
   catch (error) {
     if (!networkUnavailable(error) || !window.api?.shikiGet) throw error;
     try {
       const result = normalize(await withinBudget(window.api.shikiGet(restPath), 5000));
-      if (result) { if(publicList)preferListRESTUntil=Date.now()+90000; return result; }
+      if (!result) throw new Error('Неверный ответ каталога');
+      if(publicList)preferListRESTUntil=Date.now()+90000;
+      return result;
     } catch (secondary) {
       if (!networkUnavailable(secondary)) throw secondary;
       lastCatalogProblem=catalogConnectionText(secondary);
     }
-    publicOutage();
+    publicOutage(scope);
     throw error;
   }
 }
@@ -282,7 +306,8 @@ export async function searchAnimes({ search, page = 1, order, kind, status, genr
     if (!networkUnavailable(err)) throw err;
     return offlineSearch({search,page,order:wanted,kind,status,genre,year,season,rating});
   }
-  const raw = data.animes || [];
+  if (!Array.isArray(data?.animes)) throw Error('Неверный ответ каталога');
+  const raw = data.animes;
   // REST lists are ranked by the provider but do not include vote counts.
   const list = cleanList(raw, { kindChosen: !!kind, statusChosen: !!status, order: data.viaRest && wanted === 'top' ? 'ranked' : wanted, search });
   list.rawCount = data.rawCount ?? raw.length;
@@ -308,6 +333,7 @@ export async function searchForMatch(query, limit = 8) {
 // The regular list is authoritative; graph nodes are related works, not proof of
 // an age rating or a franchise slug. Never infer either from similar names.
 const franchiseCache=new Map(), franchisePending=new Map();
+let franchiseGeneration=0;
 const namedKinds=new Map(Object.entries({'TV Сериал':'tv','Фильм':'movie','OVA':'ova','ONA':'ona','Спецвыпуск':'special','TV Спецвыпуск':'tv_special'}));
 const franchiseKinds=new Set(['tv','movie','ova','ona','special','tv_special']);
 const safeRatings=new Set(['g','pg','pg_13','r']);
@@ -333,8 +359,11 @@ function saveMembers(k,rows){
   if(!k||!hideAdult())return;
   const clean=rows.filter(verifiedPublicRow).slice(0,250).map(r=>({id:String(r.id),name:String(r.name||'').slice(0,250),russian:String(r.russian||'').slice(0,250),kind:r.kind,rating:r.rating,franchise:String(r.franchise||'').slice(0,150),episodes:Number(r.episodes)||0,
     airedOn:{year:Number(r.airedOn?.year)||0,date:String(r.airedOn?.date||'').slice(0,10)},poster:{mainUrl:publicImage(r.poster?.mainUrl),previewUrl:publicImage(r.poster?.previewUrl)}}));
-  if(!clean.length)return;
-  try {localStorage.setItem('tsuzuki.censored-franchises.v1',JSON.stringify([{key:k,at:Date.now(),rows:clean},...memberStorage().filter(r=>r?.key!==k)].slice(0,10)));}catch{}
+  try {
+    const saved=memberStorage().filter(r=>r?.key!==k);
+    if(clean.length)saved.unshift({key:k,at:Date.now(),rows:clean});
+    localStorage.setItem('tsuzuki.censored-franchises.v1',JSON.stringify(saved.slice(0,10)));
+  }catch{}
 }
 function publicImage(raw){
   if(!raw)return '';
@@ -376,70 +405,76 @@ export function getFranchise(slug,selectedId){
   const id=positiveId(selectedId)?String(selectedId):String(snapshotCards.find(r=>slug && r.franchise===slug)?.id||'');
   if ((!slug&&!id)||isBlocked(id))return Promise.resolve(parts([],true));
   const cacheKey=cacheTag(slug,id), cached=franchiseCache.get(cacheKey);
+  const generation=franchiseGeneration, censored=hideAdult();
+  const current=()=>generation===franchiseGeneration && censored===hideAdult();
   if(cached && Date.now()-cached.at < 60000)return Promise.resolve(parts(cached.rows,cached.rows.partial));
   if(franchisePending.has(cacheKey))return franchisePending.get(cacheKey);
   const local=getLocalFranchise(slug,id);
-  if(!availableNow())return Promise.resolve(local);
+  if(!availableNow('franchise'))return Promise.resolve(local);
   const task=(async()=>{
     if(slug){
       const combined=[];
       try {
         for(let page=1;page<=5;page++){
           const data=await withinBudget(gql(`{ animes(franchise: ${JSON.stringify(slug)}, page: ${page}, limit: 50, order: aired_on,
-            kind: "tv,movie,ova,ona,special,tv_special"${hideAdult()?', censored: true':''}) { ${CARD_FIELDS} } }`),5000);
+            kind: "tv,movie,ova,ona,special,tv_special"${censored?', censored: true':''}) { ${CARD_FIELDS} } }`),5000);
           if(!Array.isArray(data?.animes))throw Error('Неверный ответ каталога');
-          combined.push(...data.animes.filter(a=>a.franchise===slug && (!hideAdult()||!['rx','r_plus'].includes(a.rating))));
+          if (!current()) return getLocalFranchise(slug,id);
+          combined.push(...data.animes.filter(a=>a && a.franchise===slug && (!censored||!['rx','r_plus'].includes(a.rating))));
           if(data.animes.length<50||page===5){
             const result=parts(combined,page===5&&data.animes.length===50);
             franchiseCache.set(cacheKey,{at:Date.now(),rows:result}); saveMembers(partKey(slug,id),result);return result;
           }
         }
-      }catch(e){if(!networkUnavailable(e))throw e;if(combined.length)return parts(combined,true);}
+      }catch(e){if(!networkUnavailable(e))throw e;if(!current())return getLocalFranchise(slug,id);if(combined.length)return parts([...local,...combined],true);}
     }
     if(!id||!window.api?.shikiGet)return local;
     try{
       const data=await withinBudget(window.api.shikiGet('/api/animes/'+id+'/franchise'),5000);
+      if (!current()) return getLocalFranchise(slug,id);
       const connected=graphParts(data,id,[...snapshotCards,...local]);
       const result=parts([...local,...connected],true);
       franchiseCache.set(cacheKey,{at:Date.now(),rows:result});return result;
     }catch(e){if(!networkUnavailable(e))throw e;return local;}
   })();
-  franchisePending.set(cacheKey,task);task.finally(()=>franchisePending.delete(cacheKey)).catch(()=>{});return task;
+  franchisePending.set(cacheKey,task);task.finally(()=>{if(franchisePending.get(cacheKey)===task)franchisePending.delete(cacheKey);}).catch(()=>{});return task;
 }
 
 // Сбросить кеш франшиз (например, после переключения «Показывать 18+»,
 // иначе у уже загруженных франшиз новые сезоны не появятся до перезапуска).
 export function clearFranchiseCache() {
+  franchiseGeneration++;
+  franchisePending.clear();
   franchiseCache.clear();
 }
 
 // Короткие сведения о многих тайтлах сразу (по 50 за запрос).
 // Нужно для импорта и чтобы дозаполнить франшизу/рейтинг у старых записей.
-export async function getAnimesByIds(ids, onProgress = () => {}) {  const list = [...new Set(ids.map(Number).filter((n) => n > 0))];
+export async function getAnimesByIds(ids, onProgress = () => {}) {  const list = [...new Set((Array.isArray(ids)?ids:[]).filter(positiveId).map(Number))];
   const out = [];
   for (let i = 0; i < list.length; i += 50) {
     const chunk = list.slice(i, i + 50);
     const requested = new Set(chunk.map(String));
     let rows;
     try {
-      if (!availableNow()) throw fallbackError;
+      if (!availableNow('batch')) throw fallbackError;
       const data = await withinBudget(gql(`{ animes(ids: "${chunk.join(',')}", limit: ${chunk.length}) { ${CARD_FIELDS} } }`),2400);
       rows = data.animes || [];
     } catch (error) {
       if (!networkUnavailable(error)) throw error;
-      publicOutage();
+      publicOutage('batch');
       rows = chunk.map(savedTitle).filter(Boolean);
     }
     out.push(...rows.filter(row=>requested.has(String(row.id)) && !isBlocked(row.id)));
     onProgress(Math.min(i + 50, list.length), list.length);
-    if (availableNow() && i + 50 < list.length) await sleep(400); // не злим Shikimori частыми запросами
+    if (availableNow('batch') && i + 50 < list.length) await sleep(400); // не злим Shikimori частыми запросами
   }
   return out;
 }
 
 // Одно аниме со всеми подробностями
 export async function getAnime(id) {
-  if (!/^\d{1,12}$/.test(String(id))) return null;
+  if (!positiveId(id) || isBlocked(id)) return null;
   const animeId = Number(id);
   try {
     const data = await animeRead(`{ animes(ids: "${animeId}", limit: 1) { ${FULL_FIELDS} } }`,
@@ -447,7 +482,7 @@ export async function getAnime(id) {
         const row = restAnime(payload);
         return row?.id === String(animeId) ? { animes: [row] } : null;
       });
-    return data.animes[0] || null;
+    return (data.animes||[]).find(row=>String(row?.id)===String(animeId) && !isBlocked(row.id)) || null;
   } catch (error) {
     if (!networkUnavailable(error)) throw error;
     const saved=savedTitle(animeId);
@@ -468,8 +503,9 @@ export async function getGenres() {
     if (!networkUnavailable(error)) throw error;
     return [...safeGenres.values()].sort((a,b)=>a.russian.localeCompare(b.russian,'ru'));
   }
-  genresCache = (data.genres || [])
-    .filter((g) => g.russian)
+  if (!Array.isArray(data?.genres)) throw Error('Неверный ответ списка жанров');
+  genresCache = data.genres
+    .filter((g) => g?.russian)
     .sort((a, b) => String(a.russian).localeCompare(String(b.russian), 'ru'));
   return genresCache;
 }
@@ -483,26 +519,67 @@ const SHIKI_HOST = 'https://shikimori.io';
 let calendarCache = null;
 let calendarCacheAt = 0;
 const CALENDAR_CACHE_MS = 5 * 60 * 1000;
+const CALENDAR_DISK_KEY='tsuzuki.public-calendar.v1';
+const CALENDAR_DISK_AGE=24*3600000;
+function diskCalendarRow(r) {
+  if(!positiveId(r?.id) || isBlocked(r.id) || !Number.isFinite(Date.parse(r.at))) return null;
+  let poster=publicImage(r.poster);
+  // Only public metadata. Never persist URL parameters, user/session data or playable assets.
+  if(poster && (/[?#]/.test(poster) || !/\/(?:system\/animes|uploads\/poster\/animes)\//.test(new URL(poster).pathname))) poster='';
+  const text=(v,n)=>String(v||'').slice(0,n), num=v=>Number.isFinite(Number(v)) ? Number(v):0;
+  return {id:String(r.id),title:text(r.title,240),name:text(r.name,240),kind:text(r.kind,25),status:text(r.status,25),
+    score:num(r.score),episodes:num(r.episodes),episodesAired:num(r.episodesAired),duration:num(r.duration),
+    episode:num(r.episode),at:new Date(r.at).toISOString(),poster};
+}
+function writePublicCalendar(rows,at) {
+  try {
+    const upcoming=rows.filter(r=>Date.parse(r.at)>=at-6*3600000).slice(0,256);
+    localStorage.setItem(CALENDAR_DISK_KEY, JSON.stringify({at,rows:upcoming.map(diskCalendarRow).filter(Boolean)}));
+  } catch { /* a full/disabled cache never prevents live calendar rendering */ }
+}
+function readPublicCalendar() {
+  try {
+    const v=JSON.parse(localStorage.getItem(CALENDAR_DISK_KEY)),now=Date.now();
+    if(!Number.isFinite(v?.at) || v.at>now || now-v.at>=CALENDAR_DISK_AGE || !Array.isArray(v.rows) || v.rows.length>256) return null;
+    const rows=v.rows.map(diskCalendarRow).filter(r=>r && Date.parse(r.at)>=now-6*3600000);
+    if(v.rows.length && !rows.length) return null;
+    rows.snapshotAt=v.at;
+    return rows;
+  } catch { return null; }
+}
 
-export async function getCalendar() {
-  if (calendarCache && Date.now() - calendarCacheAt < CALENDAR_CACHE_MS) return calendarCache;
+let calendarPending=null, calendarRetryAt=0;
+window.addEventListener?.('online',()=>{ calendarRetryAt=0; });
+// The calendar and catalogue have different endpoints. A calendar-only failure
+// must not switch title/search to the offline snapshot (or vice versa).
+export function getCalendar({force=false}={}) {
+  if (calendarPending) return calendarPending;
+  if (!force && calendarCache && Date.now() - calendarCacheAt < CALENDAR_CACHE_MS)
+    return Promise.resolve(calendarCache.filter(item=>!isBlocked(item.id)));
+  const task=loadCalendar(force);
+  calendarPending=task;
+  task.finally(()=>{if (calendarPending===task) calendarPending=null;}).catch(()=>{});
+  return task;
+}
+async function loadCalendar(force) {
   let data;
   try {
-    if (!availableNow()) throw fallbackError;
+    if (window.navigator?.onLine===false || (!force && Date.now()<calendarRetryAt)) throw fallbackError;
     data = await withinBudget(window.api.shikiGet('/api/calendar'), 5000);
+    if (!Array.isArray(data)) throw Error('Неверный ответ календаря');
   } catch (error) {
     if (!networkUnavailable(error)) throw error;
-    publicOutage();
-    if (calendarCache?.length) {
+    if (Date.now()>=calendarRetryAt) calendarRetryAt=Date.now()+fallbackDelay;
+    if (calendarCache) {
       const saved = calendarCache.filter(x=>Date.parse(x.at)>=Date.now()-6*3600000 && !isBlocked(x.id));
-      if (saved.length) { saved.snapshotAt=calendarCacheAt; return saved; }
+      if (saved.length || !calendarCache.length) { saved.snapshotAt=calendarCacheAt; return saved; }
     }
-    return bundledCalendar();
+    return readPublicCalendar() || bundledCalendar();
   }
-  const list = Array.isArray(data) ? data : [];
+  const list = data;
 
   const items = list
-    .filter((x) => x?.anime && x?.next_episode_at)
+    .filter(x => positiveId(x?.anime?.id) && !isBlocked(x.anime.id) && Number.isFinite(Date.parse(x.next_episode_at)))
     .map((x) => {
       const image = x.anime.image || {};
       const poster = image.preview || image.original || '';
@@ -521,7 +598,7 @@ export async function getCalendar() {
         duration: x.duration || 0,
       };
     })
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    .sort((a,b) => Date.parse(a.at)-Date.parse(b.at) || Number(a.id)-Number(b.id));
 
   // /api/calendar для многих тайтлов отдаёт заглушку missing_preview.jpg,
   // поэтому настоящие постеры дозапрашиваем через GraphQL (одним-двумя запросами).
@@ -538,11 +615,11 @@ export async function getCalendar() {
       // не получилось — оставляем заглушки, календарь всё равно покажется
     }
   }
-  if (items.length) {
-    calendarCache = items;
-    calendarCacheAt = Date.now();
-  }
-  return items;
+  calendarRetryAt=0;
+  calendarCache=items.filter(item=>!isBlocked(item.id));
+  calendarCacheAt=Date.now();
+  writePublicCalendar(calendarCache,calendarCacheAt);
+  return [...calendarCache];
 }
 
 // Сколько серий вышло у тайтлов из «Смотрю» — для уведомлений.
@@ -599,7 +676,7 @@ export async function getTasteDetails(ids) {
       } }`);
       out.push(...(data?.animes || []));
     } catch { /* профиль чуть беднее — не страшно */ }
-    if (availableNow() && i + 50 < list.length) await sleep(400);
+    if (availableNow('taste') && i + 50 < list.length) await sleep(400);
   }
   return out;
 }

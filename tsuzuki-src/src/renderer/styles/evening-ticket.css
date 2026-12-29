@@ -1,0 +1,39 @@
+/* A two-part cinema ticket; artwork is drawn locally, no poster request. */
+.ts-home .evening-ticket{--et-color:var(--accent,#ff8062);grid-column:1/-1;min-width:0;max-width:100%;margin:0 0 20px}
+.ts-desktop-v2 .ts-home .evening-ticket{grid-row:3;margin:0}
+.ts-desktop-v2 .ts-home>[data-ts-news]{grid-row:4}
+.et-header{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:0 0 12px}
+.et-header .et-kicker{display:flex;align-items:center;gap:7px;margin:0 0 4px;color:var(--text-2);text-transform:uppercase;letter-spacing:.14em;font:700 10px/1.5 var(--font)}
+.ts-home .et-kicker svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.55}
+.et-header h2{margin:0;color:var(--text);font:760 clamp(22px,3vw,34px)/1.08 var(--font-display);letter-spacing:-.043em}
+.et-header .et-intro{margin:5px 0 0;color:var(--text-2);font:450 13px/1.45 var(--font)}
+.et-times{display:flex;flex-wrap:wrap;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:3px}
+.et-times button,.et-body .et-next{font-family:inherit;cursor:pointer}
+.et-times button{min-height:42px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--text-2);font-size:13px;font-weight:650}
+.et-times button[aria-pressed=true]{background:var(--text);color:var(--bg);box-shadow:0 1px 5px #0002}
+.et-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(82px,18%,164px);min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:19px;background:var(--panel);color:var(--text)}
+.et-body .et-admit{position:relative;min-width:0;padding:clamp(16px,2.1vw,27px);isolation:isolate;background:var(--panel-2)}
+.et-body .et-admit::before{content:'';position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(ellipse at 108% 124%,transparent 0 15px,color-mix(in srgb,var(--et-color) 12%,transparent) 16px 17px,transparent 18px 34px),linear-gradient(110deg,var(--panel-2) 20%,color-mix(in srgb,var(--et-color) 16%,var(--panel-2)));pointer-events:none}
+.et-source{display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--text-2);font:650 12px/1.4 var(--font)}
+.et-source span{width:8px;height:8px;border-radius:50%;background:var(--et-color);box-shadow:0 0 0 4px color-mix(in srgb,var(--et-color) 13%,transparent)}
+.et-admit h3{margin:0;max-width:38ch;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font:780 clamp(23px,3vw,40px)/1.08 var(--font-display);letter-spacing:-.045em;color:var(--text)}
+.et-facts{margin:8px 0 14px;font:550 14px/1.5 var(--font);color:var(--text-2)}
+.et-facts span{margin:0 5px;color:var(--text-3)}
+.et-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.et-body .et-open,.et-body .et-next{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:5px 14px;border:1px solid transparent;border-radius:11px;font-size:13px;font-weight:700;line-height:1.2;text-decoration:none}
+.et-body .et-open svg{display:block;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.et-body .et-open{color:var(--bg);background:var(--text)}
+.et-body .et-next{color:var(--text);background:var(--panel);border-color:var(--line)}
+.et-body .et-next:disabled{opacity:.5;cursor:default}
+.et-stub{position:relative;align-self:stretch;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:hidden;padding:13px 6px;border-inline-start:2px dashed var(--line);background:var(--panel);color:var(--text-2);text-align:center}
+.et-stub::before,.et-stub::after{content:'';position:absolute;left:-9px;width:16px;height:16px;border-radius:50%;background:var(--bg)}
+.et-stub::before{top:-8px}.et-stub::after{bottom:-8px}
+.et-stub .et-seat{font:650 9px/1.3 var(--font);letter-spacing:.1em}
+.et-stub strong{font:800 clamp(34px,6vw,65px)/1.1 var(--font-display);letter-spacing:-.08em;color:var(--text);font-variant-numeric:tabular-nums}
+.et-stub>span{font-size:12px}
+.et-code{width:68%;max-width:80px;height:15px;margin-top:12px;opacity:.65;background:repeating-linear-gradient(to right,currentColor 0 2px,transparent 2px 4px,currentColor 4px 5px,transparent 5px 8px,currentColor 8px 11px,transparent 11px 15px)}
+.et-empty{grid-column:1/-1;padding:20px}.et-empty p{margin:5px 0 8px}.et-empty a{color:var(--text);text-decoration:underline}
+.evening-ticket :is(button,a):focus-visible{outline:3px solid var(--et-color);outline-offset:-3px}
+@media(min-width:701px){.et-body .et-admit{min-height:165px}.et-open:hover,.et-next:not(:disabled):hover,.et-times button:hover{filter:brightness(.9)}}
+@media(max-width:500px){.et-header{align-items:flex-start;gap:10px}.et-times button{min-height:40px}.et-body{grid-template-columns:minmax(0,1fr) 64px}.et-admit h3{font-size:24px}.et-body .et-admit{padding:14px 12px}.et-actions{gap:4px}.et-body .et-open,.et-body .et-next{padding:6px 9px;font-size:12px}.et-stub .et-seat{font-size:8px}}
+@media(prefers-reduced-motion:no-preference){html:not(.no-anim) .et-admit{animation:et-issue .18s ease-out}@keyframes et-issue{from{opacity:.7;transform:translateY(3px)}to{opacity:1;transform:none}}}

@@ -12,6 +12,7 @@ const nodeNet = require('net');
 const path = require('path');
 const fs = require('fs');
 const settings = require('./settings');
+const safety = require('./desktop-safety');
 
 // ---------- Картинки для canvas ----------
 // Постеры с чужого сайта «портят» canvas (CORS), и сохранить PNG нельзя.
@@ -33,16 +34,16 @@ async function imageDataUrl(url) {
   return `data:${type};base64,${buf.toString('base64')}`;
 }
 
-async function saveImage(win, { dataUrl, fileName } = {}) {
-  const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(String(dataUrl || ''));
-  if (!m) throw new Error('Нет картинки для сохранения');
+async function saveImage(win, opts) {
+  const { buf, fileName, allowed } = safety.decodeImage(opts);
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     title: 'Сохранить картинку',
-    defaultPath: fileName || 'tsuzuki.png',
-    filters: [{ name: 'Картинка PNG', extensions: ['png'] }],
+    defaultPath: fileName,
+    filters: [{ name: 'Картинка', extensions: allowed }],
   });
   if (canceled || !filePath) return null;
-  fs.writeFileSync(filePath, Buffer.from(m[2], 'base64'));
+  if (!allowed.includes(path.extname(filePath).toLowerCase().slice(1))) throw new Error('Неверное расширение картинки');
+  safety.atomicWrite(filePath, buf);
   return filePath;
 }
 
@@ -200,12 +201,12 @@ function listSubfolders(root) {
     .sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
 }
 
-function registerExtras(getWindow) {
+function registerExtras(getWindow, handleMain) {
   ipcMain.handle('image:dataUrl', (_e, url) => imageDataUrl(url));
-  ipcMain.handle('file:saveImage', (_e, opts) => saveImage(getWindow(), opts));
-  ipcMain.handle('discord:set', (_e, data) => setPresence(data));
-  ipcMain.handle('discord:available', () => ({ configured: !!String(settings.DISCORD_CLIENT_ID || '').trim() }));
-  ipcMain.handle('folder:subdirs', (_e, root) => listSubfolders(root));
+  handleMain('file:saveImage', (_e, opts) => saveImage(getWindow(), opts));
+  handleMain('discord:set', (_e, data) => setPresence(data));
+  handleMain('discord:available', () => ({ configured: !!String(settings.DISCORD_CLIENT_ID || '').trim() }));
+  handleMain('folder:subdirs', (_e, root) => listSubfolders(root));
 }
 
 module.exports = { registerExtras, setPresence };

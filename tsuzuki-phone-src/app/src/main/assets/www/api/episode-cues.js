@@ -12,7 +12,7 @@ export async function fetchEpisodeCueCandidates({malId, episode, verifiedMapping
     if (!response.ok) return [];
     const payload = await response.json();
     if (payload?.found !== true || !Array.isArray(payload.results) || payload.results.length > 64) return [];
-    const cuts = new Map();
+    const cuts = new Map(), conflicts = new Set();
     for (const {skipType, episodeLength, interval} of payload.results) {
       if (!['op','ed'].includes(skipType)) continue;
       const start = interval?.startTime, end = interval?.endTime;
@@ -21,11 +21,27 @@ export async function fetchEpisodeCueCandidates({malId, episode, verifiedMapping
       if (a >= b) return [];
       const row = cuts.get(durationMs) || {durationMs,openStartMs:null,openEndMs:null,endingStartMs:null,endingEndMs:null};
       const pair = skipType === 'op' ? ['openStartMs','openEndMs'] : ['endingStartMs','endingEndMs'];
-      if (row[pair[0]] !== null && (row[pair[0]] !== a || row[pair[1]] !== b)) return [];
+      // Conflicting reports invalidate only this marker for this runtime.
+      // An ambiguous ED must not erase a separately agreed OP (or another cut).
+      const key = durationMs + ':' + skipType;
+      if (conflicts.has(key)) continue;
+      if (row[pair[0]] !== null && (row[pair[0]] !== a || row[pair[1]] !== b)) {
+        conflicts.add(key);row[pair[0]]=row[pair[1]]=null;
+        row[skipType==='op'?'ambiguousOpen':'ambiguousEnding']=true;continue;
+      }
       row[pair[0]] = a; row[pair[1]] = b;
-      if (row.openEndMs !== null && row.endingStartMs !== null && row.openEndMs > row.endingStartMs) return [];
+
       cuts.set(durationMs,row);
     }
-    return [...cuts.values()];
+    const rows=[...cuts.values()];
+    for(const r of rows)if(r.openEndMs!==null&&r.endingStartMs!==null&&r.openEndMs>r.endingStartMs){
+      r.ambiguousOpen=r.ambiguousEnding=true;
+      r.openStartMs=r.openEndMs=r.endingStartMs=r.endingEndMs=null;
+    }
+    const valid=rows.filter(r=>r.openStartMs!==null||r.endingStartMs!==null);
+    // Keep ambiguity as evidence only near another valid candidate. At the
+    // extreme ends of the ±1 s duration guard two rows may be 2 s apart.
+    return rows.filter(r=>valid.includes(r)||((r.ambiguousOpen||r.ambiguousEnding)&&
+      valid.some(other=>Math.abs(other.durationMs-r.durationMs)<=2000)));
   } catch { return []; } finally { clearTimeout(timer); }
 }

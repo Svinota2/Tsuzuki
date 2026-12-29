@@ -68,8 +68,8 @@ public class DirectVideoActivity extends Activity {
     private final List<String> qualityUrls = new ArrayList<>();
     private int qualityIndex = 0;
 
-    private long openingStart = 0;
-    private long openingStop = 0;
+    private JSONArray cueRows;
+    private long observedDuration=-1, opA=-1, opB=-1;
     private String title = "";
     private boolean dragging = false;
     private boolean playbackError;
@@ -80,11 +80,12 @@ public class DirectVideoActivity extends Activity {
         @Override
         public void run() {
             updateProgress();
+            refreshUpscale();
             handler.postDelayed(this, 500);
         }
     };
     private final Runnable hideOverlayTask = () -> {
-        if (player != null && player.isPlaying()) setOverlayVisible(false);
+        if (player != null && player.isPlaying() && !this.compareEnabled) setOverlayVisible(false);
     };
 
     // Only the video surface receives gestures. SeekBar and overlay buttons
@@ -138,10 +139,7 @@ public class DirectVideoActivity extends Activity {
         if (width <= 0) return;
         if (x < width * 0.35f) seekBy(-10_000);
         else if (x > width * 0.65f) seekBy(10_000);
-        else if (player != null) {
-            if (player.isPlaying()) player.pause();
-            else player.play();
-        }
+        else if(player!=null)togglePlay();
         showOverlayTemporarily();
     }
 
@@ -152,22 +150,21 @@ public class DirectVideoActivity extends Activity {
         hideSystemBars();
 
         String url = getIntent().getStringExtra("url");
-        if (url == null || !"https".equalsIgnoreCase(Uri.parse(url).getScheme())) {
+        if (!PlayerSourceChoice.isHttps(url)) {
             finish();
             return;
         }
         title = getIntent().getStringExtra("title");
-        openingStart = getIntent().getIntExtra("openingStart", 0);
-        openingStop = getIntent().getIntExtra("openingStop", 0);
+        try{cueRows=new JSONArray(getIntent().getStringExtra("cues"));}catch(Exception ignored){cueRows=null;}
         readQualities(getIntent().getStringExtra("qualities"));
-        if (qualityUrls.isEmpty()) {
-            qualityUrls.add(url);
-            qualityLabels.add("HD");
-        }
-        if (state != null) qualityIndex = Math.max(0, Math.min(qualityUrls.size()-1, state.getInt("quality",0)));
+        qualityIndex=PlayerSourceChoice.initial(url,qualityUrls,qualityLabels,state==null?-1:state.getInt("quality",-1));
         int startIndex = qualityIndex;
-        player = new ExoPlayer.Builder(this).build();
-
+        android.app.ActivityManager am = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+        upscaleCapable = android.os.Build.VERSION.SDK_INT >= 26 && am != null
+                && !am.isLowRamDevice() && am.getDeviceConfigurationInfo() != null
+                && am.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30000;
+        upscaleMode = UpscaleBudget.sanitize(getSharedPreferences("video-display", MODE_PRIVATE).getInt("upscale-mode",0));
+        player = createVideoPlayer();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         setContentView(root);
@@ -186,7 +183,7 @@ public class DirectVideoActivity extends Activity {
         player.setMediaItem(MediaItem.fromUri(qualityUrls.get(startIndex)));
         long resume = state != null ? state.getLong("position", 0) : getIntent().getLongExtra("position", 0);
         if (resume > 0) player.seekTo(resume);
-        player.addListener(new Player.Listener() {
+        playbackListener = new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 updatePlayButton();
@@ -204,15 +201,264 @@ public class DirectVideoActivity extends Activity {
             }
 
             @Override
+            public void onRenderedFirstFrame() {
+                upscaleFrameShown = upscaleWidth > 0; updateUpscaleLabel();
+            }
+
+            @Override
             public void onPlayerError(PlaybackException error) {
+                if (recoverUpscaleError(error)) return;
                 playbackError = true;
                 Toast.makeText(DirectVideoActivity.this, "Не удалось воспроизвести: " + error.getMessage(), Toast.LENGTH_LONG).show();
             }
-        });
+        };
+        player.addListener(playbackListener);
         player.prepare();
+        if(state!=null){
+            float speed=state.getFloat("speed",1f);
+            if(speed>=.5f&&speed<=2f){player.setPlaybackSpeed(speed);speedButton.setText(speed==1f?"1×":String.valueOf(speed)+"×");}
+        }
         if (state == null || state.getBoolean("playing",true)) player.play();
         showOverlayTemporarily();
         handler.post(ticker);
+    }
+
+    // The feature never changes stream quality, asks for another source, or samples an iframe.
+    // The initial player always uses the stock decoder. Only clear SDR VOD with observed
+    // input dimensions and an actual larger viewport is promoted to the effect pipeline.
+    private int upscaleMode, appliedMode, upscaleTier, appliedTier, upscaleWidth, upscaleHeight, renderSample = -1, dropSample;
+    private AnimeReconstructionEffect.Controls compareState = new AnimeReconstructionEffect.Controls();
+    private boolean compareEnabled;
+    private TextView compareButton;
+    private LinearLayout compareRow;
+    private SeekBar compareSeek;
+    private TextView compareTitle;
+    private long nextBudgetCheck;
+    private boolean upscaleBlocked, upscaleCapable, upscaleFrameShown;
+    private long coolUntil;
+    private TextView upscaleButton;
+    private Player.Listener playbackListener;
+
+    private void updateUpscaleLabel() {
+        if (upscaleButton == null) return;
+        String suffix = UpscaleBudget.label(upscaleMode);
+        boolean active = upscaleFrameShown && upscaleWidth > 0 && compareState.rendered && !compareState.bypass && upscaleMode == appliedMode && upscaleMode != 0;
+        if (upscaleMode != 0) suffix += active && (!compareEnabled || compareState.split<100)
+                ? " · " + upscaleHeight + "p" : " · оригинал";
+        if (!("Апскейл · " + suffix).contentEquals(upscaleButton.getText()))
+            upscaleButton.setText("Апскейл · " + suffix);
+        upscaleButton.setContentDescription("Апскейл: " + suffix + (upscaleWidth > 0
+                && active ? ", обработка до " + upscaleWidth + " на " + upscaleHeight : ", исходное видео"));
+        if (compareButton != null) {
+            compareButton.setVisibility(active ? View.VISIBLE : View.GONE);
+            String toggleText=compareEnabled ? "A/B ✓" : "A/B";
+            if (!toggleText.contentEquals(compareButton.getText())) compareButton.setText(toggleText);
+            compareButton.setContentDescription(compareEnabled ? "Выключить сравнение" : "Сравнить оригинал и обработку");
+            compareRow.setVisibility(active && compareEnabled ? View.VISIBLE : View.GONE);
+            if (compareEnabled) {
+                String comparisonLabel = player != null && !player.isPlaying()
+                    ? "Оригинал ↔ Обработка · со следующего кадра"
+                    : "Оригинал " + compareState.split + "% ↔ Обработка";
+                if (!comparisonLabel.contentEquals(compareTitle.getText())) compareTitle.setText(comparisonLabel);
+            }
+        }
+    }
+
+    private void resetComparison(boolean bypass) {
+        compareEnabled=false;
+        compareState.split=0;
+        compareState.bypass=bypass;
+        if (compareSeek != null) compareSeek.setProgress(50);
+        updateUpscaleLabel();
+    }
+
+    private void toggleComparison() {
+        if (upscaleWidth<=0 || !compareState.rendered || compareState.bypass) return;
+        compareEnabled=!compareEnabled;
+        compareState.split=compareEnabled?50:0;
+        if (compareSeek != null) compareSeek.setProgress(50);
+        updateUpscaleLabel();
+        showOverlayTemporarily();
+    }
+
+    private void buildCompareControls(LinearLayout controls,LinearLayout bottomPanel) {
+        compareButton=makeButton("A/B",-1,v -> toggleComparison());
+        compareButton.setVisibility(View.GONE);
+        controls.addView(compareButton);
+        compareRow=new LinearLayout(this);
+        compareRow.setOrientation(LinearLayout.VERTICAL);
+        compareRow.setVisibility(View.GONE);
+        compareTitle=new TextView(this);
+        compareTitle.setTextColor(0xFFE9ECF2);
+        compareTitle.setTextSize(12);
+        compareRow.addView(compareTitle);
+        compareSeek=new SeekBar(this);
+        compareSeek.setMax(100);
+        compareSeek.setKeyProgressIncrement(5);
+        compareSeek.setFocusable(true);
+        compareSeek.setProgress(50);
+        compareSeek.setContentDescription("Доля исходного изображения слева");
+        compareSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFBFA6FF));
+        compareSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(0xFFBFA6FF));
+        compareSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar,int progress,boolean user) {
+                if (user && compareEnabled) {
+                    compareState.split=progress;
+                    updateUpscaleLabel(); scheduleHide();
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { handler.removeCallbacks(hideOverlayTask); }
+            @Override public void onStopTrackingTouch(SeekBar bar) { scheduleHide(); }
+        });
+        compareRow.addView(compareSeek,new LinearLayout.LayoutParams(-1,dp(36)));
+        bottomPanel.addView(compareRow);
+    }
+
+    private void setUpscaleMode(int chosen) {
+        upscaleMode = UpscaleBudget.sanitize(chosen);
+        upscaleBlocked = false;
+        upscaleTier=0;
+        renderSample=-1;
+        resetComparison(upscaleMode==0);
+        getSharedPreferences("video-display", MODE_PRIVATE).edit().putInt("upscale-mode",chosen).apply();
+        nextBudgetCheck = 0;
+        refreshUpscale();
+        updateUpscaleLabel();
+    }
+
+    private void refreshUpscale() {
+        if (player == null || playerView == null || isFinishing() || isDestroyed() || !playerView.isShown()) return;
+        updateUpscaleLabel();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now < nextBudgetCheck || (upscaleMode == 0 && upscaleWidth == 0)) return;
+        nextBudgetCheck = now + 1250;
+        if (player.getPlaybackState() != Player.STATE_READY || player.getCurrentMediaItem() == null) return;
+        androidx.media3.common.Format f = player.getVideoFormat();
+        if (f == null) return;
+        boolean pip = android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+        if (pip) { resetComparison(true); return; }
+        if (!hasWindowFocus()) return;
+        compareState.bypass=false;
+        android.os.PowerManager pm = (android.os.PowerManager)getSystemService(POWER_SERVICE);
+        boolean conserve = pm != null && (pm.isPowerSaveMode() || (android.os.Build.VERSION.SDK_INT >= 29
+                && pm.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE));
+        if (conserve) coolUntil=now+30000;
+        boolean safe = upscaleCapable && now >= coolUntil && !conserve && !upscaleBlocked && f.drmInitData == null
+                && f.cryptoType == androidx.media3.common.C.CRYPTO_TYPE_NONE && f.rotationDegrees == 0
+                && Math.abs(f.pixelWidthHeightRatio-1.0f) < .001f
+                && !androidx.media3.common.ColorInfo.isTransferHdr(f.colorInfo)
+                && !player.isCurrentMediaItemLive() && player.isCurrentMediaItemSeekable();
+        if (safe && upscaleWidth > 0) {
+            androidx.media3.exoplayer.DecoderCounters c = player.getVideoDecoderCounters();
+            if (c != null) {
+                c.ensureUpdated();
+                int rendered = c.renderedOutputBufferCount, dropped = c.droppedBufferCount;
+                if (renderSample < 0 || rendered < renderSample || dropped < dropSample) {
+                    renderSample = rendered; dropSample = dropped;
+                } else if (rendered-renderSample + dropped-dropSample >= 60) {
+                    if (UpscaleBudget.overloaded(rendered-renderSample,dropped-dropSample)) {
+                        if (upscaleTier<2) upscaleTier++;
+                        else { safe=false; upscaleBlocked=true; }
+                        renderSample=-1;
+                        resetComparison(false);
+                        Toast.makeText(this,safe ? "Апскейл: снижаем нагрузку" : "Апскейл отключён, чтобы сохранить плавность",Toast.LENGTH_SHORT).show();
+                    }
+                    renderSample = rendered; dropSample = dropped;
+                }
+            }
+        }
+        int width = UpscaleBudget.target(upscaleMode,f.width,f.height,playerView.getWidth(),playerView.getHeight(),safe,upscaleTier);
+        // High frame rates get a lower budget before a dropped-frame window is observed.
+        if (safe && upscaleTier == 0 && f.frameRate > 40f) {
+            upscaleTier=1;
+            width=UpscaleBudget.target(upscaleMode,f.width,f.height,playerView.getWidth(),playerView.getHeight(),true,upscaleTier);
+        }
+        if (width==0 && upscaleWidth>0) {
+            resetComparison(true);
+        }
+        int height = width == 0 ? 0 : Math.max(1,(int)Math.round((double)width*f.height/f.width));
+        if (width == upscaleWidth && height == upscaleHeight
+                && (width==0 || (appliedMode==upscaleMode && appliedTier==upscaleTier))) return;
+        if (width > 0 && upscaleWidth > 0) {
+            try {
+                player.setVideoEffects(java.util.Collections.singletonList(newReconstructionEffect(width,height)));
+                upscaleWidth=width; upscaleHeight=height; updateUpscaleLabel(); return;
+            } catch (RuntimeException unavailable) { upscaleBlocked=true; width=height=0; }
+        }
+        switchVideoPipeline(width,height);
+    }
+
+    // Media3 1.5 requires setVideoEffects BEFORE prepare. Rebuild only when switching
+    // between its GL graph and normal output. Off never allocates a processing graph.
+    private AnimeReconstructionEffect newReconstructionEffect(int width,int height) {
+        AnimeReconstructionEffect.Controls nextState=new AnimeReconstructionEffect.Controls();
+        nextState.split=compareEnabled?compareState.split:0;
+        compareState=nextState;
+        appliedMode=upscaleMode; appliedTier=upscaleTier;
+        renderSample=-1;
+        return new AnimeReconstructionEffect(width,height,appliedMode,appliedTier,nextState);
+    }
+
+    private void switchVideoPipeline(int width, int height) {
+        switchVideoPipeline(width,height,null);
+    }
+
+    private void switchVideoPipeline(int width, int height, MediaItem replacement) {
+        ExoPlayer old = player;
+        if (old == null || old.getCurrentMediaItem() == null) return;
+        MediaItem item = replacement != null ? replacement : old.getCurrentMediaItem();
+        long position = Math.max(0,old.getCurrentPosition());
+        boolean play = old.getPlayWhenReady() && old.getPlaybackState() != Player.STATE_ENDED;
+        androidx.media3.common.PlaybackParameters speed = old.getPlaybackParameters();
+        androidx.media3.common.TrackSelectionParameters tracks = old.getTrackSelectionParameters();
+        float volume = old.getVolume();
+        old.removeListener(playbackListener);
+        playerView.setPlayer(null);
+        old.release();
+        upscaleWidth=width; upscaleHeight=height; renderSample=-1; upscaleFrameShown=false;
+        resetComparison(width==0);
+        ExoPlayer next = createVideoPlayer();
+        if (width > 0) {
+            try {
+                next.setVideoEffects(java.util.Collections.singletonList(newReconstructionEffect(width,height)));
+            } catch (RuntimeException unavailable) {
+                next.release();
+                next = createVideoPlayer();
+                upscaleBlocked=true; upscaleWidth=upscaleHeight=0; resetComparison(true);
+            }
+        }
+        player=next;
+        playerView.setPlayer(next);
+        next.addListener(playbackListener);
+        next.setTrackSelectionParameters(tracks);
+        next.setVolume(volume);
+        next.setPlaybackParameters(speed);
+        next.setMediaItem(item,position);
+        next.setPlayWhenReady(play);
+        next.prepare();
+        updateUpscaleLabel();
+    }
+
+    private boolean recoverUpscaleError(PlaybackException error) {
+        // Decoder/GL errors only: don't mask provider, authentication, or network errors.
+        boolean gpuError = error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED
+                || error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED;
+        if (upscaleWidth == 0 || (!gpuError && (error.errorCode < 4000 || error.errorCode >= 5000))) return false;
+        final ExoPlayer failed = player;
+        upscaleBlocked = true;
+        resetComparison(true);
+        handler.post(() -> {
+            if (player != failed || isFinishing() || isDestroyed()) return;
+            switchVideoPipeline(0,0);
+            Toast.makeText(this,"Апскейл недоступен. Включено исходное видео.",Toast.LENGTH_SHORT).show();
+        });
+        return true;
+    }
+
+    private ExoPlayer createVideoPlayer() {
+        ExoPlayer created = new ExoPlayer.Builder(this).build();
+
+        return created;
     }
 
     // ---------- Оверлей ----------
@@ -301,6 +547,8 @@ public class DirectVideoActivity extends Activity {
         qualityButton = makeButton(qualityLabels.get(qualityIndex), -1, v -> cycleQuality());
         qualityButton.setVisibility(qualityUrls.size() > 1 ? View.VISIBLE : View.GONE);
         controls.addView(qualityButton);
+        upscaleButton = makeButton("Апскейл",-1,v -> setUpscaleMode((upscaleMode+1)%4));
+        if (upscaleCapable) { controls.addView(upscaleButton); buildCompareControls(controls,bottomPanel); updateUpscaleLabel(); }
         // ДОБАВЛЕНО В 1.9.0: скачивание текущей серии в MPEG-TS
         downloadButton = makeButton("⤓", -1, v -> downloadCurrent());
         downloadButton.setContentDescription("Скачать серию");
@@ -354,7 +602,7 @@ public class DirectVideoActivity extends Activity {
     }
 
     private void updatePlayButton() {
-        boolean playing = player != null && player.isPlaying();
+        boolean playing = player != null && player.getPlayWhenReady() && player.getPlaybackState()!=Player.STATE_ENDED;
         playButton.setText(playing ? "⏸" : "▶");
         playButton.setContentDescription(playing ? "Пауза" : "Воспроизвести");
     }
@@ -378,117 +626,61 @@ public class DirectVideoActivity extends Activity {
         return hours + String.format(Locale.ROOT, "%02d:%02d", restMinutes, seconds);
     }
 
-    private void updateSkipButton(long positionSeconds, long durationSeconds) {
-        if (skipOpening == null) return;
-        boolean intervalValid = canSeekVod() && durationSeconds > 0 && openingStart >= 0 && openingStop > openingStart
-                && openingStop <= durationSeconds;
-        boolean inOpening = intervalValid && positionSeconds >= openingStart
-                && positionSeconds < openingStop;
-        skipOpening.setVisibility(inOpening ? View.VISIBLE : View.GONE);
+    private static long cueValue(JSONObject row,String key){
+        Object o=row.opt(key);if(!(o instanceof Number))return -1;
+        double n=((Number)o).doubleValue();return n>=0 && n<=86400000 && n==Math.floor(n)?(long)n:-1;
+    }
+    private long openingTarget(){
+        if(!canSeekVod())return -1;
+        long d=player.getDuration(),time=player.getCurrentPosition();
+        if(d<=0)return -1;
+        if(observedDuration!=d){
+            observedDuration=d;opA=opB=-1;boolean conflict=false;
+            if(cueRows!=null)for(int i=0;i<Math.min(65,cueRows.length());i++){
+                JSONObject row=cueRows.optJSONObject(i);if(row==null)continue;
+                long runtime=cueValue(row,"durationMs"), a=cueValue(row,"openStartMs"), b=cueValue(row,"openEndMs");
+                if(runtime<=0 || Math.abs(d-runtime)>1000)continue;
+                conflict|=row.optBoolean("ambiguousOpen");
+                if(a<0 || b<=a || b>d)continue;
+                if(opA>=0 && (opA!=a||opB!=b))conflict=true;
+                opA=a;opB=b;
+            }
+            if(conflict)opA=opB=-1;
+        }
+        return opA>=0 && time>=opA && time<opB?opB:-1;
+    }
+    private void updateSkipButton(long positionSeconds,long durationSeconds){
+        if(skipOpening!=null)skipOpening.setVisibility(openingTarget()>=0?View.VISIBLE:View.GONE);
     }
 
     // ---------- Скачивание (1.9.0) ----------
     private void downloadCurrent() {
-        if (player == null || downloadButton == null) return;
-        final String url = qualityUrls.get(Math.max(0, Math.min(qualityIndex, qualityUrls.size() - 1)));
-        final String label = (title == null || title.isEmpty() ? "Серия" : title) + (qualityLabels.size() > qualityIndex && qualityLabels.get(qualityIndex) != null ? " (" + qualityLabels.get(qualityIndex) + ")" : "");
-        downloadButton.setText("…");
-        Toast.makeText(this, "Скачивание началось", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            try {
-                String playlist = httpGetText(url);
-                java.util.List<String> segments = new java.util.ArrayList<>();
-                String base = url.substring(0, url.lastIndexOf('/') + 1);
-                for (String line : playlist.split("\r?\n")) {
-                    String value = line.trim();
-                    if (value.isEmpty() || value.startsWith("#")) continue;
-                    segments.add(resolveUrl(base, value));
-                }
-                if (segments.isEmpty()) throw new Exception("в плейлисте нет сегментов");
-                File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "Tsuzuki");
-                if (!dir.exists()) dir.mkdirs();
-                File out = new File(dir, safeName(label) + ".ts");
-                long bytes = 0;
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    for (int i = 0; i < segments.size(); i++) {
-                        byte[] chunk = httpGetBytes(segments.get(i));
-                        fos.write(chunk);
-                        bytes += chunk.length;
-                        final int percent = (int) Math.round((i + 1) * 100.0 / segments.size());
-                        if (i % 5 == 0 || i + 1 == segments.size()) {
-                            runOnUiThread(() -> downloadButton.setText(percent + "%"));
-                        }
-                    }
-                }
-                final long totalBytes = bytes;
-                MediaScannerConnection.scanFile(this, new String[]{out.getAbsolutePath()}, new String[]{"video/mp2t"}, null);
-                runOnUiThread(() -> {
-                    downloadButton.setText("⤓");
-                    Toast.makeText(this, "Скачано: " + out.getAbsolutePath() + " (" + Math.round(totalBytes / 1048576) + " МБ)", Toast.LENGTH_LONG).show();
+        if(player==null||downloadButton==null||!downloadButton.isEnabled()||qualityUrls.isEmpty())return;
+        final int index=Math.max(0,Math.min(qualityIndex,qualityUrls.size()-1));
+        final String link=qualityUrls.get(index), quality=index<qualityLabels.size()?qualityLabels.get(index):"";
+        String number=quality==null?"":quality.replaceAll("[^0-9]","");
+        final int height=number.matches("[0-9]{1,4}")?Integer.parseInt(number):720;
+        final String label=(title==null||title.isEmpty()?"Серия":title)+(quality==null||quality.isEmpty()?"":" ("+quality+")");
+        downloadButton.setEnabled(false);downloadButton.setText("…");
+        Toast.makeText(this,"Скачивание началось",Toast.LENGTH_SHORT).show();
+        new Thread(()->{
+            String message;
+            try{
+                SaveEpisode.Result out=SaveEpisode.toDownloads(getApplicationContext(),link,label,height,(done,total)->{
+                    if(done%5==0||done==total)runOnUiThread(()->{if(!isDestroyed())downloadButton.setText((done*100/total)+"%");});
                 });
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    downloadButton.setText("⤓");
-                    Toast.makeText(this, "Не удалось скачать: " + error.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        }).start();
-    }
-
-    private String httpGetText(String url) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(30000);
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-            connection.setRequestProperty("Referer", "https://kodikplayer.com/");
-            if (connection.getResponseCode() >= 400) throw new Exception("HTTP " + connection.getResponseCode());
-            InputStream in = connection.getInputStream();
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[16384];
-            int read;
-            while ((read = in.read(chunk)) > 0) buffer.write(chunk, 0, read);
-            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
-        } finally {
-            connection.disconnect();
-        }
-    }
-
-    private byte[] httpGetBytes(String url) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(60000);
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-            connection.setRequestProperty("Referer", "https://kodikplayer.com/");
-            if (connection.getResponseCode() >= 400) throw new Exception("HTTP " + connection.getResponseCode());
-            InputStream in = connection.getInputStream();
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[16384];
-            int read;
-            while ((read = in.read(chunk)) > 0) buffer.write(chunk, 0, read);
-            return buffer.toByteArray();
-        } finally {
-            connection.disconnect();
-        }
-    }
-
-    private String resolveUrl(String base, String value) {
-        try {
-            return new URL(new URL(base), value).toString();
-        } catch (Exception error) {
-            return value;
-        }
-    }
-
-    private String safeName(String value) {
-        return value.replaceAll("[\\/:*?\"<>|]+", " ").replaceAll("\\s+", " ").trim();
+                message="Серия сохранена: "+out.path;
+            }catch(Exception e){message="Не удалось скачать: "+e.getMessage();}
+            final String result=message;
+            runOnUiThread(()->{if(isDestroyed())return;downloadButton.setEnabled(true);downloadButton.setText("Скачать");Toast.makeText(this,result,Toast.LENGTH_LONG).show();});
+        },"tsuzuki-save-episode").start();
     }
 
     // ---------- Управление ----------
     private void togglePlay() {
         if (player == null) return;
-        if (player.isPlaying()) {
+        if(player.getPlaybackState()==Player.STATE_ENDED){player.seekTo(0);player.play();showOverlayTemporarily();updatePlayButton();return;}
+        if (player.getPlayWhenReady()) {
             player.pause();
             handler.removeCallbacks(hideOverlayTask);
             setOverlayVisible(true);
@@ -512,13 +704,8 @@ public class DirectVideoActivity extends Activity {
     }
 
     private void skipOpening() {
-        if (!canSeekVod() || openingStart < 0 || openingStop <= openingStart) return;
-        long durationMs = player.getDuration();
-        long positionMs = player.getCurrentPosition();
-        if (durationMs <= 0 || openingStop * 1000L > durationMs ||
-                positionMs < openingStart * 1000L || positionMs >= openingStop * 1000L) return;
-        player.seekTo(Math.min(durationMs, openingStop * 1000L));
-        showOverlayTemporarily();
+        long target=openingTarget();if(target<0)return;
+        player.seekTo(target);showOverlayTemporarily();
     }
 
     private void cycleSpeed() {
@@ -542,10 +729,13 @@ public class DirectVideoActivity extends Activity {
         playbackError = false;
         qualityIndex = (qualityIndex + 1) % qualityUrls.size();
         qualityButton.setText(qualityLabels.get(qualityIndex));
-        player.setMediaItem(MediaItem.fromUri(qualityUrls.get(qualityIndex)));
-        player.prepare();
-        player.seekTo(position);
-        if (playing) player.play();
+        MediaItem item = MediaItem.fromUri(qualityUrls.get(qualityIndex));
+        if (upscaleWidth > 0) switchVideoPipeline(0,0,item);
+        else {
+            player.setMediaItem(item,position);
+            player.prepare();
+            player.setPlayWhenReady(playing);
+        }
         Toast.makeText(this, "Качество: " + qualityLabels.get(qualityIndex), Toast.LENGTH_SHORT).show();
         showOverlayTemporarily();
     }
@@ -554,11 +744,11 @@ public class DirectVideoActivity extends Activity {
         if (json == null || json.trim().isEmpty()) return;
         try {
             JSONArray rows = new JSONArray(json);
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.getJSONObject(i);
+            for (int i = 0; i < Math.min(rows.length(),32); i++) {
+                JSONObject row = rows.optJSONObject(i);if(row==null)continue;
                 String label = row.optString("label", "HD");
                 String link = row.optString("url", "");
-                if (!link.isEmpty()) {
+                if (PlayerSourceChoice.isHttps(link)&&!qualityUrls.contains(link)) {
                     qualityLabels.add(label);
                     qualityUrls.add(link);
                 }
@@ -626,11 +816,22 @@ public class DirectVideoActivity extends Activity {
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             showOverlayTemporarily();
+            if (compareEnabled && compareSeek!=null && getCurrentFocus()!=compareSeek
+                    && keyCode==KeyEvent.KEYCODE_DPAD_UP) {
+                compareSeek.requestFocus();
+                return true;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) speedButton.requestFocus();
             else playButton.requestFocus();
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            // Focusable comparison controls usually consume this first; keep fallback
+            // dispatch out of the media playback toggle.
+            if (overlay.getVisibility()==View.VISIBLE && getCurrentFocus()==compareButton) {
+                if (event.getRepeatCount()==0) compareButton.performClick();
+                return true;
+            }
             togglePlay();
             return true;
         }
@@ -655,6 +856,7 @@ public class DirectVideoActivity extends Activity {
             setResult(RESULT_OK, new android.content.Intent()
                     .putExtra("position", player.getCurrentPosition())
                     .putExtra("duration", player.getDuration())
+                    .putExtra("qualityLabel",qualityIndex>=0&&qualityIndex<qualityLabels.size()?qualityLabels.get(qualityIndex):"")
                     .putExtra("error", playbackError));
         }
         super.finish();
@@ -665,6 +867,7 @@ public class DirectVideoActivity extends Activity {
         if (player != null) {
             state.putLong("position", player.getCurrentPosition());
             state.putInt("quality",qualityIndex);
+            state.putFloat("speed",player.getPlaybackParameters().speed);
             state.putBoolean("playing",player.getPlayWhenReady());
         }
         super.onSaveInstanceState(state);
@@ -673,6 +876,7 @@ public class DirectVideoActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        resetComparison(true);
         if (player != null) player.pause();
     }
 

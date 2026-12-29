@@ -315,6 +315,8 @@ function compareVersions(a, b) {
   return 0;
 }
 
+const windowsUpdate = require('./windows-update').createWindowsUpdate({ app, onState: setUpdaterState });
+
 function setUpdaterState(patch) {
   updateState = { ...updateState, ...patch, at: Date.now() };
   const win = BrowserWindow.getAllWindows()[0];
@@ -368,7 +370,7 @@ function setUpdaterAuto(enabled) {
     checkUpdates(false).catch(() => {});
     const hours = Math.max(1, Number(settings.UPDATE_INTERVAL_HOURS) || 6);
     autoTimer = setInterval(() => checkUpdates(false).catch(() => {}), hours * 3600 * 1000);
-  } else {
+  } else if (!windowsUpdate.isActive()) {
     setUpdaterState({ status: 'disabled' });
   }
   return { ok: true, enabled: !!enabled };
@@ -378,6 +380,7 @@ async function checkUpdates(manual = false) {
   // ИСПРАВЛЕНО В 1.6.1: не начинаем новую проверку, пока идёт предыдущая или уже
   // качается/скачан установщик — иначе статус сбрасывался и файл качался повторно.
   // (с запасом по времени: если проверка «зависла» дольше минуты, а скачивание — 10 минут, начинаем заново)
+  if (windowsUpdate.isActive()) return updateState;
   const busyFor = Date.now() - (updateState.at || 0);
   if (updateState.status === 'checking' && busyFor < 60 * 1000) return updateState;
   if (updateState.status === 'downloading' && busyFor < 10 * 60 * 1000) return updateState;
@@ -409,6 +412,7 @@ async function checkUpdates(manual = false) {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       info = await response.json();
     }
+    if (!/^\d+\.\d+\.\d+$/.test(String(info.version || ''))) throw new Error('В релизе отсутствует корректная версия');
     if (compareVersions(info.version, app.getVersion()) <= 0) {
       setUpdaterState({ status: 'none', version: app.getVersion() });
       return updateState;
@@ -424,7 +428,18 @@ async function checkUpdates(manual = false) {
       setUpdaterState({ status: 'error', error: 'url' });
       return updateState;
     }
-    setUpdaterState({ status: 'available', version: info.version, notes, page, url: info.url, sha256: String(info.sha256 || '').trim().toLowerCase(), manual });
+    // Older/non-coordinated installers must not be launched silently by this
+    // updater. Open the release page for their ordinary interactive installer.
+    if (info.restartProtocol !== 1) {
+      setUpdaterState({ status: 'available', version: info.version, notes, page, manual: true, platform: 'win', installerManual: true });
+      return updateState;
+    }
+    const hash = String(info.sha256 || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(hash)) {
+      setUpdaterState({ status: 'error', error: 'sha256' });
+      return updateState;
+    }
+    setUpdaterState({ status: 'available', version: info.version, notes, page, url: info.url, sha256: hash, manual, installerManual: false, installError: null });
     // тихо качаем в фоне, чтобы потом сразу предложить перезапуск
     downloadUpdate().catch(() => {});
   } catch {
@@ -459,13 +474,13 @@ async function downloadUpdate() {
     // ИЗМЕНЕНО В 1.6: сверяем SHA-256, чтобы не запускать подменённый файл
     const actual = require('crypto').createHash('sha256').update(data).digest('hex');
     const expected = String(updateState.sha256 || '').trim().toLowerCase();
-    if (expected && actual !== expected) {
+    if (!/^[a-f0-9]{64}$/.test(expected) || actual !== expected) {
       setUpdaterState({ status: 'error', error: 'sha256' });
       return { ok: false, error: 'sha256' };
     }
-    if (!expected) console.warn('[updater] в version.json нет sha256 — скачанный файл не проверен');
-    const file = path.join(app.getPath('temp'), `Tsuzuki-Setup-${updateState.version}.exe`);
-    fs.writeFileSync(file, data);
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'Tsuzuki-Setup-'));
+    const file = path.join(dir, `Tsuzuki-Setup-${updateState.version}.exe`);
+    fs.writeFileSync(file, data, { flag: 'wx' });
     pendingFile = file;
     setUpdaterState({ status: 'ready', version: updateState.version, sha256Ok: !!expected, file });
     return { ok: true, file };
@@ -477,23 +492,19 @@ async function downloadUpdate() {
 
 function installUpdate() {
   // ИЗМЕНЕНО В 1.6: на Linux установщик не запускаем — открываем страницу релиза
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' || (updateState.status === 'available' && updateState.installerManual)) {
     const page = updateState.page || settings.UPDATE_PAGE;
-    if (page && /^https?:\/\//i.test(page) && isConfiguredUrl(page)) {
+    if (page && urlAllowed(page) && isConfiguredUrl(page)) {
       require('electron').shell.openExternal(page);
       return { ok: true, opened: true };
     }
     return { ok: false, error: 'no-page' };
   }
-  if (!pendingFile || !fs.existsSync(pendingFile)) return { ok: false };
-  try {
-    const { spawn } = require('child_process');
-    spawn(pendingFile, ['/S'], { detached: true, stdio: 'ignore' }).unref();
-    setTimeout(() => app.quit(), 800);
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err.message };
+  if (windowsUpdate.isActive()) return { ok: false, error: 'installing' };
+  if (updateState.status !== 'ready' || !pendingFile || !fs.existsSync(pendingFile)) {
+    return { ok: false, error: 'installer-missing' };
   }
+  return windowsUpdate.run(pendingFile, updateState.sha256);
 }
 
 // ---------- Регистрация IPC ----------

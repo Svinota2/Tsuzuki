@@ -1,14 +1,18 @@
 'use strict';
+// A pending Promise with no live timer must never make this CLI silently pass.
+let suiteCompleted=false;
+process.once('beforeExit',()=>{if(!suiteCompleted){process.exitCode=1;console.error('Regression suite did not finish.');}});
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),A=require('node:assert/strict');
-const root=process.argv[2];if(!root)throw Error('pass candidate source root');
+const root=process.argv[2]||path.resolve(__dirname,'..');
+const {makeWatchTable}=require('./watch-table-fixture.cjs');
 const plat={phone:'tsuzuki-phone-src/app/src/main/assets/www',tv:'tsuzuki-tv-src/app/src/main/assets/www',desktop:'tsuzuki-src/src/renderer'};
 const key='tsuzuki.cloud.tatnet.session.v1';let pass=0,fail=0;
 function text(p,n){return fs.readFileSync(path.join(root,plat[p],n),'utf8').replace(/^import .*?;\s*$/gm,'');}
 function load(src,c){const names=[...src.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)/gm)].map(x=>x[1]);vm.createContext(c); return vm.runInContext(src.replace(/\bexport /g,'')+'\n;({'+names.join(',')+'});',c);}
-function scene(p,fetch,requestFn){
+function scene(p,fetch,requestFn,saveData=()=>true){
  let map=new Map();const localStorage={getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
- const base={localStorage,console:{warn(){}},atob,AbortController,URLSearchParams,URL,Date,JSON,navigator:{},performance,setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
- document:{hidden:false,addEventListener(){},removeEventListener(){}},window:{dispatchEvent(){},addEventListener(){},api:{saveData(){}}},CustomEvent:class{}};
+ const base={localStorage,console:{warn(){}},atob,TextEncoder,AbortController,URLSearchParams,URL,Date,JSON,navigator:{},performance,setInterval:()=>1,clearInterval(){},setTimeout:()=>1,clearTimeout(){},
+ document:{hidden:false,addEventListener(){},removeEventListener(){}},window:{dispatchEvent(){},addEventListener(){},api:{saveData}},CustomEvent:class{}};
  const set=w=>{const acc={access_token:'local.'+Buffer.from(JSON.stringify({sub:w,session_id:w+'-id'})).toString('base64url')+'.fixture',expires_at:2e10,refresh_token:'fixture-R-'+w,login:w};localStorage.setItem(key,JSON.stringify(acc));};
  set('A');const cloud=load(text(p,'views/cloud-api.js'),{...base,fetch:fetch||(()=>{throw Error('unexpected network');}),projectUrl:'https://synthetic.invalid',publishableKey:'p'});
  const st=load(text(p,'store.js'),{...base,titleOf:r=>r.russian||r.name||'',CONFIG:{STATUSES:[{id:'watching'},{id:'planned'},{id:'completed'}]}});
@@ -19,6 +23,13 @@ function scene(p,fetch,requestFn){
  sy.startCloudSync();return {set,cloud,st,sy,writes,all,lib};
 }
 function row(id,watched=0){return {id,title:'T',poster:'',status:'watching',watched};}
+async function runImportButton(p,t,cap,rows,ownedRequest){
+ const ui=text(p,'views/account.js').replace(/\r/g,'');const start=ui.indexOf("button(unbound?'Привязать локальную библиотеку'");const end=ui.indexOf("},'btn",start);A.ok(start>0&&end>start);
+ const fun=ui.slice(ui.indexOf('async()=>{',start),end+1);
+ const cx={feedback:{textContent:""},store:t.st,expected:cap,rows,ownedGuard:()=>t.cloud.ensureAccountContext(cap),cloudSyncOwnerBlocked:t.sy.cloudSyncOwnerBlocked,
+  ownedRequest,library:async()=>{},syncNow:()=>{}};
+ vm.createContext(cx);return vm.runInContext('('+fun+')()',cx);
+}
 async function test(p,name,fn){try{await fn();pass++;console.log('PASS',p,name);}catch(e){fail++;console.log('FAIL',p,name,e.message);}}
 const defer=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 const res=x=>({status:200,ok:true,text:async()=>JSON.stringify(x)});
@@ -28,7 +39,17 @@ const res=x=>({status:200,ok:true,text:async()=>JSON.stringify(x)});
   t.st.getState().prefs.cloudOwner='A';t.st.getState().prefs.cloudDeletes={'80':{owner:'A',at:'a'},'81':{owner:'A',at:'b'}};t.lib.A=[row(80),row(81)];
   let timed;const work=t.sy.syncNow();await Promise.race([started.promise,new Promise((_,j)=>timed=setTimeout(()=>j(Error('did not dispatch first delete')),350))]).finally(()=>clearTimeout(timed));t.set('B');w.resolve();await work;
   A.equal(t.writes.filter(x=>x[0]==='B').length,0);A.equal(t.st.getState().prefs.cloudDeletes[81].owner,'A');});
- await test(p,'full metadata unchanged on racing progress update',async()=>{let metadata={tsuzuki_continue:[{id:'7',title:'old',at:'2020-01-01',episode:1}],tsuzuki_progress_v1:[],color:'old'};const w=defer(),started=defer();const t=scene(p,async(url,o)=>{A.equal(new URL(url).pathname,'/auth/v1/user');if(o.method==='GET'){const m=structuredClone(metadata);started.resolve();await w.promise;return res({user_metadata:m});}Object.assign(metadata,JSON.parse(o.body).data);return res({});});const j=t.cloud.api('progress','PUT',[{id:'4',title:'new',episode:1,positionMs:2000,progressAt:'2026-12-01T00:00:00Z'}]);await started.promise;metadata.color='new';metadata.tsuzuki_continue=[{id:'6',title:'concurrent',episode:2}];w.resolve();await j;A.equal(metadata.color,'new');A.equal(metadata.tsuzuki_continue[0].id,'6');});
+ await test(p,'watch progress write never touches auth metadata or concurrent continuation',async()=>{
+   const metadata={color:'old'};
+   const db=makeWatchTable({},(req,rows)=>{
+     if(req.kind==='progress'&&req.method==='GET'){
+       metadata.color='new';rows.continue={kind:'continue',revision:2,entries:[{id:'6',title:'concurrent',episode:2,at:'2026-12-01'}]};
+     }
+   });
+   const t=scene(p,db.fetch);await t.cloud.api('progress','PUT',[{id:'4',title:'new',episode:1,positionMs:2000,progressAt:'2026-12-01T00:00:00Z'}]);
+   A.deepEqual(metadata,{color:'new'});A.equal(db.rows.continue.entries[0].id,'6');A.equal(db.rows.progress.entries[0].positionMs,2000);
+   A.deepEqual(db.calls.map(r=>[r.method,r.kind]),[['GET','progress'],['POST','progress']]);
+ });
  await test(p,'fresh-device resume on equal date',async()=>{const t=scene(p);const at='2026-12-25T05:10:00Z';t.st.applyCloudContinue([{id:'7',title:'Test',episode:2,at}]);const changed=t.st.applyCloudProgress([{id:'7',title:'Test',episode:2,episodeKey:'2',positionMs:22000,durationMs:60000,progressAt:at}]);A.equal(changed,1);A.equal(t.st.getState().online[7].positionMs,22000);});
  await test(p,'sparse watched episode identity survives count-only sync',async()=>{const t=scene(p);t.st.getState().library[7]={id:7,status:'watching',watched:[3,7],episodes:30};t.st.applyCloudRows([row(7,2)]);A.deepEqual(Array.from(t.st.getState().library[7].watched),[3,7]);});
  await test(p,'unknown time is not zero',async()=>{const t=scene(p);t.st.getState().online[7]={id:7,title:'Test',episode:2,positionMs:null,durationMs:null};A.equal(t.st.getCloudProgress().length,0);});
@@ -49,4 +70,38 @@ const res=x=>({status:200,ok:true,text:async()=>JSON.stringify(x)});
     ownedRequest:async(route,method,data)=>{A.equal(route,'library');A.equal(method,'POST');A.equal(t.cloud.accountContext().owner,'B');uploaded.push(...Array.from(data,x=>x.id));},library:async()=>{},syncNow:()=>{}};
    vm.createContext(cx);await vm.runInContext('('+fun+')()',cx);A.deepEqual(uploaded,[7]);A.equal(t.st.getCloudOwner(),'B');A.equal(t.st.needsCloudBinding(),false);
  });
- }console.log({pass,fail});if(fail)process.exitCode=1;})().catch(err=>{console.error(err);process.exit(1)});
+ await test(p,'failed durable account binding sends nothing and stays owner-scoped',async()=>{
+   let allowed=false,writes=0;
+   const t=scene(p,null,null,()=>allowed);
+   t.st.getState().library[7]={id:7,title:'Fixture',poster:'',status:'watching',watched:[1],updatedAt:'2020-01-01'};
+   const cap=t.cloud.accountContext();
+   await A.rejects(runImportButton(p,t,cap,[],async()=>{writes++;}),/не отправлены/i);
+   A.equal(writes,0);A.equal(t.st.getCloudOwner(),'A');A.equal(t.st.needsCloudBinding(),true);
+   await t.sy.syncNow();A.equal(t.writes.length,0);
+   allowed=true;await runImportButton(p,t,cap,[],async()=>{writes++;});
+   A.equal(writes,1);A.equal(t.st.needsCloudBinding(),false);
+ });
+ await test(p,'account switch during durable binding cannot upload to either account',async()=>{
+   const saved=defer(),started=defer();let writes=0;
+   const t=scene(p,null,null,()=>{started.resolve();return saved.promise;});
+   t.st.getState().library[7]={id:7,title:'Fixture',poster:'',status:'watching',watched:[1],updatedAt:'2020-01-01'};
+   const cap=t.cloud.accountContext(), job=runImportButton(p,t,cap,[],async()=>{writes++;});
+   await started.promise;A.equal(t.st.needsCloudBinding(),true);
+   t.set('B');saved.resolve(true);await A.rejects(job,e=>e.accountChanged);
+   A.equal(writes,0);A.equal(t.st.getCloudOwner(),'A');A.equal(t.sy.cloudSyncOwnerBlocked(),true);
+ });
+ await test(p,'partial manual import cannot be attached to a second account',async()=>{
+   let durableOwner=null,calls=0;
+   const t=scene(p,null,null,state=>{durableOwner=state.prefs.cloudOwner;return true;});
+   for(let id=1;id<=101;id++)t.st.getState().library[id]={id,title:'Fixture'+id,poster:'',status:'watching',watched:[1],updatedAt:'2020-01-01'};
+   const cap=t.cloud.accountContext();
+   await A.rejects(runImportButton(p,t,cap,[],async(route,method,data)=>{
+     t.cloud.ensureAccountContext(cap);A.equal(durableOwner,'A');A.equal(t.st.getCloudOwner(),'A');calls++;
+     A.equal(data.length,100);t.set('B');t.cloud.ensureAccountContext(cap);
+   }),e=>e.accountChanged);
+   A.equal(calls,1);A.equal(t.st.getCloudOwner(),'A');A.equal(t.sy.cloudSyncOwnerBlocked(),true);
+   const other=t.cloud.accountContext();
+   await A.rejects(runImportButton(p,t,other,[],async()=>{calls++;}),/другому аккаунту/);
+   A.equal(calls,1);
+ });
+ }suiteCompleted=true;console.log({pass,fail});if(fail)process.exitCode=1;})().catch(err=>{console.error(err);process.exit(1)});

@@ -29,8 +29,8 @@ android {
         applicationId 'local.tsuzuki.phone'
         minSdk 23          // Android 6.0 — подходит почти всем ТВ и приставкам
         targetSdk 35
-        versionCode 62   // 2.2.9
-        versionName '2.2.9'
+        versionCode 63   // 2.3.0
+        versionName '2.3.0'
     }
 
     // ИЗМЕНЕНО В 1.6.1: ключ подписи и пароли больше НЕ лежат в коде.
@@ -62,6 +62,8 @@ android {
         }
     }
 
+    testOptions.unitTests.includeAndroidResources = true
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -69,6 +71,8 @@ android {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.15.1'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'androidx.documentfile:documentfile:1.0.1'
     // ДОБАВЛЕНО В 1.5: фоновая проверка серий и FileProvider для обновлений
@@ -77,4 +81,5 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer:1.5.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
     implementation 'androidx.media3:media3-ui:1.5.1'
+    implementation 'androidx.media3:media3-effect:1.5.1'
 }

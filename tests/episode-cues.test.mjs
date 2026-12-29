@@ -31,3 +31,12 @@ assert.equal((await one([op,ed,conflictOP,op])).endingStartMs,1290000);
 assert.deepEqual(await desktop(key,mock([op,conflictOP])),[]);
 assert.equal((await desktop(key,mock([op,conflictOP,{...op,episodeLength:1500}])))[0].durationMs,1500000);
 console.log('Desktop conflicting cues isolated by marker and media duration');
+
+for(const root of ['../tsuzuki-phone-src/app/src/main/assets/www','../tsuzuki-tv-src/app/src/main/assets/www','../tsuzuki-src/src/renderer']){
+ const raw=await readFile(new URL(root+'/seek-input.js',import.meta.url));
+ const {matchOpeningCut:match}=await import('data:text/javascript;base64,'+raw.toString('base64'));
+ const evidence=await lookup(key,mock([op,conflictOP,{...op,episodeLength:1400.5},{...ed,episodeLength:1400.5}]));
+ const near=match(evidence,1400400);assert(near);assert.equal(near.openEndMs,null);assert.equal(near.endingStartMs,1290000);
+ const far=match(evidence,1401400);assert(far);assert.equal(far.openEndMs,100000);
+}
+console.log('PASS ambiguity propagation across neighboring durations without suppressing a genuinely different cut');

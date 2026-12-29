@@ -1,4 +1,4 @@
-import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
+import { bindArrows, jump, openingTarget, vodRange, matchOpeningCut, readMyOpening, attachOpeningEditor } from '../seek-input.js';
 // ============================================================
 //  ОНЛАЙН-ПРОСМОТР (Kodik).
 //  Управляемый поток открывается в Video.js или на Android. Резерв — iframe.
@@ -315,6 +315,13 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
           <button type="button" class="btn btn-sm btn-accent" data-act="resume">Продолжить</button>
         </div>
         <button type="button" class="btn" data-native-fallback hidden>Открыть встроенный Kodik</button>
+      <details class="ts-op-editor" data-opening-editor hidden><summary>Моя отметка опенинга</summary>
+          <p>Если для этой версии нет точной отметки, укажи интервал вручную. Он не применяется к другим сериям и озвучкам.</p>
+          <form><label>Начало <input class="input" name="begin" placeholder="0:00" required maxlength="7"></label>
+          <label>Конец <input class="input" name="end" placeholder="1:30" required maxlength="7"></label>
+          <label>Длительность серии <input class="input" name="runtime" placeholder="23:45" required maxlength="7"></label>
+          <button type="submit" class="btn btn-sm">Сохранить</button><button type="button" class="btn btn-sm btn-ghost" data-forget hidden>Удалить отметку</button>
+          <span class="faint" role="status" aria-live="polite"></span></form></details>
       </section>
 
       ${phone ? '<button type="button" class="ts-player-scrim" data-act="close-sheet" aria-label="Закрыть выбор серии или озвучки" tabindex="-1" hidden></button>' : ''}
@@ -360,21 +367,25 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const i=currentTr.episodes.indexOf(currentEp), n=currentTr.episodes[i+1];
     return i>=0 && n?.link && n.season===currentEp.season && n.episode===currentEp.episode+1 ? n : null;
   }
-  async function loadDeskCues(ep,tr) {
+  let cueRetryTimer;
+  async function loadDeskCues(ep,tr,retry=false) {
+    clearTimeout(cueRetryTimer);
     const generation = ++cueGeneration; cuts=[];
     if (!ep || manual || movie || !(Number(anime.malId)>0) || ep.cueTitleId!==String(id) || tr.episodes.some(row=>row.season>1) ||
        ep.season!==1 || !(ep.episode>0 && ep.episode<=Number(anime.episodes||anime.episodesAired))) return;
     try {
       const {fetchEpisodeCueCandidates}=await import('../api/episode-cues.js');
       const rows=await fetchEpisodeCueCandidates({malId:Number(anime.malId),episode:ep.episode,verifiedMapping:true});
-      if(!disposed && generation===cueGeneration && currentEp===ep && currentTr===tr){cuts=rows;drawActions();}
+      if(!disposed&&generation===cueGeneration&&currentEp===ep&&currentTr===tr){
+        cuts=rows;drawActions();
+        if(!rows.length&&!retry)cueRetryTimer=setTimeout(()=>{if(!disposed&&generation===cueGeneration&&currentEp===ep&&currentTr===tr)void loadDeskCues(ep,tr,true);},12000);
+      }
     } catch { /* Optional metadata. */ }
   }
   function deskCut() {
     const v=ownVideo();
-    if(playbackMode!=='inline'||!progressLoaded||!v||!Number.isFinite(v.duration)||liveInline())return null;
-    const matching=cuts.filter(r=>Math.abs(r.durationMs-v.duration*1000)<=1000);
-    return matching.length===1 ? matching[0] : null;
+    if(playbackMode!=='inline'||!progressLoaded||!v||v.seeking||!Number.isFinite(v.duration)||liveInline())return null;
+    return matchOpeningCut(nativeCuts(cuts),v.duration*1000);
   }
   function drawActions() {
     const target=playbackMode==='inline' && kodikPlayer?.el?.() || onlinePlayer;
@@ -387,7 +398,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const nearEnd=Number.isFinite(runtime) && runtime>0 && ms>=runtime-Math.min(90000,runtime*0.1) && ms<=runtime;
     const showNext = playbackMode === 'iframe' ? frameEnded : playbackMode === 'inline' &&
       (cut?.endingStartMs != null ? ms >= cut.endingStartMs && ms <= runtime : nearEnd);
-    nextBtn.hidden = !showNext || !nextInTranslation();
+    nextBtn.hidden = !showNext || !nextInTranslation() || !op.hidden;
   }
   document.addEventListener('fullscreenchange',drawActions);
   op.onclick=e=>{e.stopPropagation();drawActions();const cue=deskCut();if(!op.hidden && cue)jump(ownVideo(),cue.openEndMs/1000,{live:liveInline(),exact:true});drawActions();};
@@ -420,10 +431,13 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       resumeButton.dataset.resumeMs = String(position);
     }
   }
+  let stopUpscale=null;
   function setPlaybackMode(mode) {
+    stopUpscale?.(); stopUpscale=null;
     clearTimeout(frameRetryTimer);
     frameEnded = false;
     playbackMode = mode;
+    const edit=page.querySelector('[data-opening-editor]');if(edit)edit.hidden=movie||!['inline','native'].includes(mode);
     drawActions();
     page.querySelector('[data-kodik-recovery]').hidden = true;
     page.dataset.playback = mode;
@@ -433,17 +447,32 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     expand.textContent = mode === 'iframe' && !window.api?.manualInstall ? 'В отдельном окне ↗' : 'На весь экран ↗';
     gestureHint.hidden = !['inline','native','iframe'].includes(mode);
     gestureHint.textContent = mode === 'iframe'
-      ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция и жесты Tsuzuki здесь недоступны.'
+      ? 'Перемоткой управляет встроенная страница Kodik. Точная позиция, жесты и апскейл Tsuzuki здесь недоступны.'
       : 'Двойной тап или щелчок по краям перематывает на 10 с. По центру — пауза.';
     page.querySelector('[data-native-fallback]').hidden = mode !== 'native';
     page.querySelector('[data-kodik-download]').hidden = typeof window.api?.downloadHls !== 'function';
     drawResumeBar();
   }
   let kodikPlayer = null;
+  let streamErrorListener=null;
   let kodikQualities = [];
   let kodikQuality = 0;
+  let wantPlayback=true;
   let tapSeekTimer = null;
   const ownVideo = () => onlinePlayer.querySelector('video');
+  const opKey=()=>JSON.stringify([String(id),String(trKey(currentTr)),currentEp.season,currentEp.episode]);
+  let myOpening=null;
+  const editor=page.querySelector('[data-opening-editor]');
+  const resetEditor=attachOpeningEditor(editor,{key:opKey,
+    seconds:()=>playbackMode==='inline' && progressLoaded ? ownVideo()?.duration : NaN,
+    changed:row=>{myOpening=row;drawActions();}});
+  // A personal OP is explicit and scoped to this cut. Other runtimes stay untouched.
+  const nativeCuts=rows=>{
+    if(!myOpening)return rows;
+    const chosen=myOpening, d=chosen.durationMs, same=matchOpeningCut(rows,d);
+    return [{durationMs:d,openStartMs:chosen.openStartMs,openEndMs:chosen.openEndMs,endingStartMs:same?.endingStartMs??null,endingEndMs:same?.endingEndMs??null},
+      ...rows.filter(r=>Math.abs(r.durationMs-d)>1000)];
+  };
   const liveInline = () => !!kodikPlayer?.liveTracker?.isLive?.();
   const canStep = () => playbackMode === 'inline' && progressLoaded && !disposed;
   const detachKeys = bindArrows(onlinePlayer,ownVideo,{ready:canStep, live:liveInline,bodyFallback:true});
@@ -533,7 +562,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   function applyPendingSeek() {
-    if (playbackMode !== 'inline' || !progressLoaded || !Number.isFinite(pendingSeekMs) || pendingSeekMs < 1000) return;
+    if (playbackMode !== 'inline' || !progressLoaded || !Number.isFinite(pendingSeekMs) || pendingSeekMs < 0) return;
     const seconds = Math.min(pendingSeekMs / 1000, (currentPlayback()?.duration || Infinity) / 1000);
     try {
       if (kodikPlayer) kodikPlayer.currentTime(seconds);
@@ -627,7 +656,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
         pendingSeekMs = playback?.time >= 1000 ? playback.time : null;
       }
       detachSeekGestures.reset();
-      const paused = kodikPlayer ? kodikPlayer.paused() : kodikVideoEl.paused;
+      const paused = progressLoaded ? (kodikPlayer ? kodikPlayer.paused() : kodikVideoEl.paused) : !wantPlayback;
       progressLoaded = false;
       kodikPlayInline(Number(event.target.value) || 0, !paused);
     });
@@ -705,6 +734,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   function kodikPlayInline(index, autoplay = true) {
     const quality = kodikQualities[index];
     if (!quality) return;
+    wantPlayback=autoplay;
     kodikQuality = index;
     setPlaybackMode('inline');
     loading.style.display = 'none';
@@ -720,12 +750,14 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
         });
       }
       if (kodikPlayer.one) {
-        kodikPlayer.one('error', () => {
+        if(streamErrorListener)kodikPlayer.off?.('error',streamErrorListener);
+        streamErrorListener=()=>{
           if (!disposed && qualityVersion === requestVersion && generation === streamGeneration && playbackMode === 'inline' && kodikPlayer.error()) {
             const err = kodikPlayer.error();
             handleKodikFailure(err.status ? 'HTTP ' + err.status : err, currentEp.link);
           }
-        });
+        };
+        kodikPlayer.one('error',streamErrorListener);
       }
       bindProgressEvents();
       kodikPlayer.autoplay?.(autoplay);
@@ -740,6 +772,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
       kodikVideoEl.src = quality.url;
       if (autoplay) kodikVideoEl.play().catch(() => {});
     }
+    stopUpscale=window.TsuzukiUpscale?.attach({video:ownVideo(),tools:kodikTools});
     kodikFillQualities();
 
     showTapSeek();
@@ -847,7 +880,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
     if (disposed || seq !== nativeRequest || startVersion !== requestVersion || startEp !== currentEp) return;
     const result = await window.api.openDirectVideo(quality.url, {
-      canNext, cues,
+      canNext, cues:nativeCuts(cues),
       trackProgress: true,
       positionMs: startPosition,
       title: label,
@@ -933,39 +966,44 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     }
   }
 
+  let activeDownload;
   async function kodikDownload() {
     const quality = kodikQualities[kodikQuality] || kodikQualities[0];
     if (!quality || !(window.api && window.api.downloadHls)) return toast('Скачивание недоступно', 'error');
-    const status = page.querySelector('#kodik-download-status');
-    if (status) status.textContent = 'Скачивание…';
-    const off = window.api.onDownloadProgress
-      ? window.api.onDownloadProgress((progress) => {
-        if (!status) return;
-        if (progress.phase === 'progress') status.textContent = `Скачиваю: ${Math.round((progress.done / progress.total) * 100)}%`;
-        if (progress.phase === 'done') status.textContent = 'Скачано: ' + progress.file;
-      })
-      : null;
+    if(disposed || activeDownload || playbackMode!=='inline')return;
+    const button=page.querySelector('[data-kodik-download]'), status=page.querySelector('#kodik-download-status');
+    const downloadId=globalThis.crypto?.randomUUID?.()||`download-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const version=requestVersion, operation={id:downloadId,off:null};
+    const current=()=>!disposed&&page.isConnected&&version===requestVersion&&activeDownload===operation;
+    activeDownload=operation;
+    if(button)button.disabled=true;
+    if(status)status.textContent='Скачивание…';
     try {
-      const suffix = movie ? '' : ` - серия ${currentEp.episode}`;
-      const trTitle = currentTr ? ' [' + currentTr.title + ']' : '';
-      const res = await window.api.downloadHls({
-        url: quality.url,
-        quality: quality.label,
-        suggested: `${titleOf(anime)}${suffix}${trTitle}`,
+      operation.off=window.api.onDownloadProgress?.(progress=>{
+        if(!current()||progress?.downloadId!==downloadId||!status)return;
+        if(progress.phase==='progress'&&progress.total>0)status.textContent=`Скачиваю: ${Math.round((progress.done/progress.total)*100)}%`;
       });
-      if (res && res.canceled) { if (status) status.textContent = ''; }
-      else if (res) toast('Скачано: ' + res.path, 'ok');
-    } catch (err) {
-      if (status) status.textContent = '';
-      toast('Не удалось скачать: ' + (err && err.message ? err.message : err), 'error');
+      const suffix=movie?'':` - серия ${currentEp.episode}`;
+      const trTitle=currentTr?' ['+currentTr.title+']':'';
+      const res=await window.api.downloadHls({url:quality.url,quality:quality.label,
+        suggested:`${titleOf(anime)}${suffix}${trTitle}`,downloadId});
+      if(!disposed&&res&&!res.canceled)toast('Скачано: '+res.path,'ok');
+      if(current()&&status)status.textContent=res?.canceled?'':res?'Скачано: '+res.path:'';
+    } catch(err) {
+      if(!disposed)toast('Не удалось скачать: '+(err?.message||err),'error');
+      if(current()&&status)status.textContent='';
     } finally {
-      if (off) off();
+      operation.off?.();operation.off=null;
+      if(activeDownload===operation){activeDownload=null;if(!disposed&&button)button.disabled=false;
+        if(version!==requestVersion&&!disposed&&status)status.textContent='';}
     }
   }
   function select(tr, index) {
     saveWatchProgress(true);
     detachSeekGestures.reset();
     const version = ++requestVersion;
+    const downloadStatus=page.querySelector('#kodik-download-status');
+    if(downloadStatus)downloadStatus.textContent=activeDownload?'Скачивается другая серия…':'';
     const restoreTranslation = translationsEl.contains(document.activeElement);
     const restoreEpisode = episodesEl.contains(document.activeElement);
     setPlaybackMode('loading');
@@ -976,6 +1014,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     kodikQualities = [];
     currentTr = tr;
     currentEp = tr.episodes[Math.max(0, Math.min(index, tr.episodes.length - 1))];
+    myOpening=readMyOpening(opKey());resetEditor();
     loadDeskCues(currentEp,tr);
     watchProgressKey = makeProgressKey(tr, currentEp);
     watchSourceKey = makeSourceKey(tr);
@@ -1027,6 +1066,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   }
 
   function go(delta) {
+    if (disposed || playbackMode==='loading') return;
     const idx = currentTr.episodes.indexOf(currentEp);
     const next = idx + delta;
     if (next < 0 || next >= currentTr.episodes.length) return;
@@ -1122,19 +1162,21 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
 
   return () => {
     saveWatchProgress(true);
-    disposed = true;
+    disposed = true;clearTimeout(cueRetryTimer);
+    activeDownload?.off?.(); if(activeDownload)activeDownload.off=null;
     clearTimeout(frameRetryTimer);
     requestVersion++;
     if (phone) document.removeEventListener('keydown', closeOnEscape, true);
     document.removeEventListener('fullscreenchange',drawActions);
     window.removeEventListener('beforeunload', saveOnLeave);
+    stopUpscale?.();
     detachKeys();
     detachSeekGestures();
     clearTimeout(tapSeekTimer);
     channel?.close();
     window.removeEventListener('message', onPlayback);
     iframe.src = 'about:blank';
-    try { if (kodikPlayer) kodikPlayer.dispose(); else kodikVideoEl.pause(); } catch { /* already stopped */ }
+    try { if (kodikPlayer) kodikPlayer.dispose(); else {kodikVideoEl.pause();kodikVideoEl.removeAttribute('src');kodikVideoEl.load?.();} } catch { /* already stopped */ }
     setPlaying(null); // ДОБАВЛЕНО В 1.6.3: убираем статус при уходе с страницы
   };
 }

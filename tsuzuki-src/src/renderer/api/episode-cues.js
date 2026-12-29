@@ -26,13 +26,22 @@ export async function fetchEpisodeCueCandidates({malId, episode, verifiedMapping
       const key = durationMs + ':' + skipType;
       if (conflicts.has(key)) continue;
       if (row[pair[0]] !== null && (row[pair[0]] !== a || row[pair[1]] !== b)) {
-        conflicts.add(key); row[pair[0]] = row[pair[1]] = null; continue;
+        conflicts.add(key);row[pair[0]]=row[pair[1]]=null;
+        row[skipType==='op'?'ambiguousOpen':'ambiguousEnding']=true;continue;
       }
       row[pair[0]] = a; row[pair[1]] = b;
 
       cuts.set(durationMs,row);
     }
-    return [...cuts.values()].filter(r => (r.openStartMs !== null || r.endingStartMs !== null) &&
-      !(r.openEndMs !== null && r.endingStartMs !== null && r.openEndMs > r.endingStartMs));
+    const rows=[...cuts.values()];
+    for(const r of rows)if(r.openEndMs!==null&&r.endingStartMs!==null&&r.openEndMs>r.endingStartMs){
+      r.ambiguousOpen=r.ambiguousEnding=true;
+      r.openStartMs=r.openEndMs=r.endingStartMs=r.endingEndMs=null;
+    }
+    const valid=rows.filter(r=>r.openStartMs!==null||r.endingStartMs!==null);
+    // Keep ambiguity as evidence only near another valid candidate. At the
+    // extreme ends of the ±1 s duration guard two rows may be 2 s apart.
+    return rows.filter(r=>valid.includes(r)||((r.ambiguousOpen||r.ambiguousEnding)&&
+      valid.some(other=>Math.abs(other.durationMs-r.durationMs)<=2000)));
   } catch { return []; } finally { clearTimeout(timer); }
 }

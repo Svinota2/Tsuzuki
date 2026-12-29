@@ -1,0 +1,17 @@
+/* Keep title and calendar artwork legible without any image provider. */
+.anime-page .cover-tile{position:relative;display:grid;place-items:center;overflow:hidden;isolation:isolate}
+.anime-page .cover-tile::before{content:attr(data-monogram);position:absolute;inset:0;display:grid;place-items:center;color:var(--text-2);background:var(--panel-2);font-weight:750;font-size:clamp(13px,3vw,24px);z-index:-1}
+.anime-page .cover-tile>img{display:block;width:100%;height:100%;object-fit:cover;border:0;border-radius:inherit}
+.anime-page .season-ph.cover-tile{box-sizing:border-box}
+.anime-page .rel{color:inherit;text-decoration:none}
+.anime-page .rel-poster.cover-tile{flex:none;width:44px;height:62px;border-radius:6px}
+.anime-page [data-goto]:focus-visible,.cal-page button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.cal-page [data-calendar-message]{margin:8px 0}
+/* Follow the active app palette on every calendar chip and fallback poster. */
+.cal-page .cal-daychip,.cal-page .cal-chip{color:var(--text);background:var(--panel)}
+.cal-page .cal-daychip.on,.cal-page .cal-chip.on{border-color:var(--accent);background:var(--panel-2);color:var(--accent)}
+.cal-page .cal-time{color:var(--accent)}
+.cal-page .cal-meta,.cal-page .cal-day-date,.cal-page .cal-day-count{color:var(--text-2)}
+.cal-page .cal-poster{display:block;position:relative;overflow:hidden;background:var(--panel-2)}
+.cal-page .cal-poster::before{background:var(--panel-2);color:var(--text-2);font-size:12px}
+.cal-page .cal-poster img{display:block;width:100%;height:100%;object-fit:cover}

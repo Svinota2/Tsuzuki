@@ -68,42 +68,37 @@ let cleanup = null; // функция, которую текущий разде�
 let navToken = 0;
 let previousRoute = null;
 
-// Android: не даём WebView самовольно открыть клавиатуру при смене раздела.
-let lastMobilePointerAt = 0;
-let lastMobilePointerTarget = null;
+// Android: suppress only unintended text-entry autofocus on a newly mounted route.
+// A real action on that route hands focus control back to the user immediately.
+let mobileInteraction = 0;
 if (window.__deviceType === 'phone') {
-  const rememberPointer = (event) => {
-    lastMobilePointerAt = Date.now();
-    lastMobilePointerTarget = event.target;
+  const rememberInteraction = event => {
+    if (event.isTrusted) mobileInteraction++;
   };
-  document.addEventListener('pointerdown', rememberPointer, true);
-  document.addEventListener('touchstart', rememberPointer, { capture: true, passive: true });
+  for (const type of ['pointerdown', 'touchstart', 'keydown', 'click', 'beforeinput']) {
+    window.addEventListener(type, rememberInteraction, { capture: true, passive: true });
+  }
 }
-
-function suppressTransientKeyboard(token) {
+function suppressTransientKeyboard(token, interactionAtStart) {
   if (window.__deviceType !== 'phone') return;
   const hide = () => {
-    if (token !== navToken) return;
+    if (token !== navToken || mobileInteraction !== interactionAtStart) return;
     const active = document.activeElement;
-    const isField = active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
-    if (isField) {
-      const recent = Date.now() - lastMobilePointerAt < 800;
-      const target = lastMobilePointerTarget;
-      const sameField = target === active || (target && active.contains(target));
-      const sameForm = target && target.closest && active.closest && target.closest('form') === active.closest('form');
-      if (recent && (sameField || sameForm)) return; // пользователь сам нажал поле
-      try { active.blur(); } catch (e) { /* ignore */ }
+    // Selects and modal controls never need the text keyboard suppressed. In
+    // particular, closing a themed choice sheet must leave focus on its opener.
+    if (active?.closest('select, dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    const textEntry = active?.isContentEditable || active?.matches('textarea, input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="password"], [type="tel"], [type="url"], [type="number"])');
+    if (textEntry) {
+      try { active.blur(); } catch { /* ignore */ }
     }
-    try { window.api && window.api.hideKeyboard && window.api.hideKeyboard(); } catch (e) { /* ignore */ }
+    try { window.api && window.api.hideKeyboard && window.api.hideKeyboard(); } catch { /* ignore */ }
   };
-  setTimeout(hide, 0);
-  setTimeout(hide, 120);
-  setTimeout(hide, 420);
-  setTimeout(hide, 1000);
+  for (const delay of [0, 120, 420, 1000]) setTimeout(hide, delay);
 }   // защита от гонки: медленный раздел не должен рисоваться поверх нового
 
 async function navigate() {
   const token = ++navToken;
+  const interactionAtStart = mobileInteraction;
   const [requestedName, ...params] = location.hash.replace(/^#\/?/, '').split('/');
   const name = requestedName || 'home';
   const loadView = ROUTES[name] || DEFAULT_LOADER;
@@ -150,7 +145,10 @@ async function navigate() {
     if (['anime', 'watch', 'player', 'streams'].includes(name) && isBlocked(params[0])) { root.innerHTML = '<div class="empty">Доступ к тайтлу ограничен. <a href="#/rights">Подробнее</a></div>'; return; }
     root.innerHTML = '<div class="spinner"></div>';
     const view = await loadView();
-    const result = await view.render(root, params.map(decodeURIComponent));
+    // A cached restriction refresh can trigger navigation during the first import.
+    // Never mount an obsolete view into the newer route and then dispose its UI.
+    if (token !== navToken) return;
+    const result = await view.render(nextRoot, params.map(decodeURIComponent));
     if (token !== navToken) {
       // Пока грузился этот раздел, пользователь ушёл в другой — убираем за собой
       if (typeof result === 'function') result();
@@ -163,7 +161,7 @@ async function navigate() {
     if (PHONE && name === 'catalog' && params[0] === 'search') {
       root.querySelector('#q')?.focus();
       history.replaceState(history.state,'','#/catalog');
-    } else suppressTransientKeyboard(token);
+    } else suppressTransientKeyboard(token, interactionAtStart);
     animateEnter();
   } catch (err) {
     if (token !== navToken) return;

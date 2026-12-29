@@ -170,3 +170,6 @@
 .ts-resume-bar[hidden] { display: none; }
 .ts-resume-bar [data-resume-text] { min-width: 0; overflow-wrap: anywhere; }
 .ts-resume-bar .btn { flex: 0 0 auto; }
+
+/* Local, edition-specific OP controls; provider iframe has no external seek. */
+.ts-op-editor{margin:8px 0;color:var(--text);max-width:100%}.ts-op-editor[hidden]{display:none!important}.ts-op-editor summary{cursor:pointer;font-weight:600}.ts-op-editor form{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.ts-op-editor label{display:grid;gap:3px;font-size:.85rem}.ts-op-editor .input{width:7em;max-width:100%}.ts-op-editor p,.ts-op-editor [role=status]{font-size:.875rem;line-height:1.4}

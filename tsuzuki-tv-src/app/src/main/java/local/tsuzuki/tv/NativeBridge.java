@@ -94,52 +94,38 @@ public class NativeBridge {
     private void fail(String id, String message) { resolve(id, false, JSONObject.quote(String.valueOf(message))); }
 
     // ---------- Данные (твой список) ----------
-    // ПЕРЕНОС ДАННЫХ (1.3): при первом запуске после переименования AniDesk → Tsuzuki
-    // копируем старый файл данных в новый, чтобы список не потерялся.
-    // Старый файл не удаляем — он остаётся как запасная копия.
     private File dataFile() {
-        File f = new File(activity.getFilesDir(), DATA_FILE);
-        if (!f.exists()) {
-            File old = new File(activity.getFilesDir(), OLD_DATA_FILE);
-            if (old.exists()) {
-                try (InputStream in = new FileInputStream(old);
-                     OutputStream out = new FileOutputStream(f)) {
-                    byte[] chunk = new byte[16384];
-                    int n;
-                    while ((n = in.read(chunk)) > 0) out.write(chunk, 0, n);
-                } catch (Exception ignored) { }
-            }
-        }
-        return f;
+        return new File(activity.getFilesDir(), DATA_FILE);
+    }
+
+    private LocalDataFile localDataFile() {
+        return new LocalDataFile(activity.getFilesDir(), DATA_FILE, OLD_DATA_FILE);
     }
 
     @JavascriptInterface
     public String loadData() {
+        // JavaScript bridge calls run off the UI thread. Read behind any previously
+        // queued saves so a recreated Activity cannot restore a stale snapshot.
+        // Return the JSON directly (not via evaluateJavascript) for large libraries.
         try {
-            File f = dataFile();
-            if (!f.exists()) return "null";
-            try (InputStream in = new FileInputStream(f)) {
-                return new String(readAll(in), StandardCharsets.UTF_8);
-            }
-        } catch (Exception e) {
-            return "null";
+            return LocalDataFile.IO.submit(() -> localDataFile().read()).get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Чтение локальной библиотеки прервано.");
+        } catch (Exception error) {
+            throw new IllegalStateException("Не удалось прочитать локальную библиотеку. Данные не перезаписаны.");
         }
     }
 
     @JavascriptInterface
-    public void saveData(String json) {
-        pool.execute(() -> {
+    public void saveData(String id, String json) {
+        LocalDataFile.IO.execute(() -> {
             try {
-                File f = dataFile();
-                File tmp = new File(f.getPath() + ".tmp");
-                try (OutputStream out = new FileOutputStream(tmp)) {
-                    out.write(json.getBytes(StandardCharsets.UTF_8));
-                }
-                if (!tmp.renameTo(f)) {
-                    f.delete();
-                    tmp.renameTo(f);
-                }
-            } catch (Exception ignored) { }
+                localDataFile().write(json);
+                ok(id, "true");
+            } catch (Exception error) {
+                fail(id, "Не удалось записать локальную библиотеку.");
+            }
         });
     }
 
@@ -422,6 +408,11 @@ public class NativeBridge {
 
     @JavascriptInterface
     public void openTrackedVideo(String id, String url, String title, String qualities, long positionMs) {
+        openTrackedVideoWithCues(id,url,title,qualities,positionMs,"[]");
+    }
+
+    @JavascriptInterface
+    public void openTrackedVideoWithCues(String id,String url,String title,String qualities,long positionMs,String cues) {
         if (url == null || !url.startsWith("https://")) { fail(id, "Неверный адрес видео"); return; }
         main.post(() -> {
             if (pendingId.containsKey(REQ_TRACKED_VIDEO)) { fail(id, "Плеер уже открыт"); return; }
@@ -429,7 +420,7 @@ public class NativeBridge {
             try {
                 Intent intent = new Intent(activity, DirectVideoActivity.class);
                 intent.putExtra("url", url).putExtra("title", title).putExtra("qualities", qualities)
-                      .putExtra("position", Math.max(0L, positionMs));
+                      .putExtra("position", Math.max(0L, positionMs)).putExtra("cues", cues!=null && cues.length()<=16384?cues:"[]");
                 activity.startActivityForResult(intent, REQ_TRACKED_VIDEO);
             } catch (RuntimeException error) {
                 pendingId.remove(REQ_TRACKED_VIDEO);
@@ -446,7 +437,7 @@ public class NativeBridge {
             long position = data.getLongExtra("position", 0);
             long duration = data.getLongExtra("duration", 0);
             ok(id, "{\"positionMs\":" + position + ",\"durationMs\":" + duration +
-                    ",\"error\":" + data.getBooleanExtra("error", false) + "}");
+                    ",\"error\":" + data.getBooleanExtra("error", false) + ",\"qualityLabel\":" + JSONObject.quote(data.getStringExtra("qualityLabel")) + "}");
             return;
         }
         Uri uri = (result == Activity.RESULT_OK && data != null) ? data.getData() : null;
@@ -838,15 +829,21 @@ public class NativeBridge {
                         return;
                     }
                 }
+                final long targetVersion = UpdateReturnReceiver.target(activity, apk);
                 Uri uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.getPackageName() + ".files", apk);
                 main.post(() -> {
                     try {
                         Intent i = new Intent(Intent.ACTION_VIEW);
                         i.setDataAndType(uri, "application/vnd.android.package-archive");
                         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        // Let the system installer show its success/Open UI, rather than asking
+                        // for a result in the very process Android is about to replace.
+                        i.putExtra(Intent.EXTRA_RETURN_RESULT, false);
+                        UpdateReturnReceiver.arm(activity, targetVersion);
                         activity.startActivity(i);
                         ok(id, "true");
                     } catch (Exception e) {
+                        UpdateReturnReceiver.disarm(activity);
                         fail(id, "Не удалось открыть установку: " + e.getMessage());
                     }
                 });
@@ -936,49 +933,26 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
-    public void downloadHls(String id, String url, String name) {
-        pool.execute(() -> {
-            try {
-                if (!url.startsWith("https://")) throw new Exception("Разрешены только https-ссылки");
-                String playlist = httpGetWithHeaders(url, "https://kodikplayer.com/");
-                java.util.List<String> segments = new ArrayList<>();
-                String base = url.substring(0, url.lastIndexOf('/') + 1);
-                for (String line : playlist.split("\\r?\\n")) {
-                    String value = line.trim();
-                    if (value.isEmpty() || value.startsWith("#")) continue;
-                    segments.add(resolveUrl(base, value));
-                }
-                if (segments.isEmpty()) throw new Exception("в плейлисте нет сегментов");
-                File dir = new File(activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES), "Tsuzuki");
-                if (!dir.exists() && !dir.mkdirs()) throw new Exception("не удалось создать папку");
-                String safe = safeFileName(name == null || name.isEmpty() ? "Серия" : name);
-                File out = new File(dir, safe + ".ts");
-                long bytes = 0;
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    for (int i = 0; i < segments.size(); i++) {
-                        byte[] chunk = httpGetBytes(segments.get(i), "https://kodikplayer.com/");
-                        fos.write(chunk);
-                        bytes += chunk.length;
-                        if (i % 5 == 0 || i + 1 == segments.size()) {
-                            final int done = i + 1;
-                            final int total = segments.size();
-                            main.post(() -> {
-                                try {
-                                    web.evaluateJavascript("window.__tsuzukiDownloadProgress&&window.__tsuzukiDownloadProgress(" + done + "," + total + ")", null);
-                                } catch (Exception ignored) { }
-                            });
-                        }
-                    }
-                }
-                android.media.MediaScannerConnection.scanFile(activity, new String[]{out.getAbsolutePath()}, new String[]{"video/mp2t"}, null);
-                JSONObject result = new JSONObject();
-                result.put("path", out.getAbsolutePath());
-                result.put("bytes", bytes);
-                result.put("segments", segments.size());
-                ok(id, result.toString());
-            } catch (Exception e) {
-                fail(id, "Скачивание: " + e.getMessage());
-            }
+    public void downloadHls(String id, String url, String name) { downloadEpisodeAtQuality(id,url,name,720); }
+
+    @JavascriptInterface
+    public void downloadEpisodeAtQuality(String id,String url,String name,int preferredHeight) {
+        final int height=preferredHeight>0 && preferredHeight<=4320 ? preferredHeight : 720;
+        final String host;
+        try{host=EpisodeFile.url(url,null).getHost();}catch(Exception e){fail(id,"Недопустимый адрес видео");return;}
+        main.post(()->{
+            if(activity.isFinishing()||activity.isDestroyed()){fail(id,"Окно закрыто");return;}
+            // Writes to public Downloads initiated by web content require a native user action.
+            new android.app.AlertDialog.Builder(activity).setTitle("Сохранить серию?")
+              .setMessage("Источник: "+host+"\nСохраняй только видео, доступное тебе для скачивания.")
+              .setNegativeButton("Отмена",(d,w)->ok(id,"{\"canceled\":true}"))
+              .setOnCancelListener(d->ok(id,"{\"canceled\":true}"))
+              .setPositiveButton("Сохранить",(d,w)->pool.execute(()->{
+                try{
+                    SaveEpisode.Result result=SaveEpisode.toDownloads(activity.getApplicationContext(),url,name,height,(done,total)->{});
+                    ok(id,new JSONObject().put("path",result.path).put("bytes",result.bytes).toString());
+                }catch(Exception e){fail(id,"Скачивание: "+e.getMessage());}
+              })).show();
         });
     }
 
@@ -1038,28 +1012,6 @@ public class NativeBridge {
         }
     }
 
-    private byte[] httpGetBytes(String url, String referer) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(60000);
-            c.setRequestProperty("User-Agent", USER_AGENT);
-            c.setRequestProperty("Referer", referer);
-            if (c.getResponseCode() >= 400) throw new Exception("HTTP " + c.getResponseCode());
-            return readAll(c.getInputStream());
-        } finally {
-            c.disconnect();
-        }
-    }
-
-    private String resolveUrl(String base, String value) {
-        try {
-            return new URL(new URL(base), value).toString();
-        } catch (Exception e) {
-            return value;
-        }
-    }
-
     private String kodikDecode(String value) throws Exception {
         StringBuilder rotated = new StringBuilder();
         for (char ch : value.toCharArray()) {
@@ -1080,9 +1032,6 @@ public class NativeBridge {
         builder.append(key).append('=').append(value == null ? "" : value);
     }
 
-    private String safeFileName(String value) {
-        return value.replaceAll("[\\\\/:*?\"<>|]+", " ").replaceAll("\\s+", " ").trim();
-    }
     private void toast(String text) {
         main.post(() -> Toast.makeText(activity, text, Toast.LENGTH_LONG).show());
     }

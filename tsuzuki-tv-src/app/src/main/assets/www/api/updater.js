@@ -32,6 +32,7 @@ export function updateText(s) {
     case 'checking':
       return 'Проверяем обновления…';
     case 'available':
+      if (window.api?.manualInstall) return `Доступна версия ${s.version}. После установки нажми «Открыть», если приложение не вернётся само.`;
       return s.platform === 'linux'
         ? `Доступна версия ${s.version} — нажми «Скачать» (откроется страница релиза)`
         : `Доступна версия ${s.version} — качается…`;
@@ -92,6 +93,7 @@ export async function checkUpdates() {
 export async function installUpdate() {
   if (!window.api.installUpdate) return;
   try {
+    if (window.api.manualInstall) toast('После установки нажми «Открыть» в установщике или открой Tsuzuki с главного экрана');
     const res = await window.api.installUpdate();
     if (res && res.opened) toast('Открыл страницу релиза в браузере', 'ok');
     else if (res && res.ok === false && res.error && res.error !== 'no-page') toast('Не удалось установить обновление', 'error');

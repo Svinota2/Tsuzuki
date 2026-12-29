@@ -109,12 +109,14 @@ async function syncMetadata(job,path,get,apply,timeField,force){
   const remote=await call(job,path);
   if(!Array.isArray(remote))throw Error('Неполный ответ позиции просмотра.');
   const map=new Map(remote.map(row=>[String(row.id),row]));
-  local(()=>apply(remote.filter(row=>!removedIds.has(String(row.id)))));
+  // The store now persists owner-scoped watch removal markers and creates hidden
+  // rows; keep sync eligible to send that marker (or later explicit re-open).
+  local(()=>apply(remote));
   const compared=get();
   const incoming=compared.filter(row=>{
     const old=map.get(String(row.id));
     const ts=time(row[timeField]||row.at);
-    return !removedIds.has(String(row.id)) && (old?ts>time(old[timeField]||old.at):ts>=syncBaseline);
+    return old?ts>time(old[timeField]||old.at):ts>=syncBaseline;
   });
   if(incoming.length)await call(job,path,'PUT',incoming);
   // Record exactly the rows compared/sent, not edits during the last await.

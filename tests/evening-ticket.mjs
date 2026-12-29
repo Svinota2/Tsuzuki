@@ -1,0 +1,32 @@
+import {readFileSync} from 'node:fs'; import assert from 'node:assert/strict';
+const url=new URL('../tsuzuki-src/src/renderer/components/evening-plan.js',import.meta.url);
+const {eveningPlans:plans,guestProgramme}=await import('data:text/javascript;base64,'+readFileSync(url).toString('base64'));
+const t={id:1,title:'Studio fixture',kind:'tv',animeStatus:'released',episodes:12,episodesAired:0,duration:24,status:'planned'};
+let n=0;
+function test(name, fn){fn();n++;console.log('PASS',name);}
+const rows=(changes={},options={})=>plans({entries:[{...t,...changes}],budget:50,...options});
+test('home budgets use actual length',()=>assert.deepEqual([25,50,90].map(b=>rows({},{budget:b})[0].end),[1,2,3]));
+test('unknown or over-budget durations are excluded',()=>{for(const duration of [null,NaN,0,-12,51,1400])assert.equal(rows({duration}).length,0)});
+test('ongoing never includes future episodes',()=>assert.equal(rows({animeStatus:'ongoing',episodesAired:1})[0].end,1));
+test('announced and unknown availability excluded',()=>{assert.equal(rows({animeStatus:'anons'}).length,0);assert.equal(rows({animeStatus:'ongoing',episodesAired:0}).length,0)});
+test('gap ends before watched episode',()=>assert.deepEqual(rows({watched:[1,3]}).map(p=>[p.start,p.end]),[[2,2]]));
+test('library owner states override catalog',()=>{for(const status of ['completed','dropped','on_hold',null])assert.equal(rows({status},{catalog:[{...t,status:'catalog'}]}).length,0)});
+const q={id:'1',episode:2,tr:'987',season:1,positionMs:18*60000,durationMs:24*60000};
+test('real progress subtracts elapsed, includes next',()=>{const p=rows({status:'watching',watched:[1]},{queue:[q]})[0];assert.deepEqual([p.start,p.end,p.minutes,p.href],[2,3,30,'#/watch/1/987/1/2'])});
+test('multi-season absolute counts not inferred',()=>{let p=rows({status:'watching'},{queue:[{...q,season:4}]})[0];assert.equal(p.end,2);assert.equal(p.minutes,6)});
+test('lost duration but known remaining is valid for one episode',()=>{let p=rows({duration:0,status:'watching'},{queue:[q]})[0];assert.equal(p.end,2);assert.equal(p.minutes,6)});
+test('hidden and finished position not resumed',()=>{for(const item of [{...q,hidden:true},{...q,positionMs:q.durationMs}])assert.equal(rows({status:'watching'},{queue:[item]})[0].resumed,false)});
+test('one movie only, estimated time',()=>assert.deepEqual(rows({kind:'movie',episodes:3,duration:47}).map(p=>[p.film,p.start,p.end,p.minutes]),[[true,1,1,47]]));
+test('blocked, negative, unsafe ids and junk kinds filtered',()=>{assert.equal(rows({}, {blocked:id=>id===1}).length,0);for(const id of [-1,'x/1','<script>'])assert.equal(rows({id}).length,0);assert.equal(rows({kind:'music'}).length,0)});
+test('personal priority; read-only input',()=>{const e=Object.freeze({...t,watched:Object.freeze([1])});const p=plans({entries:[e],catalog:[{...t,id:3,duration:25}],budget:50});assert.deepEqual(p.map(x=>x.id),['1','3']);assert.deepEqual(e.watched,[1])});
+test('catalog units and rating allowlist',()=>{const row=['4','Name','Имя',null,'tv','ongoing','pg_13',8,12,4];const calc=r=>guestProgramme({rows:[r],calendar:[['4',0,0,0,0,0,0,0,0,0,0,1380]]});assert.equal(calc(row)[0].duration,23);assert.equal(calc([...row.slice(0,6),'rx',...row.slice(7)]).length,0)});
+test('real offline snapshot available for every budget',()=>{const s=readFileSync(new URL('../api/shiki-snapshot.js',url),'utf8').split('export default ')[1];const catalog=guestProgramme(JSON.parse(s.trim().replace(/;$/,'')));for(const budget of [25,50,90])assert.ok(plans({catalog,budget}).length>=2)});
+test('guest has a verified partial episode without library status',()=>{
+ const resume={...q,title:'Гость',kind:'tv',animeStatus:'released'};
+ const p=plans({queue:[resume],budget:25});
+ assert.deepEqual(p.map(x=>[x.resumed,x.start,x.end,x.minutes]),[[true,2,2,6]]);
+ assert.equal(plans({queue:[resume],entries:[{...t,status:'completed'}],budget:25}).length,0);
+ assert.equal(plans({queue:[{...resume,hidden:true}],budget:25}).length,0);
+ assert.equal(plans({queue:[{...resume,kind:'music'}],budget:25}).length,0);
+});
+console.log(n+' cases');

@@ -144,8 +144,10 @@ public class MainActivity extends Activity {
         bridge = new NativeBridge(this, web);
         web.addJavascriptInterface(bridge, "AndroidBridge");
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(openAnimeUrl(getIntent()));
+        // An update can invalidate WebView's saved navigation. Never leave the reopened window blank.
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
+            web.loadUrl(openAnimeUrl(getIntent()));
+        }
     }
 
     // ДОБАВЛЕНО В 1.5: открыть страницу тайтла из уведомления
@@ -191,6 +193,12 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        UpdateReturnReceiver.onOpened(this);
     }
 
     @Override

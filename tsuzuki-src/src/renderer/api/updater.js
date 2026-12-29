@@ -32,12 +32,16 @@ export function updateText(s) {
     case 'checking':
       return 'Проверяем обновления…';
     case 'available':
-      return s.platform === 'linux'
+      if (window.api?.manualInstall) return `Доступна версия ${s.version}. После установки нажми «Открыть», если приложение не вернётся само.`;
+      return s.platform === 'linux' || s.installerManual
         ? `Доступна версия ${s.version} — нажми «Скачать» (откроется страница релиза)`
         : `Доступна версия ${s.version} — качается…`;
     case 'downloading':
       return `Скачивается обновление… ${Number(s.percent) || 0}%`;
+    case 'installing':
+      return 'Подготавливаем установку… Tsuzuki закроется только когда установщик готов.';
     case 'ready':
+      if (s.installError) return 'Установщик не завершил работу. Попробуй ещё раз или скачай установщик со страницы релиза.';
       return `Обновление ${s.version} скачано — нажми «Перезапустить»`;
     case 'none':
       return 'Установлена последняя версия';
@@ -92,9 +96,10 @@ export async function checkUpdates() {
 export async function installUpdate() {
   if (!window.api.installUpdate) return;
   try {
+    if (window.api.manualInstall) toast('После установки нажми «Открыть» в установщике или открой Tsuzuki с главного экрана');
     const res = await window.api.installUpdate();
     if (res && res.opened) toast('Открыл страницу релиза в браузере', 'ok');
-    else if (res && res.ok === false && res.error && res.error !== 'no-page') toast('Не удалось установить обновление', 'error');
+    else if (res && res.ok === false && res.error && !['no-page', 'installing'].includes(res.error)) toast('Не удалось установить обновление', 'error');
   } catch (err) {
     toast(err.message || 'Не удалось обновить', 'error'); // ИЗМЕНЕНО В 1.5: например, нет разрешения на установку
   }
@@ -105,10 +110,12 @@ function handle(s) {
   state = s;
   window.dispatchEvent(new CustomEvent('tsuzuki:update', { detail: state }));
   if (s.status === 'ready' && s.version) {
-    showBanner(`Обновление ${s.version} скачано — перезапустить?`, 'Перезапустить', installUpdate);
+    showBanner(s.installError ? 'Установщик не завершил работу. Попробовать снова?' : `Обновление ${s.version} скачано — перезапустить?`, s.installError ? 'Повторить' : 'Перезапустить', installUpdate);
+  } else if (s.status === 'installing') {
+    showBanner('Подготавливаем установку…', '', () => {});
   } else if (s.status === 'available' && s.version) {
     // ИЗМЕНЕНО В 1.6: Linux — кнопка «Скачать» (страница релиза), Android — «Обновить» (APK)
-    if (s.platform === 'linux') showBanner(`Доступна версия ${s.version}`, 'Скачать', installUpdate);
+    if (s.platform === 'linux' || s.installerManual) showBanner(`Доступна версия ${s.version}`, 'Скачать', installUpdate);
     else if (window.api.manualInstall) showBanner(`Доступна версия ${s.version}`, 'Обновить', installUpdate);
     else showBanner(`Доступна версия ${s.version} — качается…`, '', () => {});
   } else if (s.status === 'downloading') {

@@ -12,7 +12,7 @@ const scenario=new Function('opts', `return (async()=>{
  const window={api:{episodeActions:false, openDirectVideo:async (url,args)=>{log.push(['offer',args.canNext]); if(opts.stale)requestVersion++;return opts.result;}}};
  const titleOf=()=>'',getKodikPosition=()=>null,newestPosition=()=>null,makeSourceKey=()=>'',trKey=()=>'';
  const store={getOnlineState:()=>null,isWatched:(id,n)=>track.has(n),setEpisodeWatched:(a,n)=>{track.add(n);log.push(['mark',n])}};
- const toast=()=>{}, select=(tr,i)=>log.push(['select',tr.episodes[i].episode]), handleKodikFailure=()=>log.push(['error']);
+ const nativeCuts=rows=>rows;const toast=()=>{}, select=(tr,i)=>log.push(['select',tr.episodes[i].episode]), handleKodikFailure=()=>log.push(['error']);
  `+go+open+` await openNative();return log})()`);
 const run=(ep,result,other={})=>scenario({ep,result,...other}); const tap={nextEpisode:true};
 assert.deepEqual(await run([14,15],tap),[['offer',true],['mark',14],['select',15]]);

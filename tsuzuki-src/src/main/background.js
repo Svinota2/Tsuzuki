@@ -11,6 +11,7 @@ const { app, BrowserWindow, Notification, Tray, Menu, nativeImage, net } = requi
 const path = require('path');
 const fs = require('fs');
 const settings = require('./settings');
+const { atomicWrite } = require('./desktop-safety');
 
 let tray = null;
 let timer = null;
@@ -76,9 +77,12 @@ function setAutostart(enabled) {
   if (process.platform === 'linux') {
     try {
       const { dir, file } = autostartFile();
-      if (!enabled) { fs.unlinkSync(file); return { ok: true }; }
+      if (!enabled) {
+        try { fs.unlinkSync(file); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+        return { ok: true };
+      }
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(file, [
+      atomicWrite(file, [
         '[Desktop Entry]',
         'Type=Application',
         'Name=Tsuzuki',
@@ -87,7 +91,7 @@ function setAutostart(enabled) {
         'Terminal=false',
         'X-GNOME-Autostart-enabled=true',
         '',
-      ].join('\n'), 'utf8');
+      ].join('\n'));
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -187,17 +191,16 @@ function startBackgroundChecks() {
   timer = setInterval(run, hours * 3600 * 1000);
 }
 
-function registerBackground(winProvider) {
+function registerBackground(winProvider, handleMain) {
   getMainWindow = winProvider;
   readFlags();
   buildTray();
   startBackgroundChecks();
 
-  const { ipcMain } = require('electron');
-  ipcMain.handle('tray:set-close', (_e, enabled) => { closeToTray = !!enabled; return { ok: true }; });
-  ipcMain.handle('autostart:set', (_e, enabled) => setAutostart(!!enabled));
-  ipcMain.handle('notifications:check-now', () => checkEpisodes(true));
-  ipcMain.handle('notifications:set-enabled', (_e, enabled) => { notificationsEnabled = !!enabled; return { ok: true }; });
+  handleMain('tray:set-close', (_e, enabled) => { closeToTray = !!enabled; return { ok: true }; });
+  handleMain('autostart:set', (_e, enabled) => setAutostart(!!enabled));
+  handleMain('notifications:check-now', () => checkEpisodes(true));
+  handleMain('notifications:set-enabled', (_e, enabled) => { notificationsEnabled = !!enabled; return { ok: true }; });
 }
 
 function isCloseToTray() { return closeToTray; }

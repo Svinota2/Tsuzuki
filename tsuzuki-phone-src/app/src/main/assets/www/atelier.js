@@ -52,7 +52,7 @@ export function installStudio(read, save) {
     <p role="status"></p></section>
     <footer><button type="button" data-reset>Сбросить</button><button type="button" data-save>Сохранить</button></footer>`;
   document.body.append(panel);
-  let draft, opener;
+  let draft, opener, route;
   function update(){
     paint(draft);
     for(const button of panel.querySelectorAll('[data-key]')){
@@ -68,19 +68,20 @@ export function installStudio(read, save) {
   function close(){
     panel.close();
     paint(read());
-    opener?.focus({preventScroll:true});
+    if (location.hash === route) (opener?.isConnected ? opener : document.querySelector('#view [data-studio]'))?.focus({preventScroll:true});
   }
   window.closeTsStudio=()=>{if (!panel.open) return false; close(); return true;};
   document.addEventListener('click',event=>{
     const button=event.target.closest('[data-studio]');
     if(!button) return;
-    opener=button;
+    if(panel.open) return;
+    opener=button; route=location.hash;
     draft=normalize(read());
     panel.querySelector('[role=status]').textContent='';
     update();
     panel.showModal();
     panel.querySelector('section').scrollTop=0;
-    panel.querySelector('fieldset [aria-pressed=true]').focus();
+    (panel.querySelector('fieldset [aria-pressed=true]') || panel.querySelector('fieldset button'))?.focus();
   });
   panel.addEventListener('click',event=>{
     const b=event.target.closest('button');
@@ -102,7 +103,7 @@ export function installStudio(read, save) {
   panel.oncancel=e=>{e.preventDefault();close();};
   window.addEventListener('hashchange',window.closeTsStudio);
   window.addEventListener('keydown',e=>{
-    if(!panel.open) return;
+    if(!panel.open || !panel.contains(e.target)) return;
     e.stopImmediatePropagation();
     if(['Escape','BrowserBack','Backspace'].includes(e.key)){e.preventDefault();close();return;}
     if(e.key==='Enter' && e.target.tagName==='BUTTON'){

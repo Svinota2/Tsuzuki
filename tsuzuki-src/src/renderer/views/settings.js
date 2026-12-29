@@ -24,30 +24,46 @@ import { getStatus as getSyncStatus, login as syncLogin, loginWithCode, logout a
 import { checkUpdates, getUpdateState, installUpdate, updateText } from '../api/updater.js';
 import { trackDailyOpen, resetInstallId } from '../api/telemetry.js';
 
-// «На лету» обновляем строку статуса на экране настроек
-let liveUpdateListener = null;
 
 export async function render(root) {
   // ДОБАВЛЕНО В 1.8.6: на телефоне прячем настройки, которые относятся к ПК/раскладке
   const isPhone = window.__deviceType === 'phone';
+  const desktop = !window.api.manualInstall;
+  const isTV = !desktop && !isPhone;
+  let liveUpdateListener = null;
+  let disposed = false;
+  const accentNames = ['Мята','Коралл','Малина','Сирень','Небо','Бирюза','Зелень','Янтарь'];
+  // Refreshes must not disturb a focused control, open advanced section or
+  // typed import field. Scope matching to this page; never persist these drafts.
+  const keyOf = el => el?.id ? '#'+CSS.escape(el.id) : ['opt','accent','act','studio'].find(key => el?.hasAttribute('data-'+key))
+    ? (()=>{const key=['opt','accent','act','studio'].find(k => el.hasAttribute('data-'+k));return '[data-'+key+'="'+CSS.escape(el.getAttribute('data-'+key))+'"]';})() : '';
   root.scrollTop = 0;
   const [dataPath, appInfo] = await Promise.all([
     window.api.dataPath(),
     window.api.deviceInfo ? window.api.deviceInfo().catch(() => ({})) : Promise.resolve({}),
   ]);
   let sync = { loggedIn: false };
-  try { sync = await getSyncStatus(); } catch { sync = { loggedIn: false }; }
+  try { sync = await getSyncStatus() || { loggedIn: false }; } catch { sync = { loggedIn: false }; }
   const authUrlText = window.api.shikiAuthUrl
     ? await window.api.shikiAuthUrl().catch(() => '')
     : '';
 
   function draw() {
+    if (disposed || !root.isConnected) return;
+    const prev = root.querySelector('.settings');
+    const focused = prev?.contains(document.activeElement) ? keyOf(document.activeElement) : '';
+    const scroll = root.scrollTop;
+    const openDetails = [...(prev?.querySelectorAll('details') || [])].map(el=>el.open);
+    const drafts = new Map([...prev?.querySelectorAll('input[id]:not([type=checkbox]):not([type=range])') || []]
+      .filter(el=>el.value !== el.defaultValue).map(el=>[el.id,el.value]));
     // ИЗМЕНЕНО В 1.6: строка статуса обновления обновляется «на лету»
     // (прогресс скачивания приходит из главного процесса событием tsuzuki:update)
     if (liveUpdateListener) window.removeEventListener('tsuzuki:update', liveUpdateListener);
     liveUpdateListener = (e) => {
       const el = root.querySelector('#update-status');
       if (el) el.textContent = updateText(e.detail);
+      const installBtn = root.querySelector('[data-act="update-install"]');
+      if (installBtn) installBtn.disabled = e.detail.status === 'installing';
     };
     window.addEventListener('tsuzuki:update', liveUpdateListener);
 
@@ -57,13 +73,13 @@ export async function render(root) {
     const showAdult = store.getPrefs().showAdult === true;
     // Блокировка рекламы возможна только в Electron (ПК/Linux): в Android WebView
     // сеть не перехватывается, поэтому на ТВ вкладку не показываем.
-    const adblockBox = window.api.isTV ? '' : `
+    const adblockBox = desktop ? `
           <div class="box">
             <h3>Блокировка рекламы</h3>
             <p>Отключает рекламные и трекерные запросы в самом приложении, внутри Kodik-плеера и в окнах сервисов. В окнах сервисов дополнительно прячутся нативные рекламные блоки по правилам скрытия RU AdList. Списки — EasyList и RU AdList.</p>
             <label class="check-row"><input type="checkbox" id="adblock" ${adblockEnabled ? 'checked' : ''}> <span>${adblockEnabled ? 'Включена' : 'Выключена'}</span></label>
             <p class="faint" id="adblock-stats" style="margin:10px 0 0"></p>
-          </div>`;
+          </div>` : '';
     // ---------- ИЗМЕНЕНО В 1.3: аккаунт Shikimori, обновления, конфиденциальность ----------
     const lastSync = store.getSyncLast();
     const syncBox = `
@@ -78,18 +94,18 @@ export async function render(root) {
                    <button class="btn btn-ghost" data-act="shiki-logout">Выйти</button>
                  </div>`
               : `<p>Вход включает двустороннюю синхронизацию: отметки, статусы и оценки уезжают на Shikimori и приезжают с него. Это же даёт общий список на ПК и ТВ.</p>
-                 ${window.api.isTV
-                   ? `<p>Вход пультом неудобен: открой ссылку на телефоне, разреши доступ и введи код ниже.</p>
+                 ${!desktop
+                   ? `<p>${isTV ? 'Открой ссылку на телефоне, разреши доступ и введи код ниже.' : 'Открой ссылку в браузере, разреши доступ и введи код ниже.'}</p>
                       ${authUrlText ? `<p class="path" style="word-break:break-all">${esc(authUrlText)}</p>` : ''}
                       <div class="row">
-                        <input class="input" id="shiki-code" placeholder="Код из 64 символов" style="flex:1">
+                        <input class="input" id="shiki-code" aria-label="Код авторизации Shikimori" placeholder="Код из 64 символов" style="flex:1">
                         <button class="btn btn-accent" data-act="shiki-code">Войти по коду</button>
                       </div>`
                    : `<div class="row"><button class="btn btn-accent" data-act="shiki-login">Войти через Shikimori</button></div>
                       <details style="margin-top:12px">
                         <summary class="faint" style="cursor:pointer">Войти по коду (если окно входа не открылось)</summary>
                         <div class="row" style="margin-top:8px">
-                          <input class="input" id="shiki-code" placeholder="Код из 64 символов" style="flex:1">
+                          <input class="input" id="shiki-code" aria-label="Код авторизации Shikimori" placeholder="Код из 64 символов" style="flex:1">
                           <button class="btn" data-act="shiki-code">Войти по коду</button>
                         </div>
                       </details>`}
@@ -103,7 +119,7 @@ export async function render(root) {
     const canInstallAvailable = upd.status === 'available';
     const installLabel = window.api.manualInstall
       ? 'Скачать обновление'
-      : (upd.platform === 'linux' ? 'Скачать (страница релиза)' : 'Скачать обновление');
+      : ((upd.platform === 'linux' || upd.installerManual) ? 'Скачать (страница релиза)' : 'Скачать обновление');
     const updateBox = `
           <div class="box">
             <h3>Обновления</h3>
@@ -138,7 +154,7 @@ export async function render(root) {
             <h3>Акцентный цвет</h3>
             <p>Дополнительная палитра. Первая точка возвращает стандартный акцент.</p>
             <div class="accents">
-              ${ACCENTS.map((c) => `<div class="accent-dot ${c === current ? 'active' : ''}" data-accent="${c}" style="background:${c}"></div>`).join('')}
+              ${ACCENTS.map((c,i) => `<button type="button" class="accent-dot ${c === current ? 'active' : ''}" data-accent="${c}" style="background:${c}" aria-label="${accentNames[i]}" title="${accentNames[i]}" aria-pressed="${c === current}"></button>`).join('')}
             </div>
           </div>
 
@@ -159,7 +175,7 @@ export async function render(root) {
               <label class="check-row" style="margin:0"><input type="checkbox" id="anixart-skip" checked> <span>Не трогать тайтлы, которые уже есть</span></label>
             </div>
             <div class="row" style="margin-top:10px">
-              <label class="faint" style="flex:0 0 auto">В экспорте нет статусов — импортировать как:</label>
+              <label for="anixart-mode" class="faint" style="flex:1 1 200px">В экспорте нет статусов — импортировать как:</label>
               <select class="select" id="anixart-mode" style="flex:1 1 200px">
                 <option value="">из файла (без статуса → в планах)</option>
                 <option value="planned">В планах</option>
@@ -170,7 +186,7 @@ export async function render(root) {
             <p id="anixart-status" style="margin:10px 0 0"></p>
           </div>
 
-          <div class="box">
+          <div class="box settings-desktop-only" ${desktop ? '' : 'hidden'}>
             <h3>Папка с аниме</h3>
             <p>Укажи общую папку, где каждое аниме лежит в своей подпапке, — приложение само найдёт тайтлы на Shikimori и предложит связать их с папками.</p>
             <div class="row"><a class="btn" href="#/autoscan">Разложить папку с аниме…</a></div>
@@ -182,7 +198,7 @@ export async function render(root) {
                <b>AniList</b> — просто ник, список должен быть открытым.</p>
             <div class="row">
               <button class="btn" data-act="import-mal">Выбрать файл MAL…</button>
-              <input class="input" id="anilist-nick" placeholder="Ник на AniList" style="flex:1">
+              <input class="input" id="anilist-nick" aria-label="Ник на AniList" placeholder="Ник на AniList" style="flex:1">
               <button class="btn" data-act="import-anilist">Импорт с AniList</button>
             </div>
             <label class="check-row" style="margin-top:10px"><input type="checkbox" id="import-skip"> <span>Не трогать тайтлы, которые уже есть в моём списке</span></label>
@@ -193,7 +209,7 @@ export async function render(root) {
             <h3>Импорт списка с Shikimori</h3>
             <p>Введи свой ник — заберём статусы, оценки и число просмотренных серий. Список в профиле должен быть открытым. Записи с теми же тайтлами перезапишутся.</p>
             <div class="row">
-              <input class="input" id="nick" placeholder="Ник на Shikimori" style="flex:1">
+              <input class="input" id="nick" aria-label="Ник на Shikimori" placeholder="Ник на Shikimori" style="flex:1">
               <button class="btn btn-accent" data-act="import-shiki">Импортировать</button>
             </div>
             <p id="import-status" style="margin:10px 0 0"></p>
@@ -203,7 +219,7 @@ export async function render(root) {
             <h3>Kodik — онлайн-просмотр</h3>
             <p>Токен не обязателен: если поле пустое, приложение само найдёт рабочий публичный токен. Свой токен (выдаётся на support@kodikres.com) нужен, только если автоподбор не работает; на ПК можно задать переменную окружения <span class="kbd">KODIK_TOKEN</span>.</p>
             <div class="row">
-              <input class="input" id="kodik-token" placeholder="Токен Kodik API" style="flex:1" value="${esc(store.getPrefs().kodikToken || '')}">
+              <input class="input" id="kodik-token" aria-label="Токен Kodik API" placeholder="Токен Kodik API" style="flex:1" value="${esc(store.getPrefs().kodikToken || '')}">
               <button class="btn btn-accent" data-act="save-kodik">Сохранить</button>
               <button class="btn btn-ghost" data-act="check-kodik">Проверить</button>
             </div>
@@ -248,7 +264,7 @@ export async function render(root) {
             </div>
           </div>
 
-          <div class="box">
+          <div class="box settings-desktop-only" ${desktop ? '' : 'hidden'}>
             <h3>Для разработчика</h3>
             <p>Ctrl+R — перезагрузить интерфейс после правок в коде. Ctrl+Shift+I — инструменты разработчика (ошибки, консоль). Запуск с открытыми инструментами: <span class="kbd">npm run dev</span></p>
           </div>
@@ -256,6 +272,13 @@ export async function render(root) {
       </div>`;
 
     const page = root.querySelector('.page');
+    page.querySelectorAll('details').forEach((el,i)=>{ if(openDetails[i] !== undefined) el.open = openDetails[i]; });
+    for (const [id,value] of drafts) {
+      const field=page.querySelector('#'+CSS.escape(id)); if(field) field.value=value;
+    }
+    const restored = focused && page.querySelector(focused);
+    if (restored && !restored.disabled) restored.focus({preventScroll:true});
+    root.scrollTop = scroll;
     // Счётчик заблокированных запросов (обновляется при открытии настроек)
     window.api.adblockStats()
       .then((s) => {
@@ -323,17 +346,17 @@ export async function render(root) {
         // ---------- ИЗМЕНЕНО В 1.3 ----------
         if (act === 'shiki-login') {
           await syncLogin();
-          sync = await getSyncStatus();
+          sync = await getSyncStatus() || { loggedIn: false };
           return draw();
         }
         if (act === 'shiki-logout' && (await confirmDialog('Выйти из аккаунта Shikimori? Список останется на месте, синхронизация отключится.'))) {
           await syncLogout();
-          sync = await getSyncStatus();
+          sync = await getSyncStatus() || { loggedIn: false };
           return draw();
         }
         if (act === 'shiki-sync') {
           await syncNow();
-          sync = await getSyncStatus();
+          sync = await getSyncStatus() || { loggedIn: false };
           return draw();
         }
         if (act === 'shiki-code') {
@@ -341,7 +364,7 @@ export async function render(root) {
           const code = (input?.value || '').trim();
           if (!code) { toast('Введи код из 64 символов', 'error'); return; }
           await loginWithCode(code);
-          sync = await getSyncStatus();
+          sync = await getSyncStatus() || { loggedIn: false };
           return draw();
         }
         if (act === 'check-updates') {
@@ -358,7 +381,7 @@ export async function render(root) {
           await installUpdate();
           const el = page.querySelector('#update-status');
           if (el) el.textContent = updateText(getUpdateState());
-          if (btn) btn.disabled = false;
+          if (btn) btn.disabled = getUpdateState().status === 'installing';
           return;
         }
         if (act === 'reset-install-id') {
@@ -406,29 +429,29 @@ export async function render(root) {
       }
       if (o.key === 'uiScale') {
         const levels = Array.from({ length: 11 }, (_, i) => 80 + i * 5);
-        return `<label class="opt-row">${esc(o.label)}<select class="select" data-opt="uiScale">
+        return `<label class="opt-row">${esc(o.label)}<select class="select" data-opt="uiScale" aria-label="${esc(o.label)}">
           ${levels.map(n => `<option value="${n}" ${n === Number(v) ? 'selected' : ''}>${n}%</option>`).join('')}
         </select></label>`;
       }
       if (o.type === 'select') {
         const choices = typeof o.choices === 'function' ? o.choices() : o.choices;
-        return `<div class="opt-row"><span>${esc(o.label)}</span>
-          <select class="select" data-opt="${o.key}">${Object.entries(choices).map(([k, label]) =>
-            `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></div>`;
+        return `<label class="opt-row"><span>${esc(o.label)}</span>
+          <select class="select" data-opt="${o.key}" aria-label="${esc(o.label)}">${Object.entries(choices).map(([k, label]) =>
+            `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select></label>`;
       }
-      return `<div class="opt-row"><span>${esc(o.label)}</span>
-        <input type="range" data-opt="${o.key}" min="${o.min}" max="${o.max}" step="${o.step}" value="${v}">
-        <b class="opt-val" data-val="${o.key}">${v}${o.unit || ''}</b></div>`;
+      return `<label class="opt-row"><span>${esc(o.label)}</span>
+        <input type="range" aria-label="${esc(o.label)}" data-opt="${o.key}" min="${o.min}" max="${o.max}" step="${o.step}" value="${v}">
+        <b class="opt-val" data-val="${o.key}">${v}${o.unit || ''}</b></label>`;
     };
     return `
       <div class="box">
         <div class="block-head"><h3>Внешний вид и поведение</h3>
           <button class="btn btn-sm btn-ghost" data-act="reset-custom">Сбросить</button></div>
-        <p>Меняется сразу. Свои пункты можно добавить в файле src/renderer/custom.js.</p>
+        <p>Изменения применяются сразу. Можно вернуться к стандартным настройкам.</p>
         ${Object.entries(GROUPS).map(([g, title]) => {
           // ДОБАВЛЕНО В 1.8.6: на телефоне убираем пункты про раскладку ПК/Discord/трей
           const PHONE_HIDDEN = new Set(['uiScale', 'radius', 'sidebarWidth', 'SHOW_SIDEBAR_STATS', 'DISCORD_PRESENCE', 'DISCORD_PRESENCE_BROWSE', 'closeToTray', 'autostart']);
-          const options = OPTIONS.filter((o) => o.group === g && !(isPhone && (PHONE_HIDDEN.has(o.key) || (o.type === 'range' && o.key !== 'cardWidth'))));
+          const options = OPTIONS.filter((o) => o.group === g && o.key !== 'telemetry' && !(isTV && ['DISCORD_PRESENCE','DISCORD_PRESENCE_BROWSE','closeToTray','autostart'].includes(o.key)) && !(isPhone && (PHONE_HIDDEN.has(o.key) || (o.type === 'range' && o.key !== 'cardWidth'))));
           if (!options.length) return '';
           return `<div class="opt-group">
             <div class="opt-title">${esc(title)}</div>
@@ -553,11 +576,14 @@ export async function render(root) {
     }
   }
 
+  if (disposed || !root.isConnected) return;
   draw();
   window.addEventListener('studio-saved', draw);
   // Ctrl+R здесь работает как обычно — ничего снимать не нужно
   // ИЗМЕНЕНО В 1.6: при уходе со страницы снимаем «живой» слушатель статуса
   return () => {
+    disposed = true;
+    cancelAnimationFrame(previewFrame);
     window.removeEventListener('studio-saved', draw);
     if (liveUpdateListener) {
       window.removeEventListener('tsuzuki:update', liveUpdateListener);

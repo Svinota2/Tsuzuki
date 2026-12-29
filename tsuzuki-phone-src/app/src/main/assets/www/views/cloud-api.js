@@ -54,7 +54,14 @@ function strictLibraryRow(row,last){
     typeof row.poster==='string' && row.poster.length<=2048 && (!row.poster || row.poster.startsWith('https://')) &&
     allowedStatus.has(row.status) && Number.isSafeInteger(row.watched) && row.watched>=0 && row.watched<=100000;
 }
-function milliseconds(v){return v!=null && v!=='' && Number.isFinite(Number(v)) && Number(v)>=0?Math.round(Number(v)):null;}
+function validMilliseconds(v){
+  if(v==null || v==='')return true; // legacy unknown position
+  // Older migrated rows may contain decimal strings; don't coerce booleans,
+  // arrays, objects, whitespace or non-finite/out-of-range values into a timecode.
+  return (typeof v==='number' || (typeof v==='string' && /^\d+(?:\.\d+)?$/.test(v))) &&
+    Number(v)>=0 && Number.isSafeInteger(Math.round(Number(v)));
+}
+function milliseconds(v){return v!=null && v!=='' && validMilliseconds(v)?Math.round(Number(v)):null;}
 function timestamp(v){const t=Date.parse(v||'');return Number.isFinite(t)?t:0;}
 // Watch state v1 uses a dedicated RLS table. Auth metadata is deliberately not
 // read or written here; the operator must finish the lossless migration first.
@@ -68,17 +75,18 @@ function validWatchEntry(kind,row){
   return row && typeof row==='object' && !Array.isArray(row) &&
     /^-?[0-9]{1,39}$/.test(String(row.id??'')) && typeof row.title==='string' && row.title.trim() &&
     (typeof row.episode==='number'||typeof row.episode==='string') && /^[0-9]{1,16}$/.test(String(row.episode)) && Number.isSafeInteger(Number(row.episode)) && Number(row.episode)>0 &&
-    Number.isFinite(watchTimestamp(kind,row));
+    Number.isFinite(watchTimestamp(kind,row)) &&
+    (kind!=='progress' || (validMilliseconds(row.positionMs) && validMilliseconds(row.durationMs)));
 }
 function validateWatchRow(kind,data,allowEmpty=false){
   if(!Array.isArray(data)||data.length>1)throw Error('Сервер не подтвердил целостность истории просмотра.');
   if(!data.length){if(allowEmpty)return null;throw Error('Сервер не подтвердил сохранение истории просмотра.');}
   const row=data[0];
-  if(row?.kind!==kind || !Number.isSafeInteger(Number(row.revision)) || Number(row.revision)<1 ||
+  if(row?.kind!==kind || !Number.isSafeInteger(row.revision) || row.revision<1 ||
      !Array.isArray(row.entries) || row.entries.length>30 || !row.entries.every(e=>validWatchEntry(kind,e)) ||
      new Set(row.entries.map(e=>String(e.id))).size!==row.entries.length)
     throw Error('Сервер вернул неполные данные истории. Локальные данные не изменены.');
-  return {...row,revision:Number(row.revision)};
+  return {...row};
 }
 function cloudSchemaError(error){
   if(['42P01','PGRST205','PGRST204','42703'].includes(error?.code))
@@ -201,7 +209,7 @@ const mayRetry = error => ['timeout','network'].includes(error?.kind) ||
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 function assertSameSession(session) {
   if(session && readSession()?.access_token!==session.access_token)
-    throw Error('Аккаунт изменился. Открой профиль снова.');
+    throw Object.assign(Error('Аккаунт изменился. Открой профиль снова.'),{accountChanged:true});
 }
 
 function isHeaderRejected(status,raw) {return status===431 || (status===400 && /request header or cookie too large|request header fields too large|request header (?:is )?too (?:large|long)|header field exceeds/i.test(String(raw||'').slice(0,4096)));}
@@ -421,6 +429,7 @@ export async function api(path, method = 'GET', body, options = {}) {
     if (!session) return { login: null };
     const getLogin=async(active)=>{
       const user=await call('/auth/v1/user',{session:active});
+      if(context?.owner && user?.id!==undefined && user.id!==context.owner)throw Error('Сервер не подтвердил владельца профиля. Сохранённые данные не изменены.');
       if(typeof user?.email!=='string') throw Error('Не удалось проверить профиль.');
       const latest=readSession();
       if(latest?.access_token!==active.access_token) throw Error('Аккаунт изменился. Открой профиль снова.');

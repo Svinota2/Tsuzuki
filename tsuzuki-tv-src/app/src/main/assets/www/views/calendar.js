@@ -7,7 +7,8 @@
 // ============================================================
 
 import { getCalendar } from '../api/shikimori.js';
-import { listEntries } from '../store.js';
+import { listEntries, onChange } from '../store.js';
+import { isBlocked } from '../api/blocklist.js';
 import { esc, kindLabel } from '../utils.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -48,6 +49,8 @@ function pluralSeries(n) {
   return `${n} серий`;
 }
 
+const savedView = {filter:'all',day:'',scroll:0};
+
 export async function render(root) {
   root.scrollTop = 0;
   root.innerHTML = `
@@ -58,10 +61,11 @@ export async function render(root) {
       </div>
       <div class="cal-strip-wrap"><div class="cal-strip" id="cal-strip"></div></div>
       <div class="cal-filters">
-        <button class="cal-chip on" data-filter="all">Все</button>
-        <button class="cal-chip" data-filter="mine">Мои онгоинги</button>
+        <button class="cal-chip ${savedView.filter === 'all' ? 'on' : ''}" data-filter="all" aria-pressed="${savedView.filter === 'all'}">Все</button>
+        <button class="cal-chip ${savedView.filter === 'mine' ? 'on' : ''}" data-filter="mine" aria-pressed="${savedView.filter === 'mine'}">Мои онгоинги</button>
       </div>
       <p class="muted" data-calendar-snapshot hidden></p>
+      <p class="muted" data-calendar-message role="status" hidden></p>
       <div id="cal-body"><div class="spinner"></div></div>
     </div>`;
 
@@ -69,13 +73,16 @@ export async function render(root) {
   const body = root.querySelector('#cal-body');
   const strip = root.querySelector('#cal-strip');
   let items = [];
-  let filter = 'all';
+  let filter = savedView.filter;
   let mine = new Set();
-  let activeDay = '';
+  let activeDay = savedView.day;
+  let busy = false, disposed = false, scrollFrame = 0, selectedUntil = 0;
+  let restore = true;
 
   function currentList() {
-    if (filter !== 'mine') return items;
-    return items.filter((item) => mine.has(String(item.id)));
+    const visible = items.filter(item=>!isBlocked(item.id));
+    if (filter !== 'mine') return visible;
+    return visible.filter((item) => mine.has(String(item.id)));
   }
 
   function drawStrip(groups) {
@@ -85,7 +92,7 @@ export async function render(root) {
     strip.innerHTML = [...groups.keys()].map((key) => {
       const d = new Date(key + 'T12:00:00');
       const count = groups.get(key).length;
-      return `<button class="cal-daychip ${key === activeDay ? 'on' : ''}" data-day="${esc(key)}" aria-label="${esc(dayTitle(key) + ', ' + dayFullDate(key))}">
+      return `<button class="cal-daychip ${key === activeDay ? 'on' : ''}" data-day="${esc(key)}" aria-pressed="${key === activeDay}" aria-label="${esc(dayTitle(key) + ', ' + dayFullDate(key))}">
         <span class="cal-daychip-w">${WEEKDAYS[d.getDay()]}</span>
         <span class="cal-daychip-d">${d.getDate()}</span>
         <span class="cal-daychip-c">${count}</span>
@@ -94,6 +101,11 @@ export async function render(root) {
   }
 
   function draw() {
+    if (disposed || !page.isConnected || (busy && !items.length)) return;
+    const oldFocus=page.contains(document.activeElement)?document.activeElement:null;
+    const focusKey=oldFocus&&['data-day','data-open'].find(k=>oldFocus.hasAttribute(k));
+    const focusValue=focusKey&&oldFocus.getAttribute(focusKey);
+    const previousY=root.scrollTop;
     const list = currentList();
     if (!list.length) {
       strip.innerHTML = '';
@@ -102,7 +114,7 @@ export async function render(root) {
             <span class="faint">Добавь тайтлы в «Смотрю» — они появятся здесь.</span></div>`
         : `<div class="empty"><div class="empty-big">▦</div>
             Ближайших серий не нашлось.<br>
-            <span class="faint">Shikimori не отдал даты выхода — попробуй обновить позже.</span></div>`;
+            <span class="faint">В расписании пока нет новых дат. Можно обновить позже.</span></div>`;
       return;
     }
 
@@ -128,13 +140,11 @@ export async function render(root) {
             const meta = [
               item.episode ? `Серия ${item.episode}` : '',
               kindLabel(item.kind),
-              item.score ? `★ ${item.score.toFixed(1)}` : '',
+              Number(item.score) > 0 ? `★ ${Number(item.score).toFixed(1)}` : '',
             ].filter(Boolean).join(' · ');
             return `<button class="cal-item" data-open="${esc(item.id)}">
               <span class="cal-time">${esc(timeOf(item.at))}</span>
-              ${item.poster
-                ? `<img class="cal-poster" src="${esc(item.poster)}" loading="lazy" alt="">`
-                : '<span class="cal-poster"></span>'}
+              <span class="cal-poster" data-monogram="${esc(Array.from(item.title||'◇').slice(0,2).join('').toUpperCase())}" aria-hidden="true">${item.poster?`<img data-cover src="${esc(item.poster)}" loading="lazy" alt="">`:''}</span>
               <span class="cal-info">
                 <span class="cal-title">${esc(item.title)}</span>
                 <span class="cal-meta">${esc(meta)}</span>
@@ -144,70 +154,120 @@ export async function render(root) {
         </div>
       </section>`).join('');
 
-    // Подсветить день, до которого доскроллили (на телефоне удобно).
-    const groupsNodes = [...body.querySelectorAll('.cal-daygroup')];
-    if ('IntersectionObserver' in window && groupsNodes.length) {
-      const io = new IntersectionObserver((entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            activeDay = entry.target.id.replace('cal-day-', '');
-            strip.querySelectorAll('.cal-daychip').forEach((chip) => {
-              chip.classList.toggle('on', chip.dataset.day === activeDay);
-            });
-          }
-        }
-      }, { root: body, rootMargin: '-70px 0px -60% 0px' });
-      groupsNodes.forEach((node) => io.observe(node));
-      page._calObserver = io;
-    }
+    root.scrollTop=restore?savedView.scroll:previousY;restore=false;
+    setDay(activeDay,true);
+    if(focusKey)page.querySelector(`[${focusKey}="${CSS.escape(focusValue)}"]`)?.focus({preventScroll:true});
   }
 
-  async function load() {
-    body.innerHTML = '<div class="spinner"></div>';
-    try {
-      items = await getCalendar();
-      const notice = page.querySelector('[data-calendar-snapshot]');
-      if (notice) {
-        notice.hidden = !items.snapshotAt;
-        notice.textContent = items.snapshotAt ? 'Сохранённое расписание от ' + new Date(items.snapshotAt).toLocaleDateString('ru-RU') + '. Актуальные изменения пока недоступны.' : '';
+  function setDay(key, scrollChip = false) {
+    if (!key) return;
+    activeDay = key;
+    strip.querySelectorAll('.cal-daychip').forEach(chip=>{
+      const active=chip.dataset.day===key;
+      chip.classList.toggle('on',active);
+      chip.setAttribute('aria-pressed',String(active));
+      if (active && scrollChip) {
+        const c=chip.getBoundingClientRect(),r=strip.getBoundingClientRect();
+        if (c.right>r.right) strip.scrollLeft+=c.right-r.right;
+        else if (c.left<r.left) strip.scrollLeft+=c.left-r.left;
       }
-      const ids = new Set([...listEntries('watching'), ...listEntries('planned')].map((entry) => String(entry.id)));
-      mine = ids;
-      draw();
-    } catch (err) {
+    });
+  }
+  function onScroll(){
+    if (scrollFrame || Date.now()<selectedUntil) return;
+    scrollFrame=requestAnimationFrame(()=>{
+      scrollFrame=0;
+      if(disposed||!page.isConnected)return;
+      const groups=[...body.querySelectorAll('.cal-daygroup')];
+      const threshold=root.getBoundingClientRect().top+72;
+      const group=groups.find(n=>n.getBoundingClientRect().bottom>threshold)||groups.at(-1);
+      if(group)setDay(group.id.slice('cal-day-'.length),true);
+    });
+  }
+  root.addEventListener('scroll',onScroll,{passive:true});
+  function refreshMine() {
+    const next=new Set([...listEntries('watching'),...listEntries('planned')].map(e=>String(e.id)));
+    const changed=next.size!==mine.size || [...next].some(id=>!mine.has(id));
+    mine=next;
+    if(changed && filter==='mine') draw();
+  }
+  const unsubscribe=onChange(refreshMine);
+  const onBlocklist=()=>draw();
+  window.addEventListener('tsuzuki:blocklist-updated',onBlocklist);
+  refreshMine();
+
+  async function load(force=false) {
+    if (busy || disposed) return;
+    busy = true;
+    const message = page.querySelector('[data-calendar-message]');
+    const refresh = page.querySelector('.cal-refresh');
+    refresh.disabled=true;
+    message.hidden=false;message.textContent='Обновляем расписание…';
+    if (!items.length) body.innerHTML = '<div class="spinner"></div>';
+    try {
+      const result = await getCalendar({force});
+      if (disposed || !page.isConnected) return;
+      const seen = new Set();
+      items = result.filter(x=>{
+        if (!x || !/^\d+$/.test(String(x.id)) || !Number.isFinite(Date.parse(x.at))) return false;
+        const key=String(x.id)+'|'+String(x.episode)+'|'+Date.parse(x.at);
+        if(seen.has(key))return false;
+        seen.add(key);return true;
+      }).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
       const notice = page.querySelector('[data-calendar-snapshot]');
-      if (notice) notice.hidden = true;
-      body.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>
-        Не удалось загрузить календарь:<br><span class="faint">${esc(err.message)}</span><br><br>
-        <button class="btn btn-sm" data-act="reload">Попробовать снова</button></div>`;
-    }
+      notice.hidden = !result.snapshotAt;
+      notice.textContent = result.snapshotAt ? 'Сохранённое расписание от ' + new Date(result.snapshotAt).toLocaleDateString('ru-RU') + '. Актуальные изменения пока недоступны.' : '';
+      busy=false; refreshMine(); draw();
+      message.hidden=true;
+    } catch (err) {
+      if(disposed||!page.isConnected)return;
+      if (items.length) {
+        message.textContent='Не удалось обновить расписание. Оставили предыдущий список.';
+      } else {
+        message.hidden=true;
+        page.querySelector('[data-calendar-snapshot]').hidden=true;
+        strip.innerHTML='';
+        body.innerHTML = `<div class="empty"><div class="empty-big">⚠</div>
+          Не удалось загрузить календарь:<br><span class="faint">${esc(err.message)}</span><br><br>
+          <button class="btn btn-sm" data-act="reload">Попробовать снова</button></div>`;
+      }
+    } finally {busy=false;refresh.disabled=false;}
   }
 
   page.addEventListener('click', (event) => {
-    if (event.target.closest('[data-act="reload"]')) return load();
+    if (event.target.closest('[data-act="reload"]')) return load(true);
     const chip = event.target.closest('[data-day]');
     if (chip) {
-      activeDay = chip.dataset.day;
-      strip.querySelectorAll('.cal-daychip').forEach((node) => node.classList.toggle('on', node === chip));
-      body.querySelector('#cal-day-' + activeDay)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setDay(chip.dataset.day);
+      selectedUntil=Date.now()+650;
+      body.querySelector('#cal-day-' + activeDay)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth', block: 'start' });
       return;
     }
     const filterButton = event.target.closest('[data-filter]');
     if (filterButton) {
       filter = filterButton.dataset.filter;
-      page.querySelectorAll('.cal-chip').forEach((node) => node.classList.toggle('on', node === filterButton));
+      page.querySelectorAll('.cal-chip').forEach(node=>{node.classList.toggle('on',node===filterButton);node.setAttribute('aria-pressed',String(node===filterButton));});
+      root.scrollTop=0;
+      restore=false;
       activeDay = '';
       draw();
       return;
     }
     const item = event.target.closest('[data-open]');
-    if (item) location.hash = `#/anime/${item.dataset.open}`;
+    if (item && !isBlocked(item.dataset.open)) {
+      savedView.day=activeDay;savedView.scroll=root.scrollTop;savedView.filter=filter;
+      location.hash = `#/anime/${item.dataset.open}`;
+    }
   });
 
-  await load();
+  load();
 
   return () => {
-    page._calObserver?.disconnect();
-    page._calObserver = null;
+    disposed=true;
+    savedView.filter=filter;savedView.day=activeDay;savedView.scroll=root.scrollTop;
+    cancelAnimationFrame(scrollFrame);
+    root.removeEventListener('scroll',onScroll);
+    window.removeEventListener('tsuzuki:blocklist-updated',onBlocklist);
+    unsubscribe();
   };
 }

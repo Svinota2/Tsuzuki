@@ -19,11 +19,28 @@ const adblock = require('./adblock');
 const adblockCosmetic = require('./adblock-cosmetic');
 const services = require('./services');   // аккаунт Shikimori, статистика, автообновление (1.3)
 const background = require('./background'); // трей, фоновые проверки серий (1.3)
+const safety = require('./desktop-safety');
 const extras = require('./extras');         // итоги года, Discord, автораскладка папок (1.5)
 const miniPlayer = require('./mini-player'); // ДОБАВЛЕНО В 1.6.3: отдельное окно мини-плеера
 
 const isDev = process.argv.includes('--dev');
 let mainWindow = null;
+const integratedCaption = ['win32', 'linux'].includes(process.platform);
+const captionThemes = Object.freeze({
+  dark: ['#101e25', '#f4f8f7'], dusk: ['#201f38', '#f4f8f7'],
+  oled: ['#050505', '#f4f8f7'], light: ['#ffffff', '#11282b'],
+});
+function captionFor(theme) {
+  const [color, symbolColor] = Object.hasOwn(captionThemes, theme) ? captionThemes[theme] : captionThemes.dark;
+  return { color, symbolColor, height: 36 };
+}
+ipcMain.on('window:caption-theme', (event, name) => {
+  if (!integratedCaption || !mainWindow || mainWindow.isDestroyed()
+      || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
+      || typeof name !== 'string' || name.length>16) return;
+  mainWindow.setTitleBarOverlay(captionFor(name));
+});
+
 
 // ---------- Главное окно ----------
 function createMainWindow() {
@@ -35,6 +52,7 @@ function createMainWindow() {
     minHeight: w.minHeight,
     backgroundColor: w.background,
     title: 'Tsuzuki',
+    ...(integratedCaption ? { titleBarStyle: 'hidden', titleBarOverlay: captionFor('dark') } : {}),
     icon: path.join(__dirname, '..', 'renderer', 'icon.png'), // значок окна (Linux)
     autoHideMenuBar: true,
     webPreferences: {
@@ -51,12 +69,14 @@ function createMainWindow() {
   // Внешние ссылки приложение открывает само через window.api.openExternal.
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // Не даём главному окну уйти со страницы приложения
-  mainWindow.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file://')) {
-      e.preventDefault();
-      if (/^https?:\/\//.test(url)) shell.openExternal(url);
-    }
-  });
+  const keepMainPage = (e, url, _isInPlace, isMainFrame) => {
+    if ((e.isMainFrame ?? isMainFrame) === false) return;
+    // All intentional external links use web:external; never launch another
+    // document or an OS browser from a navigation initiated by a frame.
+    if (!safety.isMainUrl(e.url ?? url)) e.preventDefault();
+  };
+  mainWindow.webContents.on('will-navigate', keepMainPage);
+  mainWindow.webContents.on('will-redirect', keepMainPage);
 
   // ИЗМЕНЕНО В 1.3: сворачивание в трей при закрытии (если включено в настройках)
   mainWindow.on('close', (e) => {
@@ -88,12 +108,18 @@ function openWebWindow(url, title) {
   win.on('closed', () => webWindows.delete(win));
   // Всплывающие окна сайта открываем в этом же окне
   win.webContents.setWindowOpenHandler(({ url: next }) => {
-    if (/^https?:\/\//.test(next)) win.loadURL(next);
+    try { win.loadURL(safety.httpUrl(next)).catch(() => {}); } catch {}
     return { action: 'deny' };
   });
+  const keepWebPage = (event, next, _isInPlace, isMainFrame) => {
+    if ((event.isMainFrame ?? isMainFrame) === false) return;
+    try { safety.httpUrl(event.url ?? next); } catch { event.preventDefault(); }
+  };
+  win.webContents.on('will-navigate', keepWebPage);
+  win.webContents.on('will-redirect', keepWebPage);
   // Косметическая чистка рекламных блоков сайта (нативные баннеры)
   adblockCosmetic.install(win.webContents);
-  win.loadURL(url);
+  win.loadURL(url).catch(() => {});
 }
 
 // ---------- Окно плеера (iframe-обёртка) ----------
@@ -162,10 +188,9 @@ function readData() {
 function writeData(data) {
   // Пишем во временный файл и переименовываем, чтобы не испортить данные при сбое
   const file = dataPath();
-  const tmp = file + '.tmp';
+  const text = safety.backupText(data);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  safety.atomicWrite(file, text);
   return true;
 }
 
@@ -346,50 +371,44 @@ function listVideos(folder) {
 // ---------- IPC: всё, что интерфейс может попросить у главного процесса ----------
 // Список этих функций в интерфейсе — window.api (см. preload.js)
 function registerIpc() {
-  ipcMain.handle('data:load', () => readData());
-  ipcMain.handle('data:save', (_e, data) => writeData(data));
-  ipcMain.handle('data:path', () => dataPath());
+  const handleMain = (channel, handler) => ipcMain.handle(channel, safety.guardMainWindow(() => mainWindow, handler));
+  handleMain('data:load', () => readData());
+  handleMain('data:save', (_e, data) => writeData(data));
+  handleMain('data:path', () => dataPath());
 
-  ipcMain.handle('data:export', async (_e, data) => {
+  handleMain('data:export', async (_e, data) => {
+    const text = safety.backupText(data);
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       title: 'Сохранить резервную копию',
       defaultPath: `tsuzuki-backup-${new Date().toISOString().slice(0, 10)}.json`,
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
     if (canceled || !filePath) return false;
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    safety.atomicWrite(filePath, text);
     return true;
   });
 
-  ipcMain.handle('data:import', async () => {
+  handleMain('data:import', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'Загрузить резервную копию',
       filters: [{ name: 'JSON', extensions: ['json'] }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths[0]) return null;
-    return JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    return safety.readBackup(filePaths[0]);
   });
 
   // Открыть текстовый файл (импорт списков из других программ).
   // .gz распаковываем сами — MyAnimeList отдаёт экспорт в .xml.gz
-  ipcMain.handle('file:openText', async (_e, { title, extensions } = {}) => {
-
+  handleMain('file:openText', async (_e, opts) => {
+    const { title, extensions } = safety.importOptions(opts);
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: title || 'Выбери файл',
-      filters: [{ name: 'Файлы списка', extensions: extensions || ['xml', 'gz', 'json', 'txt'] }],
+      title,
+      filters: [{ name: 'Файлы списка', extensions }],
       properties: ['openFile'],
     });
     if (canceled || !filePaths[0]) return null;
-    let buf = fs.readFileSync(filePaths[0]);
-    if (filePaths[0].toLowerCase().endsWith('.gz')) {
-      try {
-        buf = require('zlib').gunzipSync(buf);
-      } catch {
-        throw new Error('Не удалось распаковать .gz: файл повреждён или это не gzip-архив');
-      }
-    }
-    return { name: path.basename(filePaths[0]), text: buf.toString('utf8') };
+    return safety.readTextImport(filePaths[0], extensions);
   });
 
   // AniList (импорт списка по нику). Только чтение открытых данных.
@@ -536,29 +555,29 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('folder:pick', async () => {
+  handleMain('folder:pick', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: 'Выбери папку с сериями',
       properties: ['openDirectory'],
     });
     return canceled ? null : filePaths[0];
   });
-  ipcMain.handle('folder:videos', (_e, folder) => listVideos(folder));
-  ipcMain.handle('path:open', (_e, p) => shell.openPath(p));
+  handleMain('folder:videos', (_e, folder) => listVideos(folder));
+  handleMain('path:open', (_e, p) => {
+    try { return shell.openPath(safety.mediaOrDirectory(p, settings.VIDEO_EXTENSIONS)); }
+    catch (err) { return String(err.message || 'Не удалось открыть папку/видео'); }
+  });
 
-  ipcMain.handle('web:open', (_e, url, title) => {
-    if (!/^https?:\/\//.test(url)) throw new Error('Можно открывать только http(s) ссылки');
-    openWebWindow(url, title);
+  handleMain('web:open', (_e, url, title) => {
+    openWebWindow(safety.httpUrl(url), typeof title === 'string' ? title.slice(0, 160) : 'Tsuzuki');
   });
-  ipcMain.handle('web:external', (_e, url) => {
-    if (/^https?:\/\//.test(url)) shell.openExternal(url);
-  });
+  handleMain('web:external', (_e, url) => shell.openExternal(safety.httpUrl(url)));
   // Плеер Kodik в отдельном окне (через локальную iframe-обёртку)
   ipcMain.handle('player:open', (_e, url, title) => openPlayerWindow(url, title));
 
   // Блокировка рекламы: вкл/выкл и счётчик заблокированных запросов
-  ipcMain.handle('adblock:set', (_e, enabled) => adblock.setEnabled(enabled));
-  ipcMain.handle('adblock:stats', () => adblock.getStats());
+  handleMain('adblock:set', (_e, enabled) => adblock.setEnabled(enabled));
+  handleMain('adblock:stats', () => adblock.getStats());
 
   // Субтитры рядом с видео (ДОБАВЛЕНО В 1.4)
   ipcMain.handle('subtitles:find', (_e, videoPath) => findSubtitles(String(videoPath || '')));
@@ -567,9 +586,9 @@ function registerIpc() {
   // ИЗМЕНЕНО В 1.3: аккаунт Shikimori, статистика, автообновление
   services.registerServices();
   // ИЗМЕНЕНО В 1.3: трей, фоновые проверки новых серий, автозапуск
-  background.registerBackground(() => mainWindow);
+  background.registerBackground(() => mainWindow, handleMain);
   // ДОБАВЛЕНО В 1.5: картинки для «Итогов года», Discord, подпапки с аниме
-  extras.registerExtras(() => mainWindow);
+  extras.registerExtras(() => mainWindow, handleMain);
 }
 
 // ---------- Субтитры рядом с видео (ДОБАВЛЕНО В 1.4) ----------

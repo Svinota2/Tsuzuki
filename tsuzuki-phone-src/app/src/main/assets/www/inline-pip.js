@@ -12,21 +12,24 @@ export function bindInlinePip({page, video, ready, save, routeMatches}) {
     return route() && ready() && v && !v.ended && !v.error &&
       v.readyState >= 1 && v.videoWidth > 0 && v.videoHeight > 0 ? v : null;
   };
+  const owns=()=>bridge.onmessage===receive;
   function layout(active) {
-    if (pip === active) return;
+    if(!owns()||pip===active)return;
     if (active) scrollTop = root?.scrollTop || 0;
     pip = active;
     document.documentElement.classList.toggle('ts-inline-pip', active);
+    window.dispatchEvent?.(new Event('tsuzuki-inline-pip-layout'));
     if (!active && root?.isConnected) root.scrollTop = scrollTop;
   }
   function message(payload) {
+    if(!owns())return;
     const encoded = JSON.stringify(payload);
     if (encoded !== last) {
       try { bridge.postMessage(encoded); last = encoded; } catch { /* Older WebView. */ }
     }
   }
   function refresh() {
-    if (destroyed || stopped) return;
+    if(destroyed||stopped||!owns())return;
     const v = media();
     if (!v) { clear(); return; }
     message({type:'state',route:location.hash,playing:!v.paused,w:v.videoWidth,h:v.videoHeight});
@@ -35,15 +38,17 @@ export function bindInlinePip({page, video, ready, save, routeMatches}) {
     message({type:'clear'});
   }
   function stop() {
+    if(!owns())return;
     stopped = true;
     const v = video();
     if (v && page.isConnected) { try { v.pause(); save(); } catch {} }
     clear(); layout(false);
   }
   function receive(event) {
-    if (destroyed) return;
+    if(destroyed||!owns())return;
     let data;
     try { data = JSON.parse(event.data); } catch { return; }
+    if(!data||typeof data!=='object')return;
     if (data.type === 'mode') {
       if (data.active === true) {
         if (route() && ready() && video() && !stopped) layout(true);
@@ -61,6 +66,7 @@ export function bindInlinePip({page, video, ready, save, routeMatches}) {
   }
   // Message callbacks are scoped to this watch-page lifetime.
   bridge.onmessage = receive;
+  document.documentElement.classList.remove('ts-inline-pip');
   const onRoute = () => { if (!route()) stop(); };
   window.addEventListener('hashchange', onRoute);
   return {refresh,clear,destroy() {

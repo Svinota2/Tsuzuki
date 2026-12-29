@@ -48,3 +48,74 @@ export function bindArrows(host, media, {ready = () => true, live = () => false,
   win.addEventListener('keydown',key,true);
   return () => { win.removeEventListener('keydown',key,true); host.removeEventListener('pointerdown',focusScreen,true); };
 }
+
+// Each mark has its own runtime (AniSkip reports OP and ED independently).
+// Refuse contradictory reports for that mark; never infer or stretch an interval.
+export function matchOpeningCut(rows, durationMs) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || !Array.isArray(rows)) return null;
+  const near=rows.filter(r=>Number.isSafeInteger(r?.durationMs) && Math.abs(r.durationMs-durationMs)<=1000);
+  const mark=(a,b,flag)=>{
+    if(near.some(r=>r[flag]===true))return [null,null];
+    const intervals=new Map();
+    for(const r of near) {
+      if(!Number.isSafeInteger(r[a])||!Number.isSafeInteger(r[b])||r[a]<0||r[b]<=r[a]||r[b]>durationMs) continue;
+      intervals.set(r[a]+':'+r[b],[r[a],r[b]]);
+    }
+    return intervals.size===1?[...intervals.values()][0]:[null,null];
+  };
+  const [openStartMs,openEndMs]=mark('openStartMs','openEndMs','ambiguousOpen');
+  const [endingStartMs,endingEndMs]=mark('endingStartMs','endingEndMs','ambiguousEnding');
+  if((openStartMs===null&&endingStartMs===null)||(openEndMs!==null&&endingStartMs!==null&&openEndMs>endingStartMs))return null;
+  return {durationMs,openStartMs,openEndMs,endingStartMs,endingEndMs};
+}
+const personalKey='tsuzuki.local.openings.v1';
+export function readMyOpening(key){
+  try{
+    const rows=JSON.parse(localStorage.getItem(personalKey)||'[]');
+    const r=Array.isArray(rows)&&rows.find(v=>v?.key===key);
+    return r && Number.isSafeInteger(r.durationMs)&&r.durationMs>0&&r.durationMs<=86400000 &&
+      Number.isSafeInteger(r.openStartMs)&&Number.isSafeInteger(r.openEndMs)&&
+      r.openStartMs>=0&&r.openEndMs>r.openStartMs&&r.openEndMs<=r.durationMs ? r : null;
+  }catch{return null;}
+}
+export function attachOpeningEditor(host,{key,seconds,changed}) {
+  if(!host)return ()=>{};
+  const form=host.querySelector('form'), msg=host.querySelector('[role=status]');
+  const fields=['begin','end','runtime'].map(name=>form.elements.namedItem(name));
+  const parse=t=>{
+    const v=/^(\d{1,4}):([0-5]\d)$/.exec(t.trim());
+    return v? (Number(v[1])*60+Number(v[2]))*1000 : NaN;
+  };
+  const display=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+  let bound='';
+  const refresh=()=>{
+    bound=key();form.reset();msg.textContent='';
+    const r=readMyOpening(bound); const d=seconds();
+    if(r){fields[0].value=display(r.openStartMs);fields[1].value=display(r.openEndMs);fields[2].value=display(r.durationMs);}
+    else if(Number.isFinite(d)&&d>0)fields[2].value=display(d*1000);
+    host.querySelector('[data-forget]').hidden=!r;
+  };
+  const save=r=>{
+    try {
+      let rows=JSON.parse(localStorage.getItem(personalKey)||'[]');if(!Array.isArray(rows))rows=[];
+      rows=rows.filter(v=>v?.key!==bound);if(r)rows.unshift({...r,key:bound});
+      localStorage.setItem(personalKey,JSON.stringify(rows.slice(0,120)));changed(r);return true;
+    } catch {msg.textContent='Не удалось сохранить отметку на устройстве.';return false;}
+  };
+  // Initialise synchronously before <details> opens (pointer, Enter or Space).
+  // An asynchronous toggle can otherwise reset values the user just entered.
+  host.querySelector('summary').addEventListener('click',()=>{if(!host.open)refresh();});
+  form.onsubmit=e=>{
+    e.preventDefault();if(!bound||bound!==key()){refresh();return;}
+    const [a,b,d]=fields.map(f=>parse(f.value)); const actual=seconds();
+    if(![a,b,d].every(Number.isFinite)||a>=b||b>d||d<=0||d>86400000||
+      (Number.isFinite(actual)&&actual>0&&Math.abs(d-actual*1000)>1000)){
+      msg.textContent='Проверь время: начало < конец ≤ длительность этой серии.';return;
+    }
+    if(save({durationMs:d,openStartMs:a,openEndMs:b,endingStartMs:null,endingEndMs:null})){
+      msg.textContent='Сохранено только для этой серии и озвучки.';host.querySelector('[data-forget]').hidden=false;
+    }
+  };
+  host.querySelector('[data-forget]').onclick=()=>{if(bound!==key()){refresh();return;}if(save(null)){refresh();msg.textContent='Своя отметка удалена.';}};
+  return ()=>{host.open=false;refresh();};
+}

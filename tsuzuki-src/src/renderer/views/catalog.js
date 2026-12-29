@@ -33,6 +33,8 @@ const state = {
   loading: false,
   error: null,
   offlineAt: 0,
+  bundledAt: 0,
+  filtersOpen: false,
   offlineKey: '',
   focusId: null,
   focusSearchAfterLoad: false,
@@ -55,18 +57,18 @@ const yearOptions = (selected) => {
   return html;
 };
 
-export async function render(root) {
+export async function render(root, params = []) {
   if (!state.order) state.order = CONFIG.DEFAULT_ORDER;
   root.innerHTML = `
     <div class="page catalog-page">
       <h1 class="page-title">Каталог</h1>
       ${['phone', 'tv'].includes(window.__deviceType) ? '<div class="ts-catalog-links"><a href="#/manga">Манга ›</a><a href="#/discover">Для тебя ›</a></div>' : ''}
       <div class="toolbar catalog-toolbar">
-        <input class="input search" id="q" type="search" enterkeyhint="search" aria-label="Поиск аниме" placeholder="Название аниме" value="${esc(state.search)}"${window.__deviceType === 'phone' ? '' : ' autofocus'}>
+        <input class="input search" id="q" type="search" enterkeyhint="search" aria-label="Поиск аниме" placeholder="Название аниме" value="${esc(state.search)}">
         <label class="catalog-sort"><span>Сортировать</span><select class="select" id="order">${options(CONFIG.ORDERS, state.order)}</select></label>
-        <button type="button" class="btn catalog-filter-toggle" data-act="toggle-filters" aria-expanded="false">Фильтры</button>
+        <button type="button" class="btn catalog-filter-toggle" data-act="toggle-filters" aria-expanded="${state.filtersOpen}">${state.filtersOpen ? 'Скрыть' : 'Фильтры'}</button>
         <button type="button" class="btn btn-ghost catalog-clear" data-act="clear-filters" id="clear-filters">Очистить</button>
-        <div class="catalog-filters" id="catalog-filters">
+        <div class="catalog-filters${state.filtersOpen ? ' open' : ''}" id="catalog-filters">
           <label class="filter-caption">Тип<select class="select" id="kind">${options(CONFIG.KINDS, state.kind, 'Любой тип')}</select></label>
           <label class="filter-caption">Статус<select class="select" id="status">${options(CONFIG.ANIME_STATUSES, state.status, 'Любой статус')}</select></label>
           <details class="genre-filter"><summary class="btn" id="genre-label">Жанры${state.genre ? " · " + state.genre.split(",").length : ""}</summary><div id="genre" class="genre-options"></div></details>
@@ -84,7 +86,7 @@ export async function render(root) {
   const page = root.querySelector('.page');
   const grid = root.querySelector('#grid');
   const below = root.querySelector('#below');
-  const reload = () => load(true);
+  const reload = () => { onSearch.cancel(); load(true); };
   window.addEventListener('tsuzuki:catalog-reload', reload);
 
   // Жанры подгружаем отдельно, чтобы не задерживать каталог
@@ -146,7 +148,7 @@ export async function render(root) {
     return stackItems(items);
   }
 
-  let bundledAt = 0, previewAt = 0;
+  let previewAt = 0;
   let previewRows = [];
   function showPreview(params) {
     const local=getLocalCatalog({...params,page:1});
@@ -156,10 +158,10 @@ export async function render(root) {
     else grid.innerHTML = '';
   }
   function drawBelow() {
-    root.querySelector('#catalog-offline').innerHTML = previewAt && state.loading ? `<p class="muted" role="status">Сохранённые карточки · обновляем каталог…</p>` : state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : bundledAt ? `<p class="muted" role="status">${esc(catalogConnectionText())} Локальный каталог · ${esc(new Date(bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
+    root.querySelector('#catalog-offline').innerHTML = previewAt && state.loading ? `<p class="muted" role="status">Сохранённые карточки · обновляем каталог…</p>` : state.offlineAt ? `<div class="empty catalog-error">Нет связи с каталогом. Показаны сохранённые карточки (${esc(new Date(state.offlineAt).toLocaleString('ru-RU'))}). <button class="btn" type="button" id="refresh-catalog">Обновить</button></div>` : state.bundledAt ? `<p class="muted" role="status">${esc(catalogConnectionText())} Локальный каталог · ${esc(new Date(state.bundledAt).toLocaleDateString('ru-RU'))}. <button class="btn btn-sm" type="button" id="refresh-catalog">Проверить связь</button></p>` : '';
     if (state.loading) below.innerHTML = '<div class="spinner"></div>';
-    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(catalogConnectionText(state.error))}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
-    else if (!state.items.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>${bundledAt ? 'В локальном каталоге ничего не нашлось.' : 'Ничего не нашлось'}</div>`;
+    else if (state.error) below.innerHTML = `<div class="empty catalog-error" role="alert"><div class="empty-big">⚠</div>Не удалось загрузить каталог.<br><span class="faint">${esc(state.error?.code==='CATALOG_SOURCE_CHANGED'?state.error.message:catalogConnectionText(state.error))}</span><div class="row" style="justify-content:center;margin-top:14px"><button class="btn btn-accent" id="retry-catalog">Повторить</button></div></div>`;
+    else if (!grid.children.length) below.innerHTML = `<div class="empty"><div class="empty-big">∅</div>${state.bundledAt ? 'В локальном каталоге ничего не нашлось.' : 'Ничего не нашлось'}</div>`;
     else if (state.done) below.innerHTML = '';
     else below.innerHTML = `<div class="load-more"><button class="btn" id="more">Показать ещё</button></div>`;
   }
@@ -174,6 +176,7 @@ export async function render(root) {
     if (!state.offlineAt || (state.offlineKey === regularCatalogKey({...queryParams(), page:1}, censored()) &&
         Date.now() >= state.offlineAt && Date.now() - state.offlineAt < MAX_AGE)) return;
     state.items = [];
+    state.bundledAt = 0;
     state.offlineAt = 0;
     state.offlineKey = '';
     grid.innerHTML = '';
@@ -206,6 +209,7 @@ export async function render(root) {
     state.rating = '';
     state.focusId = null;
     state.focusSearchAfterLoad = true;
+    onSearch.cancel();
     const query = root.querySelector('#q');
     if (query) query.value = '';
     for (const id of ['kind', 'status', 'year', 'season', 'rating']) {
@@ -222,73 +226,114 @@ export async function render(root) {
     });
   }
 
-  let autoLoads = 0;
-  async function load(reset) {
-    if (state.loading) { if (reset) {state.reload = true; showPreview(queryParams()); drawBelow();} return; }
-    if (reset) autoLoads = 0;
+  let autoLoads = 0, generation = 0, autoTimer = 0, inFlight = 0, pendingReset = false;
+  let disposed = false;
+  function resetResults() {
+    generation++;
+    pendingReset=false;
+    clearTimeout(autoTimer);
+    autoLoads = 0;
     state.error = null;
+    state.bundledAt = 0;
+    state.offlineAt = 0;
+    state.offlineKey = '';
+    state.page = 1;
+    state.items = [];
+    state.done = false;
+    state.scroll = 0;
+    state.focusId = null;
+    state.franchises = new Map();
+    state.loading = true;
+    root.scrollTop = 0;
+    showPreview(queryParams());
+    drawBelow();
+  }
+  async function load(reset, prepared = false) {
+    if (!page.isConnected || disposed) return;
     if (reset) {
-      bundledAt = 0;
-      state.offlineAt = 0;
-      state.offlineKey = '';
-      state.page = 1;
-      state.items = [];
-      state.done = false;
-      state.franchises = new Map();
-      grid.innerHTML = '';
-    }
+      if (!prepared) resetResults();
+    } else if (state.loading || state.done) return;
+    if(inFlight>=2){if(reset)pendingReset=true;return;}
+    pendingReset=false;inFlight++;
+    const request = ++generation;
+    state.error = null;
     state.loading = true;
     const params = queryParams();
-    if (reset) showPreview(params);
     drawBelow();
     const audience = censored();
     const key = regularCatalogKey(params, audience);
-    const isCurrent = () => page.isConnected && !state.reload && audience === censored() &&
+    const isCurrent = () => !disposed && page.isConnected && request === generation && audience === censored() &&
       Object.entries(params).every(([k,v])=>v === state[k]);
     try {
-      let items;
+      let items, at = 0, savedAt = 0;
       try {
         items = await searchAnimes(params);
         if (!isCurrent()) return;
-        bundledAt = items.snapshotAt || 0;
-        if (!bundledAt) saveCatalog(key, items.filter(x => !isBlocked(x.id)));
+        at = items.snapshotAt || 0;
+        if (!at) saveCatalog(key, items.filter(x => !isBlocked(x.id)));
       } catch (failure) {
         if (!isCurrent()) return;
         const saved = failure.code === 'SHIKI_CONNECTION_RESET' && cachedCatalog(key);
         if (!saved) throw failure;
         items = saved.rows.filter(x => !isBlocked(x.id));
-        state.offlineAt = saved.at;
-        state.offlineKey = key;
+        savedAt = saved.at;
       }
+      // Never combine pages from distinct catalog sources: page boundaries differ.
+      if (!reset && (Boolean(state.bundledAt) !== Boolean(at) || savedAt)) {
+        state.error = Object.assign(new Error('Источник каталога изменился. Обнови список.'),{code:'CATALOG_SOURCE_CHANGED'});
+        state.done = true;
+        return;
+      }
+      state.bundledAt = at;
+      state.offlineAt = savedAt;
+      state.offlineKey = savedAt ? regularCatalogKey({...params,page:1},audience) : '';
       const previousY = root.scrollTop;
+      const top=root.getBoundingClientRect().top;
+      const anchor=reset&&previousY>0?[...grid.querySelectorAll('.card[data-open]')].find(el=>el.getBoundingClientRect().bottom>top):null;
+      const delta=anchor?anchor.getBoundingClientRect().top-top:0;
       previewAt=0; previewRows=[];
-      items.forEach(rememberAnime);
-      state.items.push(...items);
-      // конец списка определяем по тому, сколько прислал сервер (до нашей чистки)
+      const known = new Set(state.items.map(x=>String(x.id)));
+      const unique = items.filter(x=>{const id=String(x.id);if(known.has(id)||isBlocked(id))return false;known.add(id);return true;});
+      unique.forEach(rememberAnime);
+      state.items.push(...unique);
       state.done = !!state.offlineAt || (items.rawCount ?? items.length) < CONFIG.PAGE_SIZE;
       state.page++;
-      drawItems(items, !reset);
-      if (reset && previousY>0) root.scrollTop=previousY;
+      // A late first page must not move away from a card the user started browsing.
+      const active = grid.contains(document.activeElement) && document.activeElement?.dataset.open;
+      if (active) state.focusId = active;
+      drawItems(unique, !reset);
+      if (reset && previousY > 0) {
+        root.scrollTop=previousY;
+        const same=anchor&&grid.querySelector(`[data-open="${CSS.escape(anchor.dataset.open)}"]`);
+        if(same)root.scrollTop+=same.getBoundingClientRect().top-top-delta;
+      }
       restoreCatalogFocus();
-      // после чистки страница могла почти опустеть — сразу догружаем следующую
-      // (не больше 5 раз подряд, чтобы не засыпать Shikimori запросами)
       autoLoads = grid.children.length < 12 ? autoLoads + 1 : 0;
-      if (!state.done && autoLoads > 0 && autoLoads <= 5) setTimeout(() => { if (root.isConnected && !state.error && !state.loading && !state.done &&
-          Object.entries(params).every(([k,v]) => k === 'page' || v === state[k])) load(false); }, 350);
+      if (!state.done && autoLoads > 0 && autoLoads <= 5) autoTimer=setTimeout(() => {
+        if (page.isConnected && !disposed && request === generation && !state.error && !state.loading && !state.done) load(false);
+      },350);
     } catch (err) {
-      if (page.isConnected && !state.reload) { state.error = err; if (previewRows.length) {bundledAt=previewAt;state.items=[...previewRows];state.done=true;} previewAt=0; }
+      if (isCurrent()) {
+        state.error = err;
+        if (previewRows.length) {state.bundledAt=previewAt;state.items=[...previewRows];state.done=true;}
+        previewAt=0;
+      }
     } finally {
-      state.loading = false;
-      if (page.isConnected) drawBelow();
-      if (state.reload) { state.reload = false; if (page.isConnected) load(true); else window.dispatchEvent(new Event('tsuzuki:catalog-reload')); }
+      inFlight--;
+      if(!disposed&&page.isConnected&&pendingReset&&inFlight<2){load(true,true);}
+      else if (!disposed && page.isConnected && request === generation) {
+        state.loading = false;
+        drawBelow();
+      }
     }
   }
 
   // ---------- События ----------
-  const onSearch = debounce(() => load(true), CONFIG.SEARCH_DELAY_MS);
+  const onSearch = debounce(() => load(true, true), CONFIG.SEARCH_DELAY_MS);
   root.querySelector('#q').addEventListener('input', (e) => {
     state.search = e.target.value;
     syncClearButton();
+    resetResults();
     onSearch();
   });
   root.querySelector('#q').addEventListener('keydown', (e) => {
@@ -310,6 +355,7 @@ export async function render(root) {
         state.year = String(new Date().getFullYear());
         root.querySelector('#year').value = state.year;
       }
+      onSearch.cancel();
       syncClearButton();
       load(true);
     });
@@ -332,6 +378,7 @@ export async function render(root) {
       const panel = root.querySelector('#catalog-filters');
       const open = !panel.classList.contains('open');
       panel.classList.toggle('open', open);
+      state.filtersOpen = open;
       filterToggle.setAttribute('aria-expanded', String(open));
       filterToggle.textContent = open ? 'Скрыть' : 'Фильтры';
       return;
@@ -340,6 +387,7 @@ export async function render(root) {
     if (card) {
       state.scroll = root.scrollTop;
       state.focusId = card.dataset.open;
+    state.focusSearchAfterLoad=false;
       location.hash = `#/anime/${card.dataset.open}`;
     }
   });
@@ -350,6 +398,7 @@ export async function render(root) {
     e.preventDefault();
     state.scroll = root.scrollTop;
     state.focusId = card.dataset.open;
+    state.focusSearchAfterLoad=false;
     location.hash = `#/anime/${card.dataset.open}`;
   });
 
@@ -361,6 +410,7 @@ export async function render(root) {
 
   // ---------- Первый показ ----------
   discardMismatchedSnapshot();
+  state.loading = false;
   if (state.items.length) {
     drawItems(state.items, false);
     drawBelow();
@@ -371,10 +421,19 @@ export async function render(root) {
     load(true);
   }
   syncClearButton();
+  if (params[0] === 'search' && window.__deviceType !== 'phone') root.querySelector('#q')?.focus({preventScroll:true});
+  const onBlocklist = () => { if (!page.isConnected) return; if (state.items.length) {drawItems(state.items,false);drawBelow();} else if (previewRows.length) {drawItems(previewRows,false);drawBelow();} };
+  window.addEventListener('tsuzuki:blocklist-updated',onBlocklist);
 
   // Вызовется при уходе со страницы
   return () => {
+    disposed = true;
+    clearTimeout(autoTimer);
+    onSearch.cancel();
+    window.removeEventListener('tsuzuki:blocklist-updated',onBlocklist);
     window.removeEventListener('tsuzuki:catalog-reload', reload);
+    // Cleanup must not clear loading flags belonging to the next catalog instance.
+    if (root.isConnected) {state.loading=false;state.scroll=root.scrollTop;}
     root.removeEventListener('scroll', onScroll);
   };
 }
@@ -387,5 +446,7 @@ export function resetCatalog() {
   state.page = 1;
   state.done = false;
   state.error = null;
+  state.bundledAt = state.offlineAt = state.scroll = 0;
+  state.offlineKey = '';
   state.focusId = null;
 }

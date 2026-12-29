@@ -1,7 +1,8 @@
+import { mountTicket } from '../components/evening-ticket.js';
 import { CONFIG } from '../config.js';
 import { isBlocked } from '../api/blocklist.js';
 import { getNews } from '../api/notifications.js';
-import { searchAnimes } from '../api/shikimori.js';
+import { searchAnimes, getLocalCatalog, retryCatalogConnection } from '../api/shikimori.js';
 import { titleOf, esc } from '../utils.js';
 import { listEntries, getContinueWatching, hideContinue, onChange } from '../store.js';
 import { rememberAnime } from './anime.js';
@@ -10,8 +11,8 @@ const arrow = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="
 const link = (route, label) => `<a href="#/${route}">${label}${arrow}</a>`;
 const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">${path}</svg>`;
 
-function artwork(url, className = '') {
-  return `<span class="ts-art ${className}">${url ? `<img src="${esc(url)}" alt="" decoding="async">` : ''}</span>`;
+function artwork(url, className = '', title = '', alternate = '', lazy = true) {
+  return `<span class="ts-art ${className}" data-monogram="${esc(Array.from(title || '◇').slice(0,2).join('').toUpperCase())}">${url ? `<img data-cover data-alt-cover="${esc(alternate)}" src="${esc(url)}" alt="" decoding="async"${lazy ? ' loading="lazy"' : ' fetchpriority="high"'}>` : ''}</span>`;
 }
 
 function progress(item) {
@@ -26,7 +27,7 @@ function progress(item) {
 function watchingCard(item) {
   const href = `#/watch/${encodeURIComponent(item.id)}/${encodeURIComponent(item.tr || '')}/${item.season || 1}/${item.episode}`;
   return `<article class="ts-resume">
-    ${artwork(item.poster, 'ts-resume-art')}
+    ${artwork(item.poster, 'ts-resume-art', item.title, '', false)}
     <div class="ts-resume-content">
       <span class="ts-kicker">Сезон ${Number(item.season) || 1} · Серия ${Number(item.episode)}</span>
       <h3>${esc(item.title)}</h3>
@@ -50,6 +51,7 @@ export async function render(root) {
     </a>
 
 
+    <section class="evening-ticket" aria-label="Билет на вечер"></section>
     <div data-ts-news></div>
     <section class="ts-section"><div class="ts-section-head"><h2>Сейчас выходит</h2>${link('calendar','Календарь')}</div>
       <div data-ts-airing><p role="status">Загружаем тайтлы…</p></div>
@@ -60,6 +62,11 @@ export async function render(root) {
   const continueSlot = page.querySelector('[data-ts-continue]');
   const newsSlot = page.querySelector('[data-ts-news]');
   const airingSlot = page.querySelector('[data-ts-airing]');
+  const extra = page.querySelector('[data-extra]');
+  let localTop=[], liveTop=null, shelfHtml='', airingHtml='', airingRows=[], airingLocal=false;
+  let shelfTouched=false;
+  const TOP={order:'top',status:'released'};
+  const ticket = mountTicket(page.querySelector('.evening-ticket'));
   let lastContinue, lastNews;
   function replaceIfChanged(slot, next, previous) {
     if (next === previous) return previous;
@@ -76,14 +83,15 @@ export async function render(root) {
     return next;
   }
   function drawLocal() {
+    ticket.refresh();
     const queue = CONFIG.SHOW_CONTINUE ? getContinueWatching().filter((item) => !isBlocked(item.id)) : [];
     const continueHtml = queue.length ? `<section class="ts-section">
       <div class="ts-section-head"><h2>Продолжить просмотр</h2>${link('history','История')}</div>
       <div class="ts-resume-list">${queue.slice(0, 6).map(watchingCard).join('')}</div>
     </section>` : '';
     lastContinue = replaceIfChanged(continueSlot, continueHtml, lastContinue);
-    const shelfNode = page.querySelector('[data-extra]');
-    if (continueHtml) page.append(shelfNode); else continueSlot.after(shelfNode);
+    if (continueHtml) {if(page.lastElementChild!==extra)page.append(extra);} else if(continueSlot.nextElementSibling!==extra)continueSlot.after(extra);
+    drawShelf();
     const updates = CONFIG.SHOW_NEWS ? getNews().filter((n) => !isBlocked(n.id)).slice(0, 4) : [];
     const newsHtml = updates.length ? `<section class="ts-section">
       <div class="ts-section-head"><h2>Новые серии</h2>${link('library','Библиотека')}</div>
@@ -91,38 +99,81 @@ export async function render(root) {
     </section>` : '';
     lastNews = replaceIfChanged(newsSlot, newsHtml, lastNews);
   }
-  async function loadAiring() {
-    airingSlot.textContent = 'Загружаем тайтлы…';
-    try {
-      const response = await searchAnimes({ status: 'ongoing', order: 'popularity' });
-      const items = response.filter((a) => !isBlocked(a.id)).slice(0, 8);
-      if (!page.isConnected) return;
-      items.forEach(rememberAnime);
-      airingSlot.innerHTML = items.length ? `${response.snapshotAt ? '<p class="ts-airing-note">Сохранённая подборка</p>' : ''}<div class="ts-rail">${items.map((a) => `<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.mainUrl || a.poster?.previewUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>` : '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
-    } catch {
-      if (page.isConnected) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
+  let airingBusy = false, airingTouched = false;
+  airingSlot.addEventListener('pointerdown', () => { airingTouched = true; }, { passive: true });
+  airingSlot.addEventListener('scroll', () => { airingTouched = true; }, { passive: true, capture: true });
+  function showAiring(response, local) {
+    const items = response.filter(a=>!isBlocked(a.id)).slice(0,8);
+    if (!page.isConnected) return false;
+    if(!items.length)return false;
+    airingRows=response;airingLocal=local;
+    items.forEach(rememberAnime);
+    const html = `${local ? '<p class="ts-airing-note">Сохранённая подборка <button type="button" data-ts-retry>Обновить</button></p>' : ''}<div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(a.poster?.previewUrl || a.poster?.mainUrl || '', '', titleOf(a), a.poster?.mainUrl || '')}<span>${esc(titleOf(a))}</span></a>`).join('')}</div>`;
+    if(html!==airingHtml){
+      const rail=airingSlot.querySelector('.ts-rail'),scroll=rail?.scrollLeft||0;
+      airingSlot.innerHTML=airingHtml=html;
+      if(airingSlot.querySelector('.ts-rail'))airingSlot.querySelector('.ts-rail').scrollLeft=scroll;
     }
+    return true;
+  }
+  async function loadAiring() {
+    if (airingBusy) return;
+    airingBusy = true; airingTouched = false;
+    const query={status:'ongoing',order:'popularity'};
+    if (!airingSlot.querySelector('.ts-rail')) showAiring(getLocalCatalog(query), true);
+    try {
+      const response = await searchAnimes(query);
+      if (!page.isConnected || airingTouched) return;
+      if (!showAiring(response, !!response.snapshotAt) && (!response.snapshotAt||!airingSlot.querySelector('.ts-rail'))) {
+        airingSlot.innerHTML = '<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+        airingRows=[];airingHtml='';
+      }
+    } catch {
+      if (page.isConnected && !airingSlot.querySelector('.ts-rail')) airingSlot.innerHTML = '<p class="ts-airing-note">Не удалось загрузить список. <button type="button" data-ts-retry>Повторить</button></p>';
+    } finally { airingBusy=false; }
   }
   page.addEventListener('click', (event) => {
     const hide = event.target.closest('[data-ts-hide]');
     if (hide) hideContinue(hide.dataset.tsHide);
-    if (event.target.closest('[data-ts-retry]')) loadAiring();
+    if (event.target.closest('[data-ts-retry]')&&!airingBusy){retryCatalogConnection();loadAiring();}
   });
-  const unsubscribe = onChange(drawLocal);
-  window.addEventListener('tsuzuki:news', drawLocal);
-  drawLocal();
-  loadAiring();
-  const extra = page.querySelector('[data-extra]');
-  const picks = listEntries('planned').filter(a=>a.id>0 && !isBlocked(a.id)).slice(0,10);
-  function shelf(items, heading) {
-    if (!page.isConnected || !items.length) return;
-    extra.hidden = false;
-    if (!continueSlot.children.length) continueSlot.after(extra);
-    extra.innerHTML = `<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.mainUrl||a.poster?.previewUrl)}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
+  function drawShelf() {
+    if(!page.isConnected)return;
+    const plans=listEntries('planned').filter(a=>a.id>0&&!isBlocked(a.id)).slice(0,10);
+    const top=(liveTop||localTop).filter(a=>!isBlocked(a.id)).slice(0,10);
+    const items=plans.length?plans:top;
+    const heading=plans.length?'Из твоих планов':(liveTop&&!liveTop.snapshotAt?'Высокие оценки':'Высокие оценки · сохранённые');
+    if(!items.length){extra.hidden=true;extra.innerHTML=shelfHtml='';return;}
+    extra.hidden=false;
+    const html=`<div class="ts-section-head"><h2>${heading}</h2></div><div class="ts-rail">${items.map(a=>`<a class="ts-poster-card" href="#/anime/${encodeURIComponent(a.id)}">${artwork(typeof a.poster==='string'?a.poster:a.poster?.previewUrl||a.poster?.mainUrl, '', a.title||titleOf(a), typeof a.poster==='string'?'':a.poster?.mainUrl||'')}<span>${esc(a.title||titleOf(a))}</span></a>`).join('')}</div>`;
+    if(html===shelfHtml)return;
+    const scroll=extra.querySelector('.ts-rail')?.scrollLeft||0;
+    const active=extra.contains(document.activeElement)?document.activeElement?.getAttribute('href'):null;
+    extra.innerHTML=shelfHtml=html;
+    extra.querySelector('.ts-rail').scrollLeft=scroll;
+    if(active)[...extra.querySelectorAll('a[href]')].find(a=>a.getAttribute('href')===active)?.focus({preventScroll:true});
   }
-  if(picks.length) shelf(picks,'Из твоих планов');
-  else searchAnimes({order:'top',status:'released'}).then(items=>shelf(items.filter(a=>!isBlocked(a.id)).slice(0,10),'Высокие оценки')).catch(()=>{});
-  return () => { unsubscribe(); window.removeEventListener('tsuzuki:news', drawLocal); };
+  extra.addEventListener('pointerdown',()=>{shelfTouched=true;},{passive:true});
+  extra.addEventListener('scroll',()=>{shelfTouched=true;},{passive:true,capture:true});
+  localTop=getLocalCatalog(TOP);
+  let frame=0;
+  function scheduleDraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(page.isConnected)drawLocal();});}
+  const unsubscribe=onChange(scheduleDraw);
+  window.addEventListener('tsuzuki:news',scheduleDraw);
+  const onBlocklist=()=>{
+    if(!page.isConnected)return;
+    drawLocal();
+    if(airingRows.length && !showAiring(airingRows,airingLocal)){
+      airingSlot.innerHTML='<p class="ts-airing-note">Пока ничего не нашлось. Загляни в календарь.</p>';
+      airingHtml='';
+    }
+  };
+  window.addEventListener('tsuzuki:blocklist-updated',onBlocklist);
+  drawLocal();
+  loadAiring().then(()=>page.isConnected&&!shelfTouched&&!listEntries('planned').some(a=>a.id>0&&!isBlocked(a.id))?searchAnimes(TOP):[]).then(items=>{
+    if(page.isConnected&&!shelfTouched&&items.length){liveTop=items;drawShelf();}
+  }).catch(()=>{});
+  return()=>{cancelAnimationFrame(frame);ticket.dispose();unsubscribe();window.removeEventListener('tsuzuki:news',scheduleDraw);window.removeEventListener('tsuzuki:blocklist-updated',onBlocklist);};
 }
 
 export function renderProfile(root) {

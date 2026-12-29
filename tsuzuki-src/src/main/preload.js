@@ -13,6 +13,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  integratedCaption: ['win32','linux'].includes(process.platform),
+  setCaptionTheme: name => ipcRenderer.send('window:caption-theme', name),
   getBlocklist: () => ipcRenderer.invoke('blocklist:get'),
   // Данные (твой список)
   loadData: () => ipcRenderer.invoke('data:load'),

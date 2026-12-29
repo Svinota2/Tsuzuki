@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { hasRestartProtocol } from './installer-protocol.mjs';
 
 const cwd = process.cwd();
 const args = process.argv.slice(2);
@@ -131,6 +132,7 @@ const json = (file, obj) => fs.writeFileSync(path.join(out, file), JSON.stringif
 
 json('version.json', {
   version,
+  ...(setup && hasRestartProtocol(fs.readFileSync(setup)) ? { restartProtocol: 1 } : {}),
   url: base + 'Tsuzuki-Setup.exe',
   sha256: setupHash || '',
   page,

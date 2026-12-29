@@ -13,8 +13,8 @@ bridge=bridge.replace("manual:true","manual:false").replace("const results = [{l
 bridge=bridge.replace("   if (url.startsWith('https://kodik-api.com/search?')) {","""   if(url.includes('graphql')) return answer(id,true,{status:200,text:JSON.stringify({data:{animes:[{id:'20',malId:'20',name:'QA',status:'released',kind:'tv',episodes:2,episodesAired:2}]}})});
    if (url.startsWith('https://kodik-api.com/search?')) {""")
 bridge=bridge.replace("openPlayer:(id,url)=>", """openTrackedEpisode:(id,url,title,qualities,pos,canNext,cues)=>{
-    window.calls.opened.push({title,canNext,pos,cues});
-    answer(id,true,{positionMs:43000,durationMs:120000,nextEpisode:window.requestNext===true,error:false});
+    window.calls.opened.push({title,canNext,pos,cues,url});
+    answer(id,true,{positionMs:43000,durationMs:120000,nextEpisode:window.requestNext===true,error:false,qualityLabel:window.returnQuality||''});
   },
   openPlayer:(id,url)=>""")
 bridge+="""
@@ -30,8 +30,8 @@ window.pipEvent=(type,active)=>window.TsuzukiInlinePip.onmessage({data:JSON.stri
 """
 with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
  path=Path(d)
- subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=teal:size=160x90:rate=2:duration=120','-an','-c:v','libx264','-preset','ultrafast','-g','4','-pix_fmt','yuv420p','-f','hls','-hls_time','4','-hls_playlist_type','vod','-hls_segment_filename',str(path/'s%02d.ts'),str(path/'vod.m3u8')],check=True)
- b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),args=['--no-sandbox'])
+ subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=160x90:rate=2:duration=120','-an','-c:v','libx264','-preset','ultrafast','-g','4','-pix_fmt','yuv420p','-f','hls','-hls_time','4','-hls_playlist_type','vod','-hls_segment_filename',str(path/'s%02d.ts'),str(path/'vod.m3u8')],check=True)
+ b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN') or shutil.which('chromium'),args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  context=b.new_context(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)
  context.add_init_script(bridge)
  def route(r):
@@ -73,6 +73,35 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
  v=page.locator('.online-player video')
  v.evaluate('(v)=>v.pause()')
  assert v.evaluate('(v)=>v.playsInline && Math.abs(v.duration-120)<1')
+ # A REAL decoded source in the shipped phone watch route. No external media or models.
+ up=page.locator('.ts-upscale-option select'); assert up.input_value()=='off'
+ original=v.evaluate("v=>({src:v.currentSrc,time:v.currentTime,rate:v.playbackRate})")
+ up.select_option('auto')
+ wait("!!document.querySelector('.ts-upscale-layer:not([hidden])')")
+ assert page.locator('.ts-upscale-layer').evaluate("c=>c.width>160 && c.height>90"),'no output upscale'
+ assert v.evaluate("v=>v.paused && v.currentSrc") == original['src']
+ # Compare the same paused decoded frame with Anime Boost enabled, not a second video/stream.
+ up.select_option('anime')
+ wait("!!document.querySelector('.ts-upscale-layer:not([hidden])') && !document.querySelector('.ts-upscale-compare')?.disabled")
+ comparison=page.locator('.ts-upscale-compare')
+ comparison.click()
+ assert comparison.get_attribute('aria-pressed')=='true'
+ wait("!!document.querySelector('.ts-upscale-divider:not([hidden])')")
+ split=page.locator('.ts-upscale-split')
+ split.evaluate("(s)=>{s.value=25;s.dispatchEvent(new Event('input',{bubbles:true}))}")
+ wait("document.querySelector('.ts-upscale-divider')?.style.getPropertyValue('--split')==='25%'")
+ assert v.evaluate("v=>v.paused && v.currentSrc") == original['src']
+ assert v.evaluate("v=>v.currentTime")==original['time']
+ page.evaluate("pipEvent('mode',true)")
+ wait("!document.querySelector('.ts-upscale-layer:not([hidden])')")
+ assert not split.is_visible() and comparison.is_disabled()
+ page.evaluate("pipEvent('mode',false)")
+ wait("!!document.querySelector('.ts-upscale-layer:not([hidden])')")
+ assert comparison.get_attribute('aria-pressed')=='false'
+ up.select_option('off')
+ assert page.locator('.ts-upscale-layer').count()==0 and v.evaluate('v=>v.currentTime')==original['time']
+ print('PASS phone actual paused decoded HLS: local GPU + Anime Boost + A/B, PiP original/compare reset and return, off without source/time reset')
+
  assert page.locator('[data-kodik-quality] option:checked').inner_text()=='720p'
  assert page.locator('#mark').is_visible() and page.locator('[data-act=open-ep]').is_visible()
  assert not page.evaluate('calls.opened') and not page.evaluate('document.fullscreenElement')
@@ -86,12 +115,26 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
  wait("(()=>{const v=document.querySelector('.online-player video');return !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-9)<1})()")
  assert page.locator('[data-inline-next]').is_hidden()
  seek(32)
+ # Switching selected quality while paused preserves time and stays paused.
+ quality=page.locator('[data-kodik-quality]')
+ metadata=page.evaluate('loadedMedia')
+ quality.select_option(label='480p')
+ wait_new_episode(metadata,'/1/1',32)
+ assert v.evaluate('v=>v.paused') and quality.locator('option:checked').inner_text()=='480p'
+ page.evaluate("window.returnQuality='1080p'")
+ metadata=page.evaluate('loadedMedia')
  page.locator('.ts-expand').click()
  wait('window.calls.opened.length===1 && document.querySelector(".watch-page").dataset.playback==="inline"')
  call=page.evaluate('calls.opened[0]')
- assert 31000<=call['pos']<=33000 and call['canNext'] and call['cues'],call
+ assert 31000<=call['pos']<=33000 and call['canNext'] and call['cues'] and '/480/' in call['url'],call
+ wait_new_episode(metadata,'/1/1',43)
+ assert quality.locator('option:checked').inner_text()=='1080p' and v.evaluate('v=>v.paused')
+ page.evaluate("window.returnQuality=''")
  wait("(()=>{const v=document.querySelector('.online-player video');return !v.seeking && v.readyState>=2 && Math.abs(v.currentTime-43)<1})()")
  assert v.evaluate('v=>v.paused') and '/1/1' in page.evaluate('location.hash')
+ seek(118)
+ # Credits ended at 117s; Next must stay available until actual end.
+ assert page.locator('[data-inline-next]').is_visible()
  seek(105)
  metadata=page.evaluate('loadedMedia')
  page.locator('[data-inline-next]').click()
@@ -147,5 +190,5 @@ with tempfile.TemporaryDirectory() as d,sync_playwright() as pw:
  page.evaluate("location.hash='#/catalog'")
  wait("pipMessages.at(-1)?.type==='clear' && !document.documentElement.classList.contains('ts-inline-pip')")
  assert not errors,errors
- print('PASS: packaged phone page; decoded silent HLS; portrait 16:9 + controls, picker, mark; 720p; verified opening, next near ending and one watched mark; optional native handoff 32s -> 43s, paused on return; rotate without relaunch; PiP mock same decoder, video-only layout, remote actions, dismissal and nav cleanup; no external traffic.')
+ print('PASS: packaged phone page; decoded silent HLS; portrait 16:9 + controls, picker, mark; 720p, paused quality switch 480p → native 1080p; Next persists after ED; verified opening, next near ending and one watched mark; optional native handoff 32s -> 43s, paused on return; rotate without relaunch; PiP mock same decoder, video-only layout, remote actions, dismissal and nav cleanup; no external traffic.')
  b.close()

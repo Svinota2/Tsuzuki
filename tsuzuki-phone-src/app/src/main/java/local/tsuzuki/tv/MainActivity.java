@@ -158,8 +158,10 @@ public class MainActivity extends Activity {
         AccountHttp.install(web);
         inlinePip = new InlinePictureInPicture(this, web);
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(openAnimeUrl(getIntent()));
+        // An update can invalidate WebView's saved navigation. Never leave the reopened window blank.
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
+            web.loadUrl(openAnimeUrl(getIntent()));
+        }
     }
 
     // ДОБАВЛЕНО В 1.5: открыть страницу тайтла из уведомления
@@ -231,6 +233,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        UpdateReturnReceiver.onOpened(this);
         if (inlinePip != null) inlinePip.onResume();
     }
 

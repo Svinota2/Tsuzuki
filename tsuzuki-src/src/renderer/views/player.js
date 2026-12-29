@@ -76,6 +76,7 @@ export async function render(root, [id, indexStr = '0']) {
   const page = root.querySelector('.player-page');
   const video = page.querySelector('#video');
   const playerVideoHost = page.querySelector('.player-video');
+  const stopUpscale=window.TsuzukiUpscale?.attach({video,tools:page.querySelector('.player-bar')});
   const tapSeek = page.querySelector('#local-tap-seek');
   const unbindArrows = bindArrows(playerVideoHost, () => video, {bodyFallback:true});
   let opening = null, pendingStart = null;
@@ -392,7 +393,7 @@ export async function render(root, [id, indexStr = '0']) {
       case 'ArrowUp':    e.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); break;
       case 'ArrowDown':  e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); break;
       case 'KeyM':       video.muted = !video.muted; break;
-      case 'KeyF':       document.fullscreenElement ? document.exitFullscreen() : video.requestFullscreen(); break;
+      case 'KeyF':       document.fullscreenElement ? document.exitFullscreen() : (video.classList.contains('ts-upscaled-video') ? playerVideoHost : video).requestFullscreen(); break;
       case 'KeyN':       if (index < files.length - 1) play(index + 1); break;
       case 'KeyP':       if (index > 0) play(index - 1); break;
     }
@@ -403,6 +404,7 @@ export async function render(root, [id, indexStr = '0']) {
 
   // При уходе со страницы: запоминаем позицию, снимаем клавиши, останавливаем видео
   return () => {
+    stopUpscale?.();
     unbindArrows();
     detachSeekGestures();
     clearTimeout(tapSeekTimer);

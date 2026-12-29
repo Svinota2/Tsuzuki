@@ -6,6 +6,8 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' https: data: file:; media-src 'self' https: file: blob:; frame-src https://rutube.ru https://vkvideo.ru https://kodikplayer.com https://*.kodikplayer.com https://kodik.info https://*.kodik.info https://kodik.biz https://*.kodik.biz; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; font-src 'self' data:; connect-src 'self' https: wss://a1d419e3378260b83edd455d10ceee2d.supa.tatnet.cloud" />
   <title>Tsuzuki</title>
+  <link rel="stylesheet" href="styles/upscale.css" />
+  <script defer src="upscale.js"></script>
   <link rel="stylesheet" href="styles/theme.css" />
   <link rel="stylesheet" href="styles/app.css" />
   <link rel="stylesheet" href="watch-together/watch-party.css" />
@@ -14,8 +16,11 @@
   <link rel="stylesheet" href="styles/redesign-player.css" />
   <link rel="stylesheet" href="atelier.css" />
   <link rel="stylesheet" href="covers.css" />
+  <link rel="stylesheet" href="styles/evening-ticket.css" />
+<link rel="stylesheet" href="styles/browse-fixes.css">
 </head>
 <body>
+  <div class="ts-window-caption" hidden aria-hidden="true"><i></i><span>Tsuzuki</span></div>
   <div class="app">
     <!-- Боковое меню. Новый раздел: добавь ссылку сюда и маршрут в app.js -->
     <aside class="sidebar">
@@ -47,5 +52,7 @@
   <script src="covers.js"></script>
   <script src="vendor/video.min.js"></script>
   <script type="module" src="app.js"></script>
+  <link rel="stylesheet" href="styles/controls.css" />
+  <script type="module" src="components/choice-sheet.js"></script>
 </body>
 </html>

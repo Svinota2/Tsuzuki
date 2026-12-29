@@ -31,14 +31,19 @@ function episodeUrl(episode) {
 }
 
 export function mountWatchParty(root) {
-  root.classList.add('watch-beta');
+  root.classList.add('watch-beta', 'ts-cinema-room');
   root.innerHTML = `
-    <header class="party-intro"><h2>Смотреть вместе</h2><p>Выбери серию и пригласи до двух друзей. Пауза и перемотка ведущего общие для всех.</p></header>
+    <header class="party-intro ts-room-ticket">
+      <div class="ts-room-copy"><span class="ts-room-kicker">TSUZUKI / КИНОКОМНАТА</span>
+      <h2>Смотреть вместе</h2><p>Выбери серию и пригласи до двух друзей. Ведущий управляет просмотром, а чат остаётся рядом.</p></div>
+      <div class="ts-ticket-stub" aria-hidden="true"><span>РЯД 01</span><div class="ts-room-seats"><i></i><i></i><i></i></div><b>01 · 02 · 03</b></div>
+    </header>
     <div class="wb-feedback" data-feedback hidden>
       <p class="wb-status" data-status role="status"></p>
       <button type="button" class="wb-primary" data-retry-account hidden>Повторить подключение</button>
     </div>
     <form class="wb-box" data-auth hidden>
+      <h3 class="ts-auth-title">Вход в кинокомнату</h3>
       <label>Логин Tsuzuki <input name="login" required autocomplete="username"></label>
       <label>Пароль <input name="password" type="password" required autocomplete="current-password"></label>
       <button class="wb-primary">Войти</button>
@@ -48,24 +53,28 @@ export function mountWatchParty(root) {
 
     </section>
     <section class="wb-box" data-lobby hidden>
-      <h3>Комнаты и приглашения</h3>
+      <section class="ts-room-block ts-room-inbox"><span class="ts-room-kicker">ЛОББИ</span><h3>Комнаты и приглашения</h3>
       <div class="wb-list" data-invites></div>
       <div class="wb-row">
         <button type="button" data-refresh>Обновить приглашения</button>
       </div>
+      </section>
+      <section class="ts-room-block"><span class="ts-room-kicker">01 / ВЫБОР СЕРИИ</span><h3>Создать комнату</h3>
       <form data-search>
-        <label>Создать комнату · поиск на AniLibria <input name="query" type="search" required maxlength="100"></label>
+        <label>Название аниме на AniLibria <input name="query" type="search" required maxlength="100"></label>
         <button>Найти</button>
       </form>
       <div class="wb-list" data-releases></div>
+      </section>
+      <section class="ts-room-block"><span class="ts-room-kicker">02 / БИБЛИОТЕКА</span><h3>Общие планы</h3>
       <form data-plans>
         <label>Логин друга <input name="login" required maxlength="32"></label>
         <button>Что посмотреть вместе</button>
       </form>
-      <div class="wb-list" data-plans-list></div>
+      <div class="wb-list" data-plans-list></div></section>
     </section>
     <section class="wb-room" data-room hidden>
-      <div class="wb-box">
+      <div class="wb-box ts-room-stage"><span class="ts-room-kicker">СОВМЕСТНЫЙ СЕАНС</span>
         <h3 data-title></h3>
         <p data-participants></p>
         <video class="wb-video" playsinline preload="metadata"></video>
@@ -77,7 +86,7 @@ export function mountWatchParty(root) {
           <button type="button" data-mute>Выключить звук</button>
         </div>
       </div>
-      <div class="wb-box">
+      <div class="wb-box ts-room-guests"><h3>Участники</h3>
         <form data-invite hidden>
           <label>Друг <select name="friend" required></select></label>
           <button>Пригласить</button>
@@ -118,9 +127,12 @@ export function mountWatchParty(root) {
   let hls;
   let ready = false;
   let sourcePromise;
+  let sourceFailed = false;
+  let roomEpoch = 0;
+  let friendsState = 'idle';
   let unsubscribe;
   let lobbyBusy = false;
-  let syncing = false;
+  let syncing = null;
   let refreshAgain = false;
   let forceSync = false;
   let sending = false;
@@ -130,6 +142,7 @@ export function mountWatchParty(root) {
   let pollCount = 0;
 
   const enabled = () => allowed;
+  const isCurrent = (id,epoch) => !disposed && root.isConnected && roomId === id && roomEpoch === epoch;
   const allowRoomSource = async () => enabled() && !disposed && root.isConnected
     && await allowSource(root, 'watch-party:anilibria', 'AniLibria для совместного просмотра') && enabled() && !disposed && root.isConnected;
   const isHost = () => snapshot?.members.some(p => p.login === login && p.status === 'active' && p.role === 'host');
@@ -192,16 +205,28 @@ export function mountWatchParty(root) {
   }
   function resetPlayback() {
     ready = false;
-    sourcePromise = null;
+    sourcePromise = undefined;
+    sourceFailed = false;
+    q('ready').textContent = 'Готов / догнать комнату';
     video.pause();
-    hls?.destroy();
+    const old = hls;
     hls = undefined;
+    old?.destroy();
     video.removeAttribute('src');
     video.load();
   }
 
-  async function loadSource(room) {
-    const roomAtLoad = room.id;
+  function sourceError(error,id,epoch) {
+    if (!isCurrent(id,epoch)) return;
+    sourceFailed = true;
+    ready = false;
+    video.pause();
+    q('ready').textContent = 'Повторить загрузку видео';
+    tell(error?.message || 'Источник видео не загрузился.');
+    if (snapshot) renderRoom();
+  }
+  async function loadSource(room,id,epoch) {
+    if (!isCurrent(id,epoch)) return false;
     if (room.source_kind !== 'anilibria' || room.source_key !== String(room.title_id)) {
       throw new Error('Этот источник пока недоступен для общего просмотра.');
     }
@@ -209,22 +234,22 @@ export function mountWatchParty(root) {
     const episode = items.find(item => Number(item.ordinal) === room.episode);
     if (!episode) throw new Error('Серия отсутствует в источнике.');
     const src = episodeUrl(episode);
-    if (roomId !== roomAtLoad || disposed) return;
+    if (!isCurrent(id,epoch)) return false;
     q('title').textContent = 'AniLibria · серия ' + room.episode;
     // В Electron/Android WebView нативный m3u8 обычно только заявлен, но не играет.
     // Для одинакового поведения используем hls.js, если он доступен.
     await loadScript('../vendor/hls.min.js');
-    if (roomId !== roomAtLoad || disposed) return;
+    if (!isCurrent(id,epoch)) return false;
     if (globalThis.Hls?.isSupported()) {
-      hls = new globalThis.Hls({ enableWorker: true });
-      hls.on(globalThis.Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal && roomId === roomAtLoad) tell('Источник не загрузился. Выйди и открой комнату ещё раз.');
+      const player = hls = new globalThis.Hls({ enableWorker: true });
+      player.on(globalThis.Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal && hls === player) sourceError(new Error('Источник видео не загрузился. Можно повторить загрузку.'),id,epoch);
       });
       hls.loadSource(src);
       hls.attachMedia(video);
-      return;
+      return true;
     }
-    if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = src; return; }
+    if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = src; return true; }
     throw new Error('На этом устройстве плеер комнаты не поддерживает HLS.');
   }
 
@@ -244,25 +269,32 @@ export function mountWatchParty(root) {
     await api('friends', 'POST', { p_action: 'sync' });
     if (!enabled() || disposed || roomId) return;
     roomId = id;
+    const epoch = ++roomEpoch;
+    friendsState = 'idle';
     q('lobby').hidden = true;
     q('room').hidden = false;
     tell('Подключаюсь к комнате…');
     refresh(true);
     try {
-      const remove = await subscribeRoom(id, () => refresh(), status => {
-        if (roomId !== id || disposed) return;
+      const remove = await subscribeRoom(id, () => { if(isCurrent(id,epoch)) refresh(); }, status => {
+        if (!isCurrent(id,epoch)) return;
         connected = status === 'SUBSCRIBED';
         if (connected) refresh(true);
       });
-      if (roomId !== id || disposed) remove();
+      if (!isCurrent(id,epoch)) remove();
       else unsubscribe = remove;
-    } catch { tell('Живые обновления недоступны. Используется периодическая проверка.'); }
+    } catch { if(isCurrent(id,epoch)) tell('Живые обновления недоступны. Используется периодическая проверка.'); }
   }
 
   function closeLocal() {
     const remove = unsubscribe;
     unsubscribe = undefined;
     roomId = '';
+    roomEpoch++;
+    syncing = null;
+    friendsState = 'idle';
+    q('invite').elements.friend.replaceChildren();
+    q('invite').querySelector('button').disabled = true;
     snapshot = null;
     version = -1;
     connected = false;
@@ -273,12 +305,17 @@ export function mountWatchParty(root) {
     refreshAgain = false;
     resetPlayback();
     q('room').hidden = true;
+    q('title').textContent = '';
+    q('time').textContent = '';
     q('messages').replaceChildren();
     q('participants').textContent = '';
     q('chat').reset();
   }
   async function leave() {
-    if (roomId) await roomRpc('leave', { p_room: roomId });
+    const id = roomId, epoch = roomEpoch;
+    if (!id) return;
+    await roomRpc('leave', { p_room: id });
+    if (!isCurrent(id,epoch)) return;
     closeLocal();
     await lobby();
   }
@@ -287,11 +324,11 @@ export function mountWatchParty(root) {
     if (!snapshot || !ready || video.readyState < 1) return;
     const action = planRoomPlayback(snapshot.room, video, Date.now() + offset, force ? -1 : version);
     if (!action) return;
-    const before = roomId;
+    const before = roomId, epoch = roomEpoch;
     if (action.seek) video.currentTime = action.targetSeconds;
     if (action.play) await video.play();
     else video.pause();
-    if (before === roomId) version = action.version;
+    if (isCurrent(before,epoch)) version = action.version;
   }
 
   function renderRoom() {
@@ -329,14 +366,14 @@ export function mountWatchParty(root) {
     if (!roomId || disposed) return;
     forceSync ||= force;
     if (syncing) { refreshAgain = true; return; }
-    const id = roomId;
+    const id = roomId, epoch = roomEpoch;
     const requestedForce = forceSync;
     forceSync = false;
-    syncing = true;
+    const flight = syncing = {};
     try {
       const sent = Date.now();
       const fresh = await roomRpc('snapshot', { p_room: id });
-      if (disposed || id !== roomId) return;
+      if (!isCurrent(id,epoch)) return;
       setClock(fresh.server_at, sent);
       if (fresh.room.status !== 'open' || Date.parse(fresh.room.expires_at) <= Date.now() + offset) {
         closeLocal();
@@ -346,39 +383,53 @@ export function mountWatchParty(root) {
       }
       snapshot = fresh;
       renderRoom();
-      const firstSource = sourcePromise === undefined;
-      sourcePromise ??= loadSource(fresh.room).then(() => true).catch(error => { showError(error); return false; });
-      if (firstSource && isHost()) {
-        void run(async () => {
-          const friends = await api('friends', 'POST', { p_action: 'list' });
-          if (id !== roomId || disposed) return;
-          const select = q('invite').elements.friend;
-          select.replaceChildren(...friends.friends.map(friend => new Option(friend.login, friend.login)));
-          q('invite').querySelector('button').disabled = !friends.friends.length;
-        });
+      const firstSource = sourcePromise === undefined && !sourceFailed;
+      if (firstSource) sourcePromise = loadSource(fresh.room,id,epoch).catch(error => {
+        sourceError(error,id,epoch);
+        return false;
+      });
+      // Invitations are independent of playback. Initialize in every new room
+      // (including reopening the same id) even if HLS failed to load.
+      if (friendsState === 'idle' && isHost()) {
+        friendsState = 'loading';
+        void (async () => {
+          try {
+            const friends = await api('friends', 'POST', { p_action: 'list' });
+            if (!isCurrent(id,epoch)) return;
+            const select = q('invite').elements.friend;
+            select.replaceChildren(...(friends?.friends || []).map(friend => new Option(friend.login, friend.login)));
+            q('invite').querySelector('button').disabled = !select.options.length;
+            friendsState = 'loaded';
+          } catch(error) {
+            if (isCurrent(id,epoch)) { friendsState = 'failed'; tell('Список друзей не загрузился. Повтори загрузку комнаты кнопкой «Готов».'); }
+          }
+        })();
       }
-      if (await sourcePromise && id === roomId && !disposed) {
+      if (await sourcePromise && !sourceFailed && isCurrent(id,epoch)) {
         try {
           await syncPlayer(requestedForce);
-          if (id === roomId && ready && firstSource) tell('');
-          else if (id === roomId && firstSource) tell('Нажми «Готов», когда плеер загрузится.');
-        } catch { if (id === roomId) tell('Браузер ждёт нажатия «Готов / догнать комнату».'); }
+          if (isCurrent(id,epoch) && ready && firstSource) tell('');
+          else if (isCurrent(id,epoch) && firstSource) tell('Нажми «Готов», когда плеер загрузится.');
+        } catch { if (isCurrent(id,epoch)) tell('Браузер ждёт нажатия «Готов / догнать комнату».'); }
       }
-      if (id !== roomId || disposed) return;
+      if (!isCurrent(id,epoch)) return;
       const rows = await roomRequest('tsuzuki_watch_messages?select=id,author_id,body,created_at&room_id=eq.' + id + '&order=created_at.desc,id.desc&limit=100');
-      if (id === roomId && !disposed) renderMessages(rows, fresh.members);
+      if (isCurrent(id,epoch)) renderMessages(rows, fresh.members);
     } catch (error) {
-      if (id !== roomId || disposed) return;
+      if (!isCurrent(id,epoch)) return;
       if (closed.has(error.code)) { closeLocal(); tell('Доступ к комнате закрыт.'); await lobby().catch(showError); }
       else tell('Связь с комнатой потеряна. Пробую восстановить…');
     } finally {
-      syncing = false;
-      if (refreshAgain) { refreshAgain = false; queueMicrotask(() => refresh()); }
+      if(syncing === flight) {
+        syncing = null;
+        if (refreshAgain) { refreshAgain = false; queueMicrotask(() => { if(isCurrent(id,epoch)) refresh(); }); }
+      }
     }
   }
 
   async function command(state, seconds) {
     if (!isHost() || !roomId || !ready || !Number.isFinite(seconds) || sending) return;
+    const id = roomId, epoch = roomEpoch;
     sending = true;
     try {
       const sent = Date.now();
@@ -386,6 +437,7 @@ export function mountWatchParty(root) {
         p_room: roomId, p_version: snapshot.version, p_state: state,
         p_position_ms: Math.max(0, Math.round(seconds * 1000)),
       });
+      if (!isCurrent(id,epoch)) return;
       setClock(reply.server_at, sent);
       await refresh(true);
     } finally { sending = false; }
@@ -404,12 +456,23 @@ export function mountWatchParty(root) {
     if (isHost() && snapshot?.room.state === 'playing') void run(() => command('paused', video.currentTime));
   });
   q('ready').onclick = () => run(async () => {
-    if (!snapshot || video.readyState < 1) { tell('Видео ещё загружается.'); return; }
+    const id = roomId, epoch = roomEpoch;
+    if (!isCurrent(id,epoch)) return;
+    if (friendsState === 'failed') friendsState = 'idle';
+    if (sourceFailed) {
+      // Retry only on an explicit press; never hammer the source on room polls.
+      if (syncing) return tell('Дождись завершения текущего запроса и повтори.');
+      resetPlayback();
+      tell('Пробую снова загрузить видео…');
+      await refresh(true);
+      return;
+    }
+    if (!snapshot || video.readyState < 1) { tell('Видео ещё загружается.'); if(friendsState==='idle') await refresh(true); return; }
     ready = true;
     const playing = snapshot.room.state === 'playing';
     await video.play();
+    if (!isCurrent(id,epoch)) return;
     if (!playing) video.pause();
-    if (!roomId || disposed) return;
     tell('');
     renderRoom();
     await refresh(true);
@@ -436,10 +499,10 @@ export function mountWatchParty(root) {
   bindForm('chat', async (data, form) => {
     const body = data.get('message').trim();
     if (!body) return;
-    const id = roomId;
+    const id = roomId, epoch = roomEpoch;
     if (!pendingChat || pendingChat.body !== body) pendingChat = { body, id: crypto.randomUUID() };
     await roomRpc('chat', { p_room: id, p_client_id: pendingChat.id, p_body: body });
-    if (id !== roomId) return;
+    if (!isCurrent(id,epoch)) return;
     pendingChat = undefined;
     form.reset();
     refresh();
@@ -488,7 +551,7 @@ export function mountWatchParty(root) {
   void run(account);
   return () => {
     disposed = true;
-    root.classList.remove('watch-beta');
+    root.classList.remove('watch-beta','ts-cinema-room');
     clearInterval(poll);
     document.removeEventListener('visibilitychange', foreground);
     window.removeEventListener('online', foreground);

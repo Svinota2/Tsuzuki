@@ -37,7 +37,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
     if (official) openOfficialSearch(official, anime);
   });
   let directPlayer = null;
-  let directKeys, libriaKeys;
+  let directKeys, libriaKeys, stopDirectUpscale, stopLibriaUpscale;
   let directSeekDetach = null;
   root.querySelector('#direct-form').onsubmit = async event => {
     event.preventDefault();
@@ -47,6 +47,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
     if (!await allowSource(root, 'direct:' + url.origin, url.host) || !active()) return;
     if (window.api.openDirectVideo) return window.api.openDirectVideo(url.href);
     const container = root.querySelector('#direct-player');
+    stopDirectUpscale?.();
     if (directPlayer) directPlayer.dispose();
     directSeekDetach?.(); directSeekDetach = null;
     container.innerHTML = '<video class="video-js vjs-default-skin" controls playsinline style="width:100%;aspect-ratio:16/9"></video>';
@@ -68,6 +69,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       toggle: () => { if (directVideo.paused) directVideo.play().catch(() => {}); else directVideo.pause(); },
     });
     container.insertAdjacentHTML('beforeend', '<div class="direct-tools direct-download"><button class="btn btn-sm" data-direct-download>⤓ Скачать</button><span class="faint" data-direct-status></span></div>');
+    stopDirectUpscale=window.TsuzukiUpscale?.attach({video:directVideo,tools:container.querySelector('.direct-download')});
     container.querySelector('[data-direct-download]').onclick = () => downloadHls(url.href, titleOf(anime), container.querySelector('[data-direct-status]'));
   };
   // ДОБАВЛЕНО В 1.9.0: скачивание HLS-серии в MP4
@@ -197,6 +199,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       return;
     }
     // ПК: video.js + кнопки ±10, скип опенинга, качество и скорость
+    stopLibriaUpscale?.();
     libriaPlayerHost.innerHTML = `<div class="direct-head"><b>${esc(label)}</b> <button class="btn btn-sm btn-ghost" data-direct-close>Закрыть</button></div>
       <div class="direct-tools">
         <button class="btn btn-sm" data-seek="-10">⏪ 10 с</button>
@@ -219,6 +222,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       videoEl.src = qualities[0].url;
       videoEl.play().catch(() => {});
     }
+    stopLibriaUpscale=window.TsuzukiUpscale?.attach({video:libriaPlayerHost.querySelector('video'),tools:libriaPlayerHost.querySelector('.direct-tools')});
     const live = () => !!libriaPlayer?.liveTracker?.isLive?.();
     libriaKeys?.(); libriaKeys = bindArrows(libriaPlayerHost, () => videoEl,{live});
     libriaPlayerHost.focus({preventScroll:true});
@@ -246,6 +250,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
         return;
       }
       if (event.target.closest('[data-direct-close]')) {
+        stopLibriaUpscale?.(); stopLibriaUpscale=null;
         libriaKeys?.(); libriaKeys=null; libriaSeekDetach?.(); libriaSeekDetach=null;
         if (libriaPlayer) { libriaPlayer.dispose(); libriaPlayer = null; }
         libriaPlayerHost.innerHTML = '';
@@ -322,5 +327,5 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       }, 900);
     }
   } catch { /* ignore */ }
-  return () => { directKeys?.(); libriaKeys?.(); if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
+  return () => { stopDirectUpscale?.(); stopLibriaUpscale?.(); directKeys?.(); libriaKeys?.(); if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
 }

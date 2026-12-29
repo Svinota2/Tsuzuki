@@ -119,17 +119,20 @@ export function toast(message, type = 'info') {
 // Модальное подтверждение в стиле приложения (вместо системного window.confirm).
 // Возвращает Promise<boolean>: true — OK, false — отмена/закрытие.
 export function confirmDialog(text, { title = 'Tsuzuki', ok = 'OK', cancel = 'Отмена', danger = false } = {}) {
+  if (document.querySelector('[data-ts-confirm]')) return Promise.resolve(false);
   return new Promise((resolve) => {
     const prevFocus = document.activeElement;
+    const openedRoute = location.hash;
     const back = document.createElement('div');
     back.className = 'modal-backdrop';
+    back.dataset.tsConfirm = '';
     back.innerHTML = `
       <div class="modal-box" role="dialog" aria-modal="true">
         <div class="modal-head">
           <span class="modal-title"></span>
           <button class="modal-x" data-act="cancel" title="Закрыть">×</button>
         </div>
-        <div class="modal-text"></div>
+        <div class="modal-text" id="ts-confirm-text"></div>
         <div class="modal-actions">
           <button class="btn btn-ghost" data-act="cancel"></button>
           <button class="btn ${danger ? 'btn-danger-solid' : 'btn-accent'}" data-act="ok"></button>
@@ -141,24 +144,45 @@ export function confirmDialog(text, { title = 'Tsuzuki', ok = 'OK', cancel = 'О
     cancelBtn.textContent = cancel;
     okBtn.textContent = ok;
 
+    const previousBack = window.closeTsStudio;
+    const goBack = () => { close(false); return true; };
     const close = (result) => {
-      document.removeEventListener('keydown', onKey, true);
+      if (!back.isConnected) return;
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('hashchange', goBack);
+      document.removeEventListener('focusin', keepFocus, true);
+      if (window.closeTsStudio === goBack) window.closeTsStudio = previousBack;
       back.remove();
-      if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (openedRoute === location.hash && prevFocus?.isConnected) prevFocus.focus({preventScroll:true});
       resolve(result);
     };
+    const buttons = Array.from(back.querySelectorAll('button'));
+    back.querySelector('[role=dialog]').setAttribute('aria-label', title);
+    back.querySelector('[role=dialog]').setAttribute('aria-describedby', 'ts-confirm-text');
+    const keepFocus = e => { if (!back.contains(e.target)) cancelBtn.focus({preventScroll:true}); };
     const onKey = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
-      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(true); }
+      const stop=()=>{e.preventDefault();e.stopImmediatePropagation();};
+      const index = buttons.indexOf(document.activeElement);
+      if (['Escape','BrowserBack','GoBack'].includes(e.key)) { stop(); close(false); }
+      else if (['Tab','ArrowLeft','ArrowUp','ArrowDown','ArrowRight'].includes(e.key)) {
+        stop();
+        const step=e.key==='Tab'&&e.shiftKey||e.key==='ArrowLeft'||e.key==='ArrowUp'?-1:1;
+        buttons[(index+step+buttons.length)%buttons.length].focus();
+      } else if (['Enter',' '].includes(e.key)) {
+        stop(); if (!e.repeat) (buttons[index] || cancelBtn).click();
+      }
     };
     back.addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'ok') close(true);
       else if (act === 'cancel' || e.target === back) close(false);
     });
-    document.addEventListener('keydown', onKey, true);
-    document.body.appendChild(back);
-    requestAnimationFrame(() => okBtn.focus());
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('hashchange',goBack);
+    document.addEventListener('focusin',keepFocus,true);
+    window.closeTsStudio=goBack;
+    (document.fullscreenElement || document.body).appendChild(back);
+    cancelBtn.focus();
   });
 }
 

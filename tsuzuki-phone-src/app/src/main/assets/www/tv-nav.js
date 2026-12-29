@@ -13,10 +13,10 @@
   var FOCUSABLE = [
     'a[href]', 'button:not([disabled])', 'input:not([type="hidden"])', 'select', 'textarea',
     '[data-open]', '[data-ep]', '[data-goto]', '[data-news-open]', '[data-i]',
-    '.tab', '.season', '.rel', '.history-item', '.service', '.accent-dot', '.check-row',
+    '.tab', '.season', '.rel', '.history-item', '.service', '.accent-dot', 'summary', '[role="button"]',
   ].join(',');
 
-  var NATIVE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/;
+  var NATIVE = /^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/;
 
   function redesignedTV() {
     return document.body.classList.contains('ts-tv-v2');
@@ -35,12 +35,12 @@
 
   // Разделы часто перерисовываются целиком (например, после отметки серии),
   // и фокус с пульта терялся бы. Запоминаем, на чём он стоял, и возвращаем.
-  var KEY_ATTRS = ['id', 'data-ts-hide', 'data-ep', 'data-open', 'data-act', 'data-goto', 'data-i', 'data-opt', 'data-accent', 'data-service', 'data-web', 'data-news-open', 'href'];
+  var KEY_ATTRS = ['id', 'data-ts-hide', 'data-ep', 'data-open', 'data-act', 'data-goto', 'data-i', 'data-opt', 'data-accent', 'data-studio', 'data-service', 'data-web', 'data-news-open', 'href'];
   var lastKey = null;
   function keyOf(el) {
     for (var i = 0; i < KEY_ATTRS.length; i++) {
       var v = el.getAttribute(KEY_ATTRS[i]);
-      if (v) return KEY_ATTRS[i] === 'id' ? '#' + CSS.escape(v) : '[' + KEY_ATTRS[i] + '="' + CSS.escape(v) + '"]';
+      if (v !== null) return KEY_ATTRS[i] === 'id' ? '#' + CSS.escape(v) : '[' + KEY_ATTRS[i] + '="' + CSS.escape(v) + '"]';
     }
     return null;
   }
@@ -56,7 +56,7 @@
       markFocusable();
       if (syncConsentFocus()) return;
       if (document.activeElement === document.body && lastKey) {
-        var el = document.querySelector(lastKey);
+        var el = (activeNativeDialog() || document).querySelector(lastKey);
         if (el && visible(el)) el.focus({ preventScroll: true });
         else if (redesignedTV()) {
           var replacement = firstInContent();
@@ -67,8 +67,8 @@
   }).observe(document.body, { childList: true, subtree: true });
 
   function visible(el) {
-    if (el.tabIndex < 0 && !NATIVE.test(el.tagName)) return false;
-    if (el.closest('[hidden]')) return false;
+    if (el.tabIndex < 0 || el.matches(':disabled,[aria-disabled="true"]') || el.closest('[inert]')) return false;
+    if (el.closest('[hidden],dialog:not([open])')) return false;
     var r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
     var cs = getComputedStyle(el);
@@ -76,6 +76,9 @@
       && (!redesignedTV() || !el.matches(':disabled,[aria-disabled="true"]'));
   }
 
+  function activeNativeDialog() {
+    return [...document.querySelectorAll('dialog[open]')].pop() || null;
+  }
   function candidates(root) {
     return Array.prototype.filter.call((root || document).querySelectorAll(FOCUSABLE), function (el) {
       // вложенные цели (кнопка внутри карточки) пропускаем
@@ -232,8 +235,30 @@
       return;
     }
 
+    // Native dialogs use the browser's inert background. Scope spatial
+    // navigation as well: otherwise focus attempts land on inaccessible items.
+    var nativeDialog = activeNativeDialog();
+    if (nativeDialog) {
+      if (['Escape','BrowserBack','GoBack'].includes(e.key)) {
+        e.preventDefault();e.stopPropagation();
+        if (!window.closeTsStudio?.()) nativeDialog.close();
+        return;
+      }
+      if (dir && !(el?.matches('input[type=range],select,input[type=text],input[type=search],textarea') && ['left','right'].includes(dir))) {
+        e.preventDefault(); e.stopPropagation();
+        var next = nativeDialog.contains(el) ? findNext(el,dir,nativeDialog) : candidates(nativeDialog)[0];
+        if(next) focusEl(next); return;
+      }
+      if(e.key==='Enter' && nativeDialog.contains(el) && el.matches('button,a[href],summary,input[type=checkbox]')) {
+        e.preventDefault();e.stopPropagation();if(!e.repeat)el.click();return;
+      }
+      return;
+    }
+
     // Пульт: кнопка «Меню» → контекстное меню (правый клик)
-    if (e.key === 'ContextMenu' || e.keyCode === 82 /* KEYCODE_MENU в WebView */) {
+    // Android's raw KEYCODE_MENU is 82, but DOM keyCode 82 is also the
+    // ordinary Latin R. Never hijack a reported printable key (e.g. passwords).
+    if (e.key === 'ContextMenu' || (e.keyCode === 82 && (!e.key || e.key === 'Unidentified'))) {
       if (el && el !== document.body) {
         el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         e.preventDefault();
@@ -257,7 +282,7 @@
       if (el.matches('.check-row')) { var cb = el.querySelector('input'); if (cb) cb.click(); e.preventDefault(); return; }
       // OK на пульте обязан срабатывать и для нативных кнопок/ссылок: в WebView
       // и при синтетических keydown не полагаемся на default-клик браузера.
-      if (el.matches('button, a[href], [role="button"]') || !NATIVE.test(el.tagName)) {
+      if (el.matches('button, a[href], summary, [role="button"]') || !NATIVE.test(el.tagName)) {
         e.preventDefault();
         e.stopPropagation();
         el.click();
@@ -272,6 +297,7 @@
       var atStart = el.selectionStart === 0, atEnd = el.selectionEnd === el.value.length;
       if (!(dir === 'left' && atStart) && !(dir === 'right' && atEnd)) return;
     }
+    if (el && el.matches('select')) return;
     if (el && el.matches('input[type="range"]') && (dir === 'left' || dir === 'right')) return;
 
     e.preventDefault();
@@ -315,7 +341,7 @@
     var target = location.hash;
     var token = ++routeFocusToken;
     function wait() {
-      if (redesignedTV() && (token !== routeFocusToken || target !== location.hash)) return;
+      if (token !== routeFocusToken || target !== location.hash || activeNativeDialog()) return;
       if (syncConsentFocus()) return;
       var a = document.activeElement;
       var inContent = a && a !== document.body && document.body.contains(a) && visible(a) && !a.closest('.sidebar');
@@ -334,7 +360,7 @@
   markFocusable();
   var tries = 0;
   (function waitFirst() {
-    if (syncConsentFocus()) return;
+    if (syncConsentFocus() || activeNativeDialog()) return;
     var a = document.activeElement;
     // поле поиска в каталоге стоит с autofocus — на ТВ начинаем с карточек
     if (a && a !== document.body && a.id !== 'q') return; // пользователь уже что-то выбрал

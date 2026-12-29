@@ -8,5 +8,6 @@ export async function refreshBlocklist() {
  if (!Array.isArray(data?.animeIds) || !data.animeIds.every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('Неверный список ограничений');
  localStorage.setItem(cacheKey, JSON.stringify(data));
  blocked = new Set(data.animeIds.map(String));
+ window.dispatchEvent(new Event('tsuzuki:blocklist-updated'));
  return data;
 }

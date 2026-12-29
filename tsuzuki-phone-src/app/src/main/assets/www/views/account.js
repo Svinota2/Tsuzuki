@@ -341,6 +341,9 @@ export async function render(root) {
       button('Обновить',async()=>{await library();syncNow();},'btn btn-sm'),
       button(unbound?'Привязать локальную библиотеку':'Мои тайтлы в аккаунт',async()=>{
         ownedGuard();if(cloudSyncOwnerBlocked(expected))throw Error('Локальные данные принадлежат другому аккаунту. Войди в него для синхронизации.');
+        // Commit the explicitly selected owner before the first network write.
+        if(!expected?.owner || !await store.persistCloudBinding(expected.owner))throw Error('Не удалось привязать локальную библиотеку.');
+        ownedGuard();
         const existing=new Set(rows.map(a=>a.id));
         const entries=store.listEntries().filter(e=>e.id>0 && !existing.has(e.id))
           .map(entry=>({id:entry.id,title:entry.title,poster:entry.poster,status:entry.status,watched:entry.watched.length}));
@@ -348,7 +351,6 @@ export async function render(root) {
           await ownedRequest('library','POST',entries.slice(offset,offset+100));
         }
         ownedGuard();
-        if(expected?.owner&&!store.bindCloudOwner?.(expected.owner))throw Error('Не удалось привязать локальную библиотеку.');
         await library();syncNow();
         feedback.textContent=entries.length ? 'Отправлено тайтлов: '+entries.length : 'Все местные тайтлы уже в аккаунте.';
       },'btn btn-sm'),

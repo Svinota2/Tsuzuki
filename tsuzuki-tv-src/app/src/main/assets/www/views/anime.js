@@ -12,7 +12,7 @@ import { isBlocked } from '../api/blocklist.js';
 import { officialSearchHtml, openOfficialSearch } from '../components/source-notice.js';
 import { titleExtras, sourceHtml } from '../components/title-extras.js';
 import { CONFIG } from '../config.js';
-import { getAnime, getFranchise, votesOf } from '../api/shikimori.js';
+import { getAnime, getFranchise, getLocalFranchise, clearFranchiseCache, retryCatalogConnection, votesOf } from '../api/shikimori.js';
 import { shortNumber } from '../components/card.js';
 import * as store from '../store.js';
 import {
@@ -20,9 +20,26 @@ import {
   parseEpisodeNumber, formatDate, plural, toast, confirmDialog,
 } from '../utils.js';
 
+// Keep artwork dimensions even when neither provider image is available.
+function posterTile(cls,title,primary,alternate,lazy=true) {
+  const url=primary||alternate;
+  const label=Array.from((title||'◇').trim()||'◇').slice(0,2).join('').toUpperCase();
+  return `<span aria-hidden="true" class="${cls} cover-tile" data-monogram="${esc(label)}">${url ? `<img data-cover src="${esc(url)}" data-alt-cover="${esc(alternate&&alternate!==url?alternate:'')}" ${lazy?'loading="lazy"':''} alt="">` : ''}</span>`;
+}
+
 // Кеш: то, что уже видели в каталоге, показываем сразу, пока грузятся подробности
 const cache = new Map();
-export const rememberAnime = (a) => { if (!cache.has(String(a.id))) cache.set(String(a.id), a); };
+const details = new Set();
+const railMemory = new Map();
+function cacheAnime(a,full=false) {
+  const key=String(a.id);
+  if (!full && details.has(key)) return;
+  cache.delete(key);cache.set(key,a);
+  if(full)details.add(key);
+  if(cache.size>500){const oldest=cache.keys().next().value;cache.delete(oldest);details.delete(oldest);}
+}
+export const rememberAnime = (a) => cacheAnime(a);
+
 
 // Какие видео с Shikimori показывать как трейлеры
 // Ролики с такими словами в названии не показываем (фанатские переводы)
@@ -34,60 +51,73 @@ export async function render(root, [id]) {
   const manual = stored?.manual ? stored : null;
 
   let anime = manual ? animeFromEntry(manual) : (cache.get(String(id)) || (stored?.title ? animeFromEntry(stored) : null));
-  let full = !!manual;
+  let full = !!manual || details.has(String(id));
+  let detailError = '', detailBusy = false;
   let extra = '';
   let files = [];            // видео в привязанной папке
   let fileByEp = new Map();  // номер серии → индекс файла
-  let seasons = [];          // все сезоны этой франшизы (Shikimori)
-  let seasonOffset = 0, seasonIdle = 0, seasonTouch = false, drawQueued = false;
-  let showExtras = false;    // показывать ли OVA, спешлы и рекапы в «Сезонах»
+  let seasons = manual ? [] : getLocalFranchise(anime?.franchise,id);
+  let seasonOffset = railMemory.get(String(id))?.offset || 0, seasonIdle = 0, seasonTouch = false, drawQueued = false, seasonsBusy = false;
+  let showExtras = !!railMemory.get(String(id))?.extras;    // показывать ли OVA, спешлы и рекапы в «Сезонах»
   const touchLayout = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 760;
+  let noteTimer = 0, noteDraft = null, episodeTimer = 0, folderGeneration = 0;
+  let railTouched = railMemory.has(String(id)), previousMarkup = '';
   let disposed = false;      // страницу уже закрыли — отложенные ответы игнорируем
 
   root.scrollTop = 0;
   if (!anime) root.innerHTML = '<div class="spinner"></div>';
   else draw();
 
-  // Подробности с Shikimori (для своих записей они уже есть локально)
-  if (!manual) {
+  // Make cached pages interactive immediately; disconnected views never redraw or bind global listeners.
+  async function loadDetails() {
+    if (manual || detailBusy || disposed) return;
+    detailBusy=true; detailError='';
+    if(!anime)root.innerHTML='<div class="spinner"></div>';
+    else draw();
     try {
-      const data = await getAnime(id);
-      if (!data) throw new Error('Тайтл не найден');
-      anime = data;
-      full = true;
-      cache.set(String(id), data);
-      // обновляем сведения в библиотеке (вдруг вышли новые серии)
-      if (!anime.offline && store.getEntry(id)) store.ensureEntry(anime);
-    } catch (err) {
-      if (!anime) throw err;
-      toast('Не удалось загрузить подробности: ' + err.message, 'error');
-    }
-  }
-  await scanFolder();
-  draw();
-
-  if (!manual && anime.malId) {
-    titleExtras(anime.malId).then(html => {
-      extra = html;
-      const slot = root.querySelector('[data-title-extras]');
-      if (slot) slot.innerHTML = html;
-    });
+      const data=await getAnime(id);
+      if(disposed||!root.isConnected)return;
+      if(!data)throw Error('Тайтл не найден');
+      anime=data;full=true;cacheAnime(data,true);
+      if(!anime.offline&&store.getEntry(id))store.ensureEntry(anime);
+      const local=getLocalFranchise(anime.franchise,id);
+      if(local.length)seasons=local;
+      draw();refreshParts();
+      if(anime.malId)titleExtras(anime.malId).then(html=>{
+        if(disposed||!root.isConnected)return;
+        extra=html;
+        const slot=root.querySelector('[data-title-extras]');
+        if(slot)slot.innerHTML=html;
+      }).catch(()=>{});
+    } catch(err) {
+      if(disposed||!root.isConnected)return;
+      detailError=String(err?.message||err);full=true;
+      if(anime)draw();
+      else {
+        root.innerHTML=`<div class="empty" role="alert">Не удалось загрузить тайтл.<br><span class="faint">${esc(detailError)}</span><p><button class="btn" type="button" data-retry-title>Повторить</button> <a class="btn" href="#/catalog">Каталог</a></p></div>`;
+        root.querySelector('[data-retry-title]').onclick=()=>{retryCatalogConnection();loadDetails();};
+      }
+    } finally {detailBusy=false;}
   }
 
   // Сезоны франшизы подгружаем отдельно — страница уже на экране
-  if (anime.franchise) {
-    getFranchise(anime.franchise)
-      .then((list) => {
-        if (disposed) return; // ушли на другой тайтл/раздел — не перерисовываем
-        seasons = list;
-        if (root.querySelector('.anime-page')) draw();
-      })
-      .catch(() => {});
+  function refreshParts(force=false) {
+    if (manual || seasonsBusy || disposed || !anime || !root.isConnected) return;
+    if (force) { clearFranchiseCache(); retryCatalogConnection(); }
+    seasonsBusy=true; if (root.querySelector('.anime-page')) draw();
+    getFranchise(anime.franchise,id)
+      .then(list=>{if(!disposed&&root.isConnected)seasons=list;})
+      .catch(()=>{})
+      .finally(()=>{seasonsBusy=false;if(!disposed && root.isConnected && root.querySelector('.anime-page'))draw();});
   }
 
   async function scanFolder() {
     const folder = store.getEntry(id)?.folder;
-    files = folder ? await window.api.listVideos(folder) : [];
+    const request=++folderGeneration;
+    let found=[];
+    try {found=folder ? await window.api.listVideos(folder) : [];} catch {if (!disposed&&root.isConnected) toast('Не удалось прочитать папку с сериями','error');}
+    if(disposed||!root.isConnected||request!==folderGeneration)return;
+    files=Array.isArray(found)?found:[];
     fileByEp = new Map();
     files.forEach((f, i) => {
       const n = parseEpisodeNumber(f.name) ?? i + 1; // номер не нашёлся — берём по порядку
@@ -97,6 +127,8 @@ export async function render(root, [id]) {
 
   // Перерисовка при любом изменении списка (например, отметил серию)
   const unsubscribe = store.onChange(() => draw());
+  const onBlocklist=()=>{if (isBlocked(id)) {disposed=true;root.innerHTML='<div class="empty">Доступ к тайтлу ограничен. <a href="#/rights">Подробнее</a></div>';}else draw();};
+  window.addEventListener('tsuzuki:blocklist-updated',onBlocklist);
 
   // ИЗМЕНЕНО В 1.9.8: анонсы и тайтлы без вышедших серий нельзя смотреть онлайн.
   function isUnreleased() {
@@ -108,30 +140,65 @@ export async function render(root, [id]) {
     if (drawQueued && !seasonTouch && !disposed && root.isConnected) { drawQueued = false; draw(); }
   }
   function draw() {
-    const previousRail = root.querySelector('.anime-page .seasons');
-    if (previousRail && (seasonTouch || seasonIdle)) { drawQueued = true; return; }
-    if (previousRail) seasonOffset = previousRail.scrollLeft;
-    const scroll = root.scrollTop;
-    root.innerHTML = pageHtml();
-    root.scrollTop = scroll;
-    bind(root.querySelector('.anime-page'));
-    const rail = root.querySelector('.anime-page .seasons');
-    if (rail) {
-      rail.scrollLeft = seasonOffset;
-      const settle = () => { clearTimeout(seasonIdle); seasonIdle = setTimeout(flushSeasonDraw, 200); };
-      rail.addEventListener('scroll', settle, {passive:true});
-      rail.addEventListener('touchstart', () => { seasonTouch = true; }, {passive:true});
-      for (const event of ['touchend','touchcancel']) rail.addEventListener(event, () => {
-        seasonTouch = false; settle();
-      }, {passive:true});
+    if (!anime || disposed || !root.isConnected) return;
+    const oldPage=root.querySelector('.anime-page');
+    const previousRail=oldPage?.querySelector('.seasons');
+    const focused=oldPage?.contains(document.activeElement)?document.activeElement:null;
+    const editing=focused?.matches('input,textarea,select');
+    if (editing || (previousRail&&(seasonTouch||seasonIdle))) {drawQueued=true;return;}
+    const markup=pageHtml();
+    if(markup===previousMarkup&&oldPage)return;
+    previousMarkup=markup;
+    let anchor=null, anchorDelta=0;
+    if(previousRail){
+      seasonOffset=previousRail.scrollLeft;
+      const left=previousRail.getBoundingClientRect().left;
+      anchor=[...previousRail.querySelectorAll('.season')].find(el=>el.getBoundingClientRect().right>left);
+      if(anchor)anchorDelta=anchor.getBoundingClientRect().left-left;
     }
+    const focusKey=focused&&['data-act','data-ep','data-goto','data-extras','data-web'].find(k=>focused.hasAttribute(k));
+    const focusValue=focusKey&&focused.getAttribute(focusKey);
+    const openDescription=oldPage?.querySelector('.anime-description')?.open;
+    const bulkValue=oldPage?.querySelector('.bulk-episodes input')?.value;
+    const scroll=root.scrollTop;
+    root.innerHTML=markup;
+    const page=root.querySelector('.anime-page');
+    if(openDescription!==undefined&&page.querySelector('.anime-description'))page.querySelector('.anime-description').open=openDescription;
+    if(bulkValue!==undefined&&page.querySelector('.bulk-episodes input'))page.querySelector('.bulk-episodes input').value=bulkValue;
+    bind(page);
+    const rail=page.querySelector('.seasons');
+    if(rail){
+      rail.scrollLeft=seasonOffset;
+      if(anchor){
+        const replacement=rail.querySelector(`[data-goto="${CSS.escape(anchor.dataset.goto)}"]`);
+        if(replacement)rail.scrollLeft+=replacement.getBoundingClientRect().left-rail.getBoundingClientRect().left-anchorDelta;
+      } else if(!railTouched) {
+        const current=rail.querySelector('.season.current');
+        if(current)rail.scrollLeft=Math.max(0,rail.scrollLeft+current.getBoundingClientRect().left-rail.getBoundingClientRect().left);
+      }
+      const settle=()=>{clearTimeout(seasonIdle);seasonIdle=setTimeout(flushSeasonDraw,200);};
+      rail.addEventListener('scroll',()=>{railTouched=true;settle();},{passive:true});
+      rail.addEventListener('touchstart',()=>{railTouched=true;seasonTouch=true;},{passive:true});
+      for(const event of ['touchend','touchcancel'])rail.addEventListener(event,()=>{seasonTouch=false;settle();},{passive:true});
+    }
+    root.scrollTop=scroll;
+    if(focusKey)page.querySelector(`[${focusKey}="${CSS.escape(focusValue)}"]`)?.focus({preventScroll:true});
+  }
+  function flushNote() {
+    clearTimeout(noteTimer);noteTimer=0;
+    if(noteDraft===null)return;
+    const value=noteDraft;noteDraft=null;
+    if(!store.getEntry(id))store.ensureEntry(anime);
+    store.setNote(id,value);
+    const status=root.querySelector('[data-note-status]');
+    if(status){status.textContent='Сохранено';setTimeout(()=>{if(status.textContent==='Сохранено')status.textContent='';},1500);}
   }
 
   // ---------- Разметка ----------
   function pageHtml() {
     const entry = store.getEntry(id);
     const title = titleOf(anime);
-    const poster = anime.poster?.mainUrl || '';
+    const poster = anime.poster?.mainUrl || anime.poster?.previewUrl || (typeof anime.poster === 'string' ? anime.poster : '');
     const year = anime.airedOn?.year;
     const aired = airedEpisodes(anime);
     const total = anime.episodes || 0;
@@ -171,7 +238,7 @@ export async function render(root, [id]) {
           <div class="hero-bg" style="background-image:url('${esc(poster)}')"></div>
           <div class="hero-fade"></div>
           <div class="hero-inner">
-            ${poster ? `<img class="hero-poster" src="${esc(poster)}" alt="">` : '<div class="hero-poster"></div>'}
+            ${posterTile('hero-poster',title,poster,anime.poster?.previewUrl,false)}
             <div class="hero-info">
               <a class="back" href="#/catalog" data-act="back">← Назад</a>
               <h1 class="anime-title">${esc(title)}</h1>
@@ -214,7 +281,7 @@ export async function render(root, [id]) {
           <section data-title-extras>${extra}</section>
           ${noteHtml()}
           ${relatedHtml()}
-          ${!full ? '<div class="spinner"></div>' : ''}
+          ${detailError ? `<p class="muted" role="status">Подробности пока недоступны. <button class="btn btn-sm" data-act="retry-title">Повторить</button></p>` : !full ? '<div class="spinner"></div>' : ''}
         </div>
       </div>`;
   }
@@ -294,33 +361,34 @@ export async function render(root, [id]) {
   // Все сезоны франшизы по порядку выхода; точка — твой статус
   function seasonsHtml() {
     const visibleSeasons = seasons.filter(a=>!isBlocked(a.id));
-    if (visibleSeasons.length < 2) return '';
+    if (visibleSeasons.length < 2 && !(seasons.partial && anime.franchise)) return '';
     // Основное — сериалы, фильмы и ONA; остальное (OVA, спешлы, рекапы) по кнопке
     const MAIN = ['tv', 'movie', 'ona'];
     const main = visibleSeasons.filter((a) => MAIN.includes(a.kind) || String(a.id) === String(id));
     const extras = visibleSeasons.length - main.length;
     const list = showExtras ? visibleSeasons : main;
-    if (list.length < 2 && !extras) return '';
+    if (list.length < 2 && !extras && !(seasons.partial && anime.franchise)) return '';
     return `<div class="season-head">
-      <h2>Сезоны и части <span class="muted">по порядку выхода</span></h2>
+      <h2>Сезоны и части <span class="muted">${seasons.partial ? 'неполный список' : 'по порядку выхода'}</span></h2>
+      ${seasons.partial ? `<button type="button" class="parts-refresh" aria-label="Обновить список частей" data-act="retry-parts"${seasonsBusy ? ' disabled' : ''}>${seasonsBusy ? 'Загрузка…' : 'Обновить'}</button>` : ''}
       ${extras ? `<div class="season-filter" role="group" aria-label="Что показывать">
-        <button type="button" class="season-filter-btn ${showExtras ? '' : 'on'}" data-extras="0">Только основное</button>
-        <button type="button" class="season-filter-btn ${showExtras ? 'on' : ''}" data-extras="1">Со спешлами (${extras})</button>
+        <button type="button" class="season-filter-btn ${showExtras ? '' : 'on'}" data-extras="0" aria-pressed="${!showExtras}">Только основное</button>
+        <button type="button" class="season-filter-btn ${showExtras ? 'on' : ''}" data-extras="1" aria-pressed="${showExtras}">Со спешлами (${extras})</button>
       </div>` : ''}
     </div>
-      <div class="seasons">
+      <div class="seasons" role="region" aria-label="Сезоны и части">
         ${list.map((a, i) => {
           const e = store.getEntry(a.id);
           const st = e?.status ? CONFIG.STATUSES.find((x) => x.id === e.status) : null;
           const current = String(a.id) === String(id);
           return `
-            <div class="season ${current ? 'current' : ''}" data-goto="${a.id}" title="${esc(titleOf(a))}">
-              ${a.poster?.mainUrl ? `<img src="${esc(a.poster.mainUrl)}" loading="lazy" alt="">` : '<div class="season-ph"></div>'}
+            <a href="#/anime/${encodeURIComponent(a.id)}" class="season ${current ? 'current' : ''}" data-goto="${esc(a.id)}"${current?' aria-current="page"':''} title="${esc(titleOf(a))}">
+              ${posterTile('season-ph',titleOf(a),a.poster?.mainUrl,a.poster?.previewUrl)}
               <div class="season-num">${i + 1}</div>
               ${st ? `<span class="card-badge" style="background:${st.color}" title="${esc(st.label)}"></span>` : ''}
               <div class="season-title">${esc(titleOf(a))}</div>
               <div class="season-meta">${esc([kindLabel(a.kind), a.airedOn?.year, a.episodes ? a.episodes + ' эп.' : ''].filter(Boolean).join(' · '))}</div>
-            </div>`;
+            </a>`;
         }).join('')}
       </div>`;
   }
@@ -386,20 +454,20 @@ export async function render(root, [id]) {
     const direct = new Set(['Prequel','Sequel','SideStory','ParentStory','SpinOff','AlternativeVersion','AlternativeSetting','Summary','FullStory']);
     const seen = new Set([String(anime.id)]);
     const rel = (anime.related || []).filter(r => {
-      if (!r.anime || ![...direct].some(k => k.toLowerCase() === String(r.relationKind).toLowerCase().replace(/_/g, '')) || seen.has(String(r.anime.id))) return false;
+      if (!r.anime || isBlocked(r.anime.id) || ![...direct].some(k => k.toLowerCase() === String(r.relationKind).toLowerCase().replace(/_/g, '')) || seen.has(String(r.anime.id))) return false;
       seen.add(String(r.anime.id));
       return true;
     }).slice(0, 12);
     if (!rel.length) return '';
     return `<h2>Связанное</h2><div class="related">
       ${rel.map((r) => `
-        <div class="rel" data-goto="${r.anime.id}">
-          ${r.anime.poster?.previewUrl ? `<img src="${esc(r.anime.poster.previewUrl)}" loading="lazy" alt="">` : '<img alt="">'}
+        <a class="rel" href="#/anime/${encodeURIComponent(r.anime.id)}" data-goto="${esc(r.anime.id)}">
+          ${posterTile('rel-poster',titleOf(r.anime),r.anime.poster?.previewUrl,r.anime.poster?.mainUrl)}
           <div>
             <div class="rel-type">${esc(r.relationText)} · ${esc(kindLabel(r.anime.kind))} ${r.anime.airedOn?.year || ''}</div>
             <div class="rel-name">${esc(titleOf(r.anime))}</div>
           </div>
-        </div>`).join('')}
+        </a>`).join('')}
     </div>`;
   }
 
@@ -526,7 +594,7 @@ export async function render(root, [id]) {
   function noteHtml() {
     const e = store.getEntry(id);
     return `<h2>Заметка <span class="muted">только для тебя</span></h2>
-      <textarea class="input note-area" data-note placeholder="Что запомнить об этом тайтле: где смотреть, с кем, на чём остановился…">${esc(e?.note || '')}</textarea>
+      <textarea class="input note-area" data-note placeholder="Что запомнить об этом тайтле: где смотреть, с кем, на чём остановился…">${esc(noteDraft ?? e?.note ?? '')}</textarea>
       <div class="row" style="margin-top:8px;align-items:center">
         <button class="btn btn-sm" data-act="collections">🗂 В подборку</button>
         <span class="faint" data-note-status></span>
@@ -648,10 +716,11 @@ export async function render(root, [id]) {
       let long = false;
       const start = () => {
         long = false;
-        timer = setTimeout(() => {
+        timer = setTimeout(async () => {
+          if(!page.isConnected || disposed)return;
           long = true;
           const n = Number(b.dataset.ep);
-          if (!window.confirm('Отметить серии 1–'+n+' просмотренными?')) return;
+          if (!await confirmDialog('Отметить серии с 1 по '+n+' просмотренными?', {title:'Отметить серии',ok:'Отметить'}) || !b.isConnected) return;
           bulkMark(n);
 
         }, 600);
@@ -677,19 +746,15 @@ export async function render(root, [id]) {
     // ДОБАВЛЕНО В 1.4: заметка сохраняется сама (через 500 мс после ввода)
     const note = page.querySelector('[data-note]');
     if (note) {
-      let noteTimer = null;
       note.addEventListener('input', () => {
-        store.ensureEntry(anime);
+        noteDraft=note.value;
         clearTimeout(noteTimer);
         const status = page.querySelector('[data-note-status]');
         if (status) status.textContent = 'Сохраняем…';
-        noteTimer = setTimeout(() => {
-          store.setNote(id, note.value);
-          if (status) status.textContent = 'Сохранено';
-          setTimeout(() => { if (status) status.textContent = ''; }, 1500);
-        }, 500);
+        noteTimer=setTimeout(flushNote,500);
       });
     }
+    page.addEventListener('focusout',()=>{queueMicrotask(()=>{if(drawQueued&&!disposed&&page.isConnected){drawQueued=false;draw();}});});
     bindLongPress(page);
 
     page.addEventListener('click', async (e) => {
@@ -715,12 +780,16 @@ export async function render(root, [id]) {
         }
         // Обычный клик: открыть серию в онлайн-плеере (отметку ставит плеер).
         // Небольшая задержка — чтобы успеть отличить от двойного клика (свой файл).
-        t._clickTimer = setTimeout(() => openEpisodeOnline(n), 320);
+        clearTimeout(episodeTimer);
+        if(fileByEp.has(n)&&e.detail===1)episodeTimer=setTimeout(()=>{if(!disposed&&root.isConnected)openEpisodeOnline(n);},320);
+        else openEpisodeOnline(n);
       }
       if (d.external) window.api.openExternal(d.external);
-      if (d.goto) location.hash = `#/anime/${d.goto}`;
+      if (d.goto) {if(isBlocked(d.goto)){e.preventDefault();return;} if(t.tagName!=='A')location.hash=`#/anime/${encodeURIComponent(d.goto)}`;}
 
       switch (d.act) {
+        case 'retry-title': retryCatalogConnection();loadDetails();break;
+        case 'retry-parts': refreshParts(true); break;
         case 'back':
           if (e.cancelable) e.preventDefault();
           if (history.length > 1) history.back();
@@ -765,7 +834,7 @@ export async function render(root, [id]) {
     page.addEventListener('dblclick', (e) => {
       const t = e.target.closest('[data-ep]');
       if (!t || !fileByEp.has(Number(t.dataset.ep))) return;
-      page.querySelectorAll('[data-ep]').forEach((b) => clearTimeout(b._clickTimer));
+      clearTimeout(episodeTimer);
       openPlayer(Number(t.dataset.ep));
     });
 
@@ -794,14 +863,21 @@ export async function render(root, [id]) {
     else location.hash = '#/catalog';
   };
   document.addEventListener('keydown', onEscape);
+  scanFolder().then(()=>draw());
+  if (!manual) loadDetails();
 
   return () => {
     disposed = true;
     clearTimeout(seasonIdle);
     unsubscribe();
+    const rail=root.querySelector('.seasons');
+    railMemory.delete(String(id));
+    if(rail){railMemory.set(String(id),{offset:rail.scrollLeft,extras:showExtras});if(railMemory.size>80)railMemory.delete(railMemory.keys().next().value);}
+    if(!isBlocked(id))flushNote();else clearTimeout(noteTimer);
+    window.removeEventListener('tsuzuki:blocklist-updated',onBlocklist);
     document.removeEventListener('keydown', onEscape);
     // отменяем отложенные переходы по клику на серию
-    root.querySelectorAll('[data-ep]').forEach((b) => clearTimeout(b._clickTimer));
+    clearTimeout(episodeTimer);
   };
 }
 
@@ -815,7 +891,7 @@ export function animeFromEntry(e) {
     kind: e.kind || 'tv',
     status: e.animeStatus || 'released',
     episodes: e.episodes || 0,
-    episodesAired: e.episodesAired || e.episodes || 0,
+    episodesAired: e.episodesAired ?? (e.animeStatus === 'released' ? e.episodes || 0 : 0),
     duration: e.duration || 0,
     nextEpisodeAt: e.nextEpisodeAt || null,
     airedOn: { year: e.year || null },

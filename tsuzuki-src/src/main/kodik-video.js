@@ -4,7 +4,6 @@
 //  чтобы играть в своём плеере и скачивать серии без рекламы.
 // ============================================================
 const { net, dialog, BrowserWindow } = require('electron');
-const fs = require('fs');
 const path = require('path');
 
 const KODIK_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -110,31 +109,7 @@ async function resolveKodikVideo(rawLink) {
   };
 }
 
-// Разбор HLS-плейлиста: поддерживаем master и media плейлисты
-async function loadMediaPlaylist(url) {
-  const text = await fetchText(url, { Referer: 'https://kodikplayer.com/' });
-  if (!text.includes('#EXTM3U')) throw new Error('Это не HLS-плейлист');
-  const base = new URL(url);
-  if (text.includes('#EXT-X-STREAM-INF')) {
-    const lines = text.split(/\r?\n/);
-    let best = '';
-    for (let i = 0; i < lines.length; i++) {
-      if (/^#EXT-X-STREAM-INF/i.test(lines[i])) {
-        const next = lines[i + 1] && lines[i + 1].trim();
-        if (next && !next.startsWith('#')) best = new URL(next, base).toString();
-      }
-    }
-    if (best && best !== url) return loadMediaPlaylist(best);
-  }
-  const segments = [];
-  for (const line of text.split(/\r?\n/)) {
-    const value = line.trim();
-    if (!value || value.startsWith('#')) continue;
-    segments.push(new URL(value, base).toString());
-  }
-  if (!segments.length) throw new Error('В плейлисте нет сегментов');
-  return segments;
-}
+const {fileKind,saveEpisode}=require('./episode-file');
 
 function safeFileName(value) {
   return String(value || 'серия').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'серия';
@@ -144,69 +119,19 @@ async function downloadHls(event, options = {}) {
   const url = String(options.url || '');
   if (!/^https:\/\//i.test(url)) throw new Error('Недопустимая ссылка на видео');
   const quality = options.quality ? ` (${options.quality})` : '';
-  const baseName = safeFileName(`${options.suggested || options.title || 'Серия'}${quality}`) + '.mp4';
-
-  let target = String(options.targetPath || '');
-  if (!target) {
-    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null;
-    const result = await dialog.showSaveDialog(win, {
-      title: 'Куда сохранить серию',
-      defaultPath: baseName,
-      filters: [{ name: 'Видео MP4', extensions: ['mp4'] }],
-    });
-    if (result.canceled || !result.filePath) return { canceled: true };
-    target = result.filePath;
-  }
-  if (!target.toLowerCase().endsWith('.mp4')) target += '.mp4';
-
-  let segments = await loadMediaPlaylist(url);
-  if (options.maxSegments) segments = segments.slice(0, Math.max(1, Number(options.maxSegments)));
-  const total = segments.length;
-  const sender = event && event.sender;
-  const report = (payload) => {
-    try { if (sender && !sender.isDestroyed()) sender.send('download:progress', payload); } catch { /* ignore */ }
-  };
-  report({ phase: 'start', total, file: target });
-
-  const muxjs = require('mux.js');
-  const transmuxer = new muxjs.mp4.Transmuxer();
-  const stream = fs.createWriteStream(target);
-  let initWritten = false;
-  let bytes = 0;
-  let pending = 0;
-  const writeChunk = (buffer) => new Promise((resolve) => { stream.write(buffer, resolve); });
-
-  transmuxer.on('data', (segment) => {
-    const parts = [];
-    if (segment.initSegment && !initWritten) {
-      parts.push(Buffer.from(segment.initSegment));
-      initWritten = true;
-    }
-    if (segment.data) parts.push(Buffer.from(segment.data));
-    if (!parts.length) return;
-    const chunk = parts.length === 1 ? parts[0] : Buffer.concat(parts);
-    bytes += chunk.length;
-    stream.write(chunk);
-    pending += 1;
-  });
-
-  try {
-    for (let index = 0; index < segments.length; index++) {
-      const segmentRes = await net.fetch(segments[index], { headers: { 'User-Agent': KODIK_UA, Referer: 'https://kodikplayer.com/' } });
-      if (!segmentRes.ok) throw new Error(`Сегмент ${index + 1} не скачался (${segmentRes.status})`);
-      const buffer = Buffer.from(await segmentRes.arrayBuffer());
-      transmuxer.push(new Uint8Array(buffer));
-      transmuxer.flush();
-      report({ phase: 'progress', done: index + 1, total, bytes });
-    }
-    await new Promise((resolve) => { stream.on('finish', resolve); stream.end(); });
-    report({ phase: 'done', file: target, total, bytes });
-    return { canceled: false, path: target, bytes, segments: total };
-  } catch (error) {
-    try { stream.destroy(); } catch { /* ignore */ }
-    try { fs.unlinkSync(target); } catch { /* ignore */ }
-    throw new Error('Не удалось скачать: ' + (error && error.message ? error.message : error));
-  }
+  const kind=fileKind(url);
+  const baseName=safeFileName((options.suggested||options.title||'Серия')+quality)+'.'+kind;
+  const win=BrowserWindow.getFocusedWindow()||BrowserWindow.getAllWindows()[0]||null;
+  const choice=await dialog.showSaveDialog(win,{title:'Куда сохранить серию',defaultPath:baseName,
+    filters:[{name:kind==='mp4'?'Видео MP4':'Видео MPEG-TS',extensions:[kind]}]});
+  if(choice.canceled||!choice.filePath)return {canceled:true};
+  const target=choice.filePath;
+  if(path.extname(target).toLowerCase()!=='.'+kind)throw Error('Расширение файла должно быть .'+kind);
+  const downloadId=typeof options.downloadId==='string'&&/^[a-zA-Z0-9._-]{1,100}$/.test(options.downloadId)?options.downloadId:'';
+  const report=p=>{try{if(event.sender&&!event.sender.isDestroyed())event.sender.send('download:progress',{...p,downloadId});}catch{}};
+  const result=await saveEpisode({url,target,height:parseInt(options.quality,10)||720,fetcher:(...a)=>net.fetch(...a),report});
+  report({phase:'done',file:result.path,total:result.segments,bytes:result.bytes});
+  return result;
 }
 
 function register(ipcMain) {

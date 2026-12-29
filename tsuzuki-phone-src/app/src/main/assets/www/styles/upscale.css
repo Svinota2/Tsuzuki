@@ -1,0 +1,23 @@
+.ts-upscale-anchor{position:relative}
+canvas.ts-upscale-layer{position:absolute;pointer-events:none;display:block;margin:0;padding:0;border:0}
+canvas.ts-upscale-layer[hidden]{display:none!important}
+/* Only replace the picture. The original element still paints its subtitles,
+   controls and focus ring above the reconstructed frame and receives all input. */
+video.ts-upscaled-video{object-position:-100000px -100000px!important;background:transparent!important}
+video.ts-upscaled-video:not(.vjs-tech){position:relative}
+.player-video>video.ts-upscaled-video,.online-player>video.ts-upscaled-video{position:absolute}
+.ts-upscale-option{display:inline-flex;align-items:center;gap:.45em;flex-wrap:wrap}
+.ts-upscale-option small{font-size:.77em;line-height:1.2}
+.ts-upscale-option small:empty{display:none}
+/* One small overlay and an accessible toolbar range, no extra video element. */
+.ts-upscale-compare{font-size:.8rem;font-weight:700;min-height:32px!important;padding:.3em .65em!important;border-radius:10px!important}
+.ts-upscale-compare[aria-pressed="true"]{background:var(--sp-accent,#bda7f5)!important;color:#261c37!important;border-color:transparent!important}
+.ts-upscale-compare:disabled{opacity:.42;cursor:default}
+.ts-upscale-split{width:min(110px,22vw);min-width:64px;accent-color:var(--sp-accent,#bda7f5);cursor:ew-resize}
+.ts-upscale-split:focus-visible,.ts-upscale-compare:focus-visible{outline:2px solid var(--sp-accent,#bda7f5);outline-offset:3px}
+.ts-upscale-split[hidden],.ts-upscale-divider[hidden],.ts-upscale-badge[hidden]{display:none!important}
+.ts-upscale-divider{--split:50%;position:absolute;z-index:5;pointer-events:none;overflow:hidden;color:#f8f6ff;font:650 clamp(10px,1.4vw,14px)/1.2 system-ui,sans-serif}
+.ts-upscale-line{position:absolute;top:0;bottom:0;left:var(--split);width:2px;transform:translateX(-1px);background:#f5eefc;box-shadow:0 0 5px #000b}
+.ts-upscale-badge{background:#211b2acc;border:1px solid #ffffff3b;border-radius:20px;padding:5px 9px;position:absolute;top:7px;letter-spacing:.015em;white-space:nowrap;box-shadow:0 1px 5px #0004}
+.ts-upscale-before{left:8px}.ts-upscale-after{right:8px;background:#423368de}
+.ts-upscale-handle{position:absolute;left:clamp(20px,var(--split),calc(100% - 20px));top:31%;transform:translate(-50%,-50%);width:35px;height:35px;border:1px solid #f5eefc;border-radius:50%;background:#272234d9;color:#fff;display:grid;place-items:center;pointer-events:auto;cursor:ew-resize;touch-action:none;user-select:none;box-shadow:0 2px 10px #0007;font-size:19px}

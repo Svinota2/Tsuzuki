@@ -42,6 +42,7 @@ const EMPTY = () => ({
     cloudDeletes: {},
     cloudSnapshot: null,
     cloudOwner: null,
+    cloudWatchRemoved: {}, // owner-scoped watch deletion markers
   },
   online: {},           // id → последняя озвучка/серия в онлайн-плеере
   // ИЗМЕНЕНО В 1.3: анонимная статистика, рекомендации, очередь синхронизации
@@ -63,6 +64,8 @@ const EMPTY = () => ({
 let state = EMPTY();
 const listeners = new Set();
 let saveTimer = null;
+let cloudBindingPending = false;
+let saveFailures = 0;
 
 // Приведение данных к актуальной версии: чинит старые/импортированные
 // бэкапы, где нет watched, positions и т.п. Без этого интерфейс падал.
@@ -77,6 +80,8 @@ function normalize(data) {
   // ИЗМЕНЕНО В 1.3: значения по умолчанию для новых настроек
   if (fixed.prefs.telemetry === undefined) fixed.prefs.telemetry = null;
   if (!fixed.online || typeof fixed.online !== 'object') fixed.online = {};
+  if (!fixed.prefs.cloudWatchRemoved || typeof fixed.prefs.cloudWatchRemoved!=='object' || Array.isArray(fixed.prefs.cloudWatchRemoved))
+    fixed.prefs.cloudWatchRemoved={};
   if (typeof fixed.telemetryLast !== 'string') fixed.telemetryLast = null;
   if (!fixed.recs || typeof fixed.recs !== 'object') fixed.recs = null;
   if (!Array.isArray(fixed.hiddenRecs)) fixed.hiddenRecs = [];
@@ -132,7 +137,18 @@ function flushPending() {
   if (!saveTimer) return;
   clearTimeout(saveTimer);
   saveTimer = null;
-  window.api.saveData(state);
+  // A rejected disk write is recoverable; retry the latest in-memory state,
+  // never the stale snapshot. A new edit independently resets the normal debounce.
+  let writing;
+  try{writing=window.api.saveData(state);}catch(error){writing=Promise.reject(error);}
+  Promise.resolve(writing).then(ok=>{
+    if(ok===false)throw Error('Не удалось сохранить данные.');
+    saveFailures=0;
+  }).catch(()=>{
+    saveFailures++;
+    console.warn('Tsuzuki: локальные данные не записаны на диск.');
+    if(saveFailures<=3 && !saveTimer)saveTimer=setTimeout(flushPending,3000*saveFailures);
+  });
 }
 window.addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushPending(); });
@@ -207,15 +223,60 @@ export function ensureEntry(anime,{preserveDelete=false}={}) {
   return state.library[id];
 }
 
+// Watch-state uses a separate cloud table, so deleting a library title does
+// not delete its old resume rows there. Persist a per-owner suppression marker.
+// Replicate a hidden/cleared row through the existing watch schema, not a new
+// server API or legacy Auth metadata. Older clients also understand hidden.
+function watchTime(v){const t=Date.parse(v||'');return Number.isFinite(t)?t:0;}
+function removalFor(id){
+  const owner=getCloudOwner(), mark=state.prefs.cloudWatchRemoved?.[String(id)];
+  return owner && mark?.owner===owner && watchTime(mark.at)>0?mark:null;
+}
+function removalRow(row){
+  if(!row || typeof row.title!=='string' || !row.title.trim() || !Number.isSafeInteger(Number(row.episode)) || Number(row.episode)<=0)return null;
+  return {title:row.title,episode:Number(row.episode),season:Number(row.season)||0,tr:row.tr||'',trTitle:row.trTitle||'',
+    poster:row.poster||'',kind:row.kind||'',animeStatus:row.animeStatus||''};
+}
+function markWatchRemoved(id){
+  const key=String(id), owner=getCloudOwner(), local=state.online[key], old=removalFor(key);
+  if(!owner || !Number.isSafeInteger(Number(id)) || Number(id)<=0 || (!local && old))return false;
+  if(!state.prefs.cloudWatchRemoved)state.prefs.cloudWatchRemoved={};
+  const removedAt=new Date(Math.max(Date.now(),watchTime(local?.at)+1,watchTime(local?.progressAt)+1,watchTime(old?.at)+1)).toISOString();
+  state.prefs.cloudWatchRemoved[key]={owner,at:removedAt,row:removalRow(local)||old?.row||null};
+  return true;
+}
+function blockRemovedWatchRow(kind,row){
+  const mark=removalFor(row?.id);
+  if(!mark || watchTime(kind==='progress'?(row.progressAt||row.at):row.at)>watchTime(mark.at))return 0;
+  // A different device may have had a position but this one only had library
+  // metadata. Recover enough of the old card to send a hidden deletion marker.
+  if(!mark.row && removalRow(row)){mark.row=removalRow(row);return 2;}
+  return 1;
+}
+function withRemovedWatchRows(kind,rows){
+  const result=new Map(rows.map(row=>[String(row.id),row]));
+  for(const [id] of Object.entries(state.prefs.cloudWatchRemoved||{})){
+    const mark=removalFor(id), local=result.get(id);
+    if(!removalRow(mark?.row) || (local && watchTime(kind==='progress'?local.progressAt:local.at)>watchTime(mark.at)))continue;
+    const base={id,title:mark.row.title,tr:mark.row.tr,trTitle:mark.row.trTitle,season:mark.row.season,episode:mark.row.episode,hidden:true};
+    result.set(id,kind==='progress'?{...base,episodeKey:'',sourceKey:'',sourceKind:'',positionMs:null,durationMs:null,progressAt:mark.at}:
+      {...base,poster:mark.row.poster,kind:mark.row.kind,animeStatus:mark.row.animeStatus,at:mark.at});
+  }
+  return [...result.values()];
+}
 // ---------- Онлайн-просмотр: где остановился ----------
 // id → { tr, trTitle, season, episode, title, poster, kind, animeStatus, at }
 export function setOnlineState(id, patch) {
   const key = String(id);
+  // If the user opened the title after removal, its new card must be newer
+  // than the durable suppression marker, even when both occurred in one ms.
+  const mark=removalFor(key);
+  const at=new Date(Math.max(Date.now(),watchTime(mark?.at)+1)).toISOString();
   state.online[key] = {
     ...(state.online[key] || {}),
     hidden: false, // снова открыл — снова показываем в «Продолжить просмотр»
     ...patch,
-    at: new Date().toISOString(),
+    at,
   };
   persist();
 }
@@ -225,7 +286,7 @@ export const getOnlineState = (id) => state.online[String(id)] || null;
 // ИЗМЕНЕНО В 1.9.7: «Продолжить просмотр» синхронизируется между устройствами.
 // Отдаём/принимаем только небольшие поля карточки, чтобы не раздувать metadata.
 export function getCloudContinue() {
-  return Object.entries(state.online || {})
+  return withRemovedWatchRows('continue',Object.entries(state.online || {})
     .map(([id, v]) => ({
       id: String(id),
       tr: v?.tr || '',
@@ -239,9 +300,9 @@ export function getCloudContinue() {
       at: v?.at || '',
       hidden: !!v?.hidden,
     }))
-    .filter((v) => v.title && v.episode)
-    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
-    .slice(0, 20);
+    .filter((v) => v.title && v.episode))
+    .sort((a,b)=>watchTime(b.at)-watchTime(a.at))
+    .slice(0,30);
 }
 
 export function applyCloudContinue(rows) {
@@ -250,6 +311,8 @@ export function applyCloudContinue(rows) {
   for (const row of rows) {
     const id = String(row?.id || '');
     if (!id || !row?.title || !row?.episode) continue;
+    const blocked=blockRemovedWatchRow('continue',row);
+    if(blocked){if(blocked===2)persist();continue;}
     const local = state.online[id];
     const remoteAt = new Date(row.at || 0).getTime();
     const localAt = new Date(local?.at || 0).getTime();
@@ -282,10 +345,13 @@ export function applyCloudContinue(rows) {
 // 2.0.3: отдельное хранилище тайм-кода. Старые клиенты не знают этот ключ
 // и не могут стереть позицию, потому что она живёт отдельно от карточки continue.
 const PROGRESS_MAX_ROWS = 30;
-function cloudMilliseconds(v){return v!=null && v!=='' && Number.isFinite(Number(v)) && Number(v)>=0?Math.round(Number(v)):null;}
+function cloudMilliseconds(v){
+  if(typeof v!=='number' && !(typeof v==='string' && /^\d+(?:\.\d+)?$/.test(v)))return null;
+  return Number(v)>=0 && Number.isSafeInteger(Math.round(Number(v)))?Math.round(Number(v)):null;
+}
 
 export function getCloudProgress() {
-  return Object.entries(state.online || {})
+  return withRemovedWatchRows('progress',Object.entries(state.online || {})
     .map(([id, v]) => {
       if (!v || !v.title || !v.episode) return null;
       const row = {
@@ -306,8 +372,8 @@ export function getCloudProgress() {
       if (row.positionMs == null && row.durationMs == null && !row.episodeKey) return null;
       return row;
     })
-    .filter(Boolean)
-    .sort((a, b) => String(b.progressAt || '').localeCompare(String(a.progressAt || '')))
+    .filter(Boolean))
+    .sort((a,b)=>watchTime(b.progressAt)-watchTime(a.progressAt))
     .slice(0, PROGRESS_MAX_ROWS);
 }
 
@@ -317,6 +383,8 @@ export function applyCloudProgress(rows) {
   for (const row of rows) {
     const id = String(row?.id || '');
     if (!id || !row?.title || !row?.episode) continue;
+    const blocked=blockRemovedWatchRow('progress',row);
+    if(blocked){if(blocked===2)persist();continue;}
     const local = state.online[id];
     const remoteAt = new Date(row.progressAt || row.at || 0).getTime();
     const sameEpisode=local && Number(local.season||0)===Number(row.season||0) && Number(local.episode)===Number(row.episode) && String(local.tr||'')===String(row.tr||'');
@@ -420,6 +488,7 @@ export function setFolder(anime, folder) {
 
 export function removeEntry(id) {
   const key = String(id);
+  markWatchRemoved(key);
   delete state.library[key];
   delete state.online[key];
   for (const collection of state.collections) {
@@ -567,6 +636,7 @@ export async function importBackup() {
   if (!data) return false;
   if (!data.library) throw new Error('Это не похоже на резервную копию Tsuzuki');
   state = normalize(data);
+  cloudBindingPending=false;
   persist();
   return true;
 }
@@ -644,9 +714,10 @@ export function applyCloudRows(rows) {
 // ИЗМЕНЕНО В 1.9.11: удаления из облака применяются на всех устройствах.
 export function applyCloudDeletions(ids) {
   if (!Array.isArray(ids) || !ids.length) return 0;
-  let changed = 0;
+  let changed = 0, marked=false;
   for (const raw of ids) {
     const key = String(raw);
+    marked=markWatchRemoved(key)||marked;
     let removed=false;
     if(state.library[key]){delete state.library[key];removed=true;}
     if(state.online[key]){delete state.online[key];removed=true;}
@@ -657,7 +728,7 @@ export function applyCloudDeletions(ids) {
     }
     if(removed)changed++;
   }
-  if (changed) persist();
+  if (changed || marked) persist();
   return changed;
 }
 
@@ -666,7 +737,7 @@ export function applyCloudDeletions(ids) {
 export const getCloudSnapshot = () => state.prefs.cloudSnapshot || null;
 export const getCloudOwner=()=>state.prefs.cloudOwner||state.prefs.cloudSnapshot?.account||null;
 export function needsCloudBinding(){
-  return !getCloudOwner() && (Object.keys(state.library||{}).length>0 || Object.keys(state.online||{}).length>0 || (state.history||[]).length>0 || Object.keys(state.prefs.cloudDeletes||{}).length>0);
+  return cloudBindingPending || !getCloudOwner() && (Object.keys(state.library||{}).length>0 || Object.keys(state.online||{}).length>0 || (state.history||[]).length>0 || Object.keys(state.prefs.cloudDeletes||{}).length>0);
 }
 export function bindCloudOwner(owner){
   if(!owner || (getCloudOwner()&&getCloudOwner()!==owner))return false;
@@ -681,6 +752,23 @@ export function bindCloudOwner(owner){
   }
   if(changed)persist();
   return true;
+}
+export async function persistCloudBinding(owner){
+  if(!owner || (getCloudOwner() && getCloudOwner()!==owner))return false;
+  cloudBindingPending=true; // stop background sync while the disk commit is pending
+  if(!bindCloudOwner(owner))return false;
+  clearTimeout(saveTimer);saveTimer=null;
+  const bindingState=state;
+  try{
+    if(await window.api.saveData(bindingState)===false || state!==bindingState || getCloudOwner()!==owner)throw Error('write failed');
+    cloudBindingPending=false;
+    saveFailures=0;
+    return true;
+  }catch{
+    // Keep the selected owner in memory and require a successful retry
+    // before ANY upload. Never leave a partial upload ownerless.
+    throw Error('Не удалось сохранить привязку локальной библиотеки. Данные не отправлены; повтори попытку.');
+  }
 }
 export function setCloudSnapshot(value) {
   const next=value||null;
@@ -755,6 +843,7 @@ export function clearHistory() {
 
 export function clearAll() {
   state = EMPTY();
+  cloudBindingPending=false;
   persist();
 }
 

@@ -298,11 +298,14 @@
       if (url.protocol !== 'https:' || !/(^|\.)kodik(player\.com|\.info|\.biz)$/.test(url.hostname)) return Promise.resolve(null);
       return call('kodikVideo', url.href);
     },
+    downloadHls: B && typeof B.downloadEpisodeAtQuality==='function' ? function(options) {
+      return call('downloadEpisodeAtQuality',String(options.url||''),String(options.suggested||options.title||'Серия').slice(0,160),parseInt(options.quality,10)||720);
+    } : undefined,
     episodeActions: !!(B && typeof B.openTrackedEpisode === 'function'),
     openDirectVideo: function (url, opts) {
       if (opts && opts.trackProgress && B && typeof B.openTrackedEpisode === 'function') {
         return call('openTrackedEpisode', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0,
-          opts.canNext === true, JSON.stringify((opts.cues || []).slice(0, 12)));
+          opts.canNext === true, JSON.stringify((opts.cues||[]).slice(0,65)));
       }
       if (opts && opts.trackProgress && typeof B.openTrackedVideo === 'function') {
         return call('openTrackedVideo', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0);
@@ -328,7 +331,7 @@
 
     // Данные (твой список)
     loadData: async function () { return JSON.parse(B.loadData()); },
-    saveData: async function (data) { B.saveData(JSON.stringify(data)); return true; },
+    saveData: async function (data) { return await call('saveData', JSON.stringify(data)); },
     dataPath: async function () { return B.dataPath(); },
     exportData: function (data) {
       var name = 'tsuzuki-backup-' + new Date().toISOString().slice(0, 10) + '.json';
