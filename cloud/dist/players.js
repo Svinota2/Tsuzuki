@@ -1,3 +1,4 @@
+import { bindIntroAssist } from './intro-assist.js';
 // ============================================================
 //  Все плееры сайта Tsuzuki (1.9.1)
 //  Источники: AniLibria (без рекламы), Kodik (iframe), свои файлы,
@@ -32,7 +33,7 @@ let fallbackVisible = false;
 let qualitySwitching = false;
 let playerToolsTimer = null;
 let detachGestures;
-let savePosition;
+let savePosition,introAssist,detachPicture;
 // Never persist filenames, playback URLs or query strings as storage keys.
 function resumeKey(identity) {
   let h=2166136261;
@@ -94,8 +95,10 @@ function setStatus(text) {
 }
 
 function destroyPlayer() {
+  introAssist?.stop();introAssist=null;
   savePosition?.();
   savePosition=null;
+  detachPicture?.(); detachPicture=null;
   detachGestures?.();
   detachGestures=null;
   ++playbackKey;
@@ -221,6 +224,7 @@ function playUrl(url, type, identity) {
       customType: { m3u8: (video, src, art) => attachHls(video, src, art) },
     });
     trackMedia(player,identity || 'ani:'+currentRelease?.id+':'+(currentEpisode?.id || currentEpisode?.ordinal || url),key);
+    introAssist=bindIntroAssist(holder.parentElement,$('player-tools'),{media:()=>player?.video,ready:()=>key===playbackKey && !!player && activeSource!=='kodik',key:()=>String(key),known:()=>activeSource==='anilibria'&&!!opening,live:()=>!!hls?.latestLevelDetails?.live});
     player.on('video:timeupdate', updateSkipButton);
     player.on('video:seeked', updateSkipButton);
     player.on('video:loadedmetadata', () => {
@@ -235,6 +239,10 @@ function playUrl(url, type, identity) {
     });
     $('player-tools').hidden = false;
     bindPlayerGestures(player);
+    const pictureControls=document.createElement('div');pictureControls.className='site-picture-tools';
+    $('player-stage').after(pictureControls);
+    const stopPicture=window.TsuzukiUpscale?.attach({video:player.video,tools:pictureControls,mobile:matchMedia('(pointer:coarse)').matches});
+    detachPicture=()=>{stopPicture?.();pictureControls.remove();};
     showPlayerTools();
   } catch (error) {
     setStatus('Не удалось открыть плеер: ' + (error?.message || error));
@@ -292,7 +300,7 @@ function setSource(name) {
 function updateSkipButton() {
   const button = $('player-skip');
   if (!button) return;
-  if (!opening || !player) { button.hidden = true; return; }
+  if (activeSource!=='anilibria' || !opening || !player) { button.hidden = true; return; }
   const time = Number(player.currentTime) || 0;
   button.hidden = !(opening.start >= 0 && time >= opening.start && time < opening.stop);
 }
@@ -760,7 +768,7 @@ function openKodik(value, voice = '') {
   openExternal.textContent = 'Открыть в новой вкладке ↗';
   toolbar.append(openExternal);
   host.append(toolbar, frame);
-  setStatus('Серией и перемоткой управляет Kodik. Двойной тап Tsuzuki доступен для своего видео и AniLibria.');
+  setStatus('Серией и перемоткой управляет Kodik. Во внешнем плеере Anime Boost недоступен.');
   showStage('kodik');
 }
 
@@ -850,7 +858,7 @@ export function initPlayer() {
         seekPlayerBy(Number(seek.dataset.seek));
         return;
       }
-      if (event.target.closest('[data-skip]') && opening && player &&
+      if (event.target.closest('[data-skip]') && activeSource==='anilibria' && opening && player &&
           player.currentTime >= opening.start && player.currentTime < opening.stop) {
         $('player-skip').hidden = true;
         player.currentTime = opening.stop;

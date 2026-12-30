@@ -25,7 +25,7 @@ ${StrCase}
 
 !define APPNAME "Tsuzuki"
 !define APPOLD "AniDesk"
-!define APPVERSION "2.3.0"
+!define APPVERSION "2.3.1"
 !ifndef APPDIR
 !define APPDIR "${__FILEDIR__}\..\dist\win-unpacked"
 !endif
@@ -54,7 +54,7 @@ InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel user
 BrandingText "Tsuzuki — каталог, трекер и онлайн-просмотр аниме"
 
-VIProductVersion "2.3.0.0"
+VIProductVersion "2.3.1.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup"
 VIAddVersionKey "FileVersion" "${APPVERSION}.0"

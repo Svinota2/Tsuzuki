@@ -38,6 +38,19 @@ public class MainActivity extends Activity {
     static final String EXTRA_OPEN_ANIME = "openAnime";
 
     private WebView web;
+    private View theatreView;
+    private WebChromeClient.CustomViewCallback theatreCallback;
+    private void leaveTheatre() {
+        View custom = theatreView;
+        if (custom == null) return;
+        theatreView = null;
+        if (custom.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) custom.getParent()).removeView(custom);
+        web.setVisibility(View.VISIBLE);
+        WebChromeClient.CustomViewCallback callback=theatreCallback;
+        theatreCallback=null;
+        if(callback!=null) callback.onCustomViewHidden();
+        web.requestFocus();
+    }
     private NativeBridge bridge;
 
     @Override
@@ -123,6 +136,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                PictureChoiceSync.returnToWeb(MainActivity.this,view,START_URL);
                 view.clearFocus();
                 view.postDelayed(new Runnable() {
                     @Override
@@ -134,6 +148,16 @@ public class MainActivity extends Activity {
         });
         // Нужен, чтобы работали confirm()/alert() (например, «Убрать тайтл из списка?»)
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (theatreView != null || view == null || isFinishing()) { callback.onCustomViewHidden(); return; }
+                theatreView=view; theatreCallback=callback;
+                android.view.ViewGroup decor=(android.view.ViewGroup) getWindow().getDecorView();
+                decor.addView(view,new android.view.ViewGroup.LayoutParams(-1,-1));
+                web.setVisibility(View.INVISIBLE);
+                view.setBackgroundColor(android.graphics.Color.BLACK);
+                view.requestFocus();
+            }
+            @Override public void onHideCustomView() { leaveTheatre(); }
             // ДОБАВЛЕНО В 1.8.3: popunder-реклама не должна открывать новые окна
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
@@ -170,7 +194,10 @@ public class MainActivity extends Activity {
         handleBack();
     }
 
+    @Override protected void onDestroy(){leaveTheatre();super.onDestroy();}
+
     private void handleBack() {
+        if(theatreView != null){leaveTheatre();return;}
         if (isFinishing() || isDestroyed()) return;
         // WebView can keep a text connection after the keyboard has disappeared.
         WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(web);
@@ -178,7 +205,7 @@ public class MainActivity extends Activity {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null && imm.hideSoftInputFromWindow(web.getWindowToken(), 0)) return;
         }
-        web.evaluateJavascript("Boolean(window.closeTsStudio && window.closeTsStudio())", closed -> {
+        web.evaluateJavascript("Boolean((window.closeTsStudio && window.closeTsStudio()) || (window.closeTsPlayerStage && window.closeTsPlayerStage()))", closed -> {
             if ("true".equals(closed) || isFinishing() || isDestroyed()) return;
             if (web.canGoBack()) web.goBack();
             else finish();
@@ -198,6 +225,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PictureChoiceSync.returnToWeb(this,web,START_URL);
         UpdateReturnReceiver.onOpened(this);
     }
 

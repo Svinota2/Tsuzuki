@@ -363,30 +363,74 @@ export async function render(root) {
       return;
     }
 
-    const list=element('div',null,'account-cloud-list');
+    const phoneList=window.__deviceType==='phone';
+    const list=element('div',null,'account-cloud-list'+(phoneList?' compact-shelf':''));
+    if(phoneList){
+      const heading=element('h3','Мои тайтлы','compact-shelf-heading');
+      heading.append(element('span',String(rows.length),'compact-shelf-total'));
+      list.append(heading);
+    }
     for(const a of rows){
       const card=element('article',null,'account-cloud-card');
-      const poster=element(a.poster?'img':'div',null,'account-cloud-poster');
-      if(a.poster){ poster.src=a.poster; poster.alt=''; poster.loading='lazy'; }
-      const content=element('div',null,'account-cloud-content');
-      content.append(element('h3',a.title));
-
+      const poster=element(a.poster?'img':'span',null,'account-cloud-poster');
+      if(a.poster){poster.src=a.poster;poster.alt='';poster.loading='lazy';}
+      const content=element(phoneList?'span':'div',null,'account-cloud-content');
+      const title=element(phoneList?'strong':'h3',a.title,'account-cloud-title');
+      content.append(title);
       const meta=element('div',null,'account-cloud-meta');
+      let refreshSummary=()=>{};
+      const inlineError=phoneList?element('span',null,'compact-shelf-error'):null;
+      if(inlineError)inlineError.setAttribute('role','status');
+
       const select=element('select',null,'input');
       select.setAttribute('aria-label','Статус '+a.title);
       for(const s of CONFIG.STATUSES) select.add(new Option(s.label,s.id,false,s.id===a.status));
       select.onchange=async()=>{
         select.disabled=true;
-        try{await ownedRequest('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
-        catch(e){select.value=a.status;feedback.textContent=e.message;}finally{select.disabled=false;}
+        if(inlineError)inlineError.textContent='';
+        try{await ownedRequest('library','PATCH',{id:a.id,status:select.value});a.status=select.value;refreshSummary();}
+        catch(e){select.value=a.status;(inlineError||feedback).textContent=e.message;}finally{select.disabled=false;}
       };
       const counter=element('span','Серий: '+a.watched,'account-count');
       const actions=element('div',null,'account-cloud-actions');
-      const adjust=async delta=>{await ownedRequest('library','PATCH',{id:a.id,delta});a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;};
-      actions.append(button('−',()=>adjust(-1),'btn btn-sm'),counter,button('+',()=>adjust(1),'btn btn-sm'));
+      const adjust=async delta=>{
+        if(inlineError)inlineError.textContent='';
+        try{await ownedRequest('library','PATCH',{id:a.id,delta});}
+        catch(e){if(!inlineError)throw e;inlineError.textContent=e.message;return;}
+        a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;refreshSummary();
+      };
+      const less=button('−',()=>adjust(-1),'btn btn-sm'),more=button('+',()=>adjust(1),'btn btn-sm');
+      less.setAttribute('aria-label','Уменьшить число серий: '+a.title);
+      more.setAttribute('aria-label','Увеличить число серий: '+a.title);
+      actions.append(less,counter,more);
       meta.append(select,actions);
-      content.append(meta);
-      card.append(poster,content);
+      if(phoneList){
+        const toggle=element('button',null,'compact-shelf-toggle');toggle.type='button';
+        const sub=element('span',null,'compact-shelf-sub');
+        const status=element('span',null,'compact-shelf-status');
+        const episodes=element('span',null,'compact-shelf-episodes');
+        const mark=element('span',null,'compact-shelf-chevron');mark.setAttribute('aria-hidden','true');
+        sub.append(status,episodes);content.append(sub);toggle.append(poster,content,mark);
+        const editor=element('div',null,'compact-shelf-editor');
+        editor.id='cloud-edit-'+a.id;editor.hidden=true;editor.append(meta,inlineError);
+        toggle.setAttribute('aria-controls',editor.id);toggle.setAttribute('aria-expanded','false');
+        toggle.onclick=()=>{
+          editor.hidden=!editor.hidden;
+          toggle.setAttribute('aria-expanded',String(!editor.hidden));
+        };
+        editor.addEventListener('keydown',e=>{
+          if(e.key==='Escape' && !select.matches(':focus')){e.stopPropagation();editor.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}
+        });
+        refreshSummary=()=>{
+          const item=CONFIG.STATUSES.find(s=>s.id===a.status);
+          status.textContent=item?.label||a.status;
+          status.style.setProperty('--shelf-status',item?.color||'var(--accent)');
+          episodes.textContent=a.watched+' сер.';
+        };
+        refreshSummary();card.append(toggle,editor);
+      }else{
+        content.append(meta);card.append(poster,content);
+      }
       list.append(card);
     }
     box.append(list);

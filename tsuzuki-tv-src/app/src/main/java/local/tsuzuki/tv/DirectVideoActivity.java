@@ -69,6 +69,8 @@ public class DirectVideoActivity extends Activity {
     private int qualityIndex = 0;
 
     private JSONArray cueRows;
+    private NativeOpeningAssist runtimeIntro;
+    private long introUndo=-1,introUndoUntil;
     private long observedDuration=-1, opA=-1, opB=-1;
     private String title = "";
     private boolean dragging = false;
@@ -163,7 +165,8 @@ public class DirectVideoActivity extends Activity {
         upscaleCapable = android.os.Build.VERSION.SDK_INT >= 26 && am != null
                 && !am.isLowRamDevice() && am.getDeviceConfigurationInfo() != null
                 && am.getDeviceConfigurationInfo().reqGlEsVersion >= 0x30000;
-        upscaleMode = UpscaleBudget.sanitize(getSharedPreferences("video-display", MODE_PRIVATE).getInt("upscale-mode",0));
+        upscaleMode = UpscaleBudget.sanitize(state!=null && state.containsKey("pictureMode") ? state.getInt("pictureMode") :
+                launchPicture>=0 ? launchPicture : getSharedPreferences("video-display", MODE_PRIVATE).getInt("upscale-mode",0));
         player = createVideoPlayer();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
@@ -177,6 +180,7 @@ public class DirectVideoActivity extends Activity {
         root.addView(playerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        runtimeIntro=new NativeOpeningAssist(cueRows);
         buildOverlay(root);
         bindGestures();
         playerView.setPlayer(player);
@@ -244,7 +248,8 @@ public class DirectVideoActivity extends Activity {
         String suffix = UpscaleBudget.label(upscaleMode);
         boolean active = upscaleFrameShown && upscaleWidth > 0 && compareState.rendered && !compareState.bypass && upscaleMode == appliedMode && upscaleMode != 0;
         if (upscaleMode != 0) suffix += active && (!compareEnabled || compareState.split<100)
-                ? " · " + upscaleHeight + "p" : " · оригинал";
+                ? (player!=null && player.getVideoFormat()!=null && upscaleHeight<=player.getVideoFormat().height
+                    ? " · улучшение без увеличения" : " · до " + upscaleHeight + "p") : " · оригинал";
         if (!("Апскейл · " + suffix).contentEquals(upscaleButton.getText()))
             upscaleButton.setText("Апскейл · " + suffix);
         upscaleButton.setContentDescription("Апскейл: " + suffix + (upscaleWidth > 0
@@ -320,7 +325,7 @@ public class DirectVideoActivity extends Activity {
         upscaleTier=0;
         renderSample=-1;
         resetComparison(upscaleMode==0);
-        getSharedPreferences("video-display", MODE_PRIVATE).edit().putInt("upscale-mode",chosen).apply();
+        PictureChoiceSync.changed(this,upscaleMode);
         nextBudgetCheck = 0;
         refreshUpscale();
         updateUpscaleLabel();
@@ -649,8 +654,23 @@ public class DirectVideoActivity extends Activity {
         }
         return opA>=0 && time>=opA && time<opB?opB:-1;
     }
-    private void updateSkipButton(long positionSeconds,long durationSeconds){
-        if(skipOpening!=null)skipOpening.setVisibility(openingTarget()>=0?View.VISIBLE:View.GONE);
+    private long sourceIntro(long p,long d) {
+        // This interval came with this very AniLiberty episode, not another dub.
+        long a=getIntent().getIntExtra("openingStart",0)*1000L,b=getIntent().getIntExtra("openingStop",0)*1000L;
+        return canSeekVod() && a>=0 && b>a && b<=d && p>=a && p<b ? b : -1;
+    }
+    private long exactIntro(long p,long d) {
+        long trusted=sourceIntro(p,d);return trusted>=0?trusted:openingTarget();
+    }
+    private void updateSkipButton(long positionSeconds,long durationSeconds) {
+        if(skipOpening==null||player==null)return;
+        boolean usable=canSeekVod();long p=player.getCurrentPosition(),d=player.getDuration();
+        if(usable && runtimeIntro!=null)runtimeIntro.request(d,rows->{if(isFinishing()||isDestroyed()||player==null||Math.abs(player.getDuration()-d)>1000)return;cueRows=rows;observedDuration=-1;updateProgress();});
+        long exact=usable?exactIntro(p,d):-1, near=usable?NativeOpeningAssist.near(cueRows,d,p):-1;
+        boolean undo=introUndo>=0 && android.os.SystemClock.elapsedRealtime()<introUndoUntil;
+        String text=undo?"↶ Вернуться":exact>=0?"Пропустить опенинг":near>=0?"До ≈ "+format(near/1000):"Опенинг…";
+        if(!text.contentEquals(skipOpening.getText()))skipOpening.setText(text);
+        skipOpening.setVisibility(usable && (exact>=0 || overlay.getVisibility()==View.VISIBLE) ? View.VISIBLE : View.GONE);
     }
 
     // ---------- Скачивание (1.9.0) ----------
@@ -703,9 +723,25 @@ public class DirectVideoActivity extends Activity {
         showOverlayTemporarily();
     }
 
+    private void introSeek(long target) {
+        if(!canSeekVod() || target<=player.getCurrentPosition() || target>player.getDuration())return;
+        introUndo=player.getCurrentPosition();introUndoUntil=android.os.SystemClock.elapsedRealtime()+10000;
+        player.seekTo(target);showOverlayTemporarily();updateProgress();
+    }
     private void skipOpening() {
-        long target=openingTarget();if(target<0)return;
-        player.seekTo(target);showOverlayTemporarily();
+        if(!canSeekVod())return;
+        long d=player.getDuration(),p=player.getCurrentPosition();
+        if(introUndo>=0 && android.os.SystemClock.elapsedRealtime()<introUndoUntil){player.seekTo(Math.min(d,introUndo));introUndo=-1;updateProgress();return;}
+        long exact=exactIntro(p,d);
+        if(exact>=0){introSeek(exact);return;}
+        final long near=NativeOpeningAssist.near(cueRows,d,p);
+        String[] names=near>=0 ? new String[]{"До ≈ "+format(near/1000),"+30 с","+60 с","+90 с"} : new String[]{"+30 с","+60 с","+90 с"};
+        String title=near>=0 ? "Опенинг · близкая версия" : "Нет метки · перемотать вперёд";
+        new android.app.AlertDialog.Builder(this,android.R.style.Theme_Material_Dialog_Alert).setTitle(title).setNegativeButton("Закрыть",null).setItems(names,(dialog,i)->{
+            if(!canSeekVod() || player.getDuration()!=d)return;
+            if(near>=0 && i==0){if(NativeOpeningAssist.near(cueRows,d,player.getCurrentPosition())==near)introSeek(near);return;}
+            int n=i-(near>=0?1:0);if(n>=0 && n<3)introSeek(Math.min(d,player.getCurrentPosition()+30000L*(n+1)));
+        }).show();
     }
 
     private void cycleSpeed() {
@@ -740,10 +776,17 @@ public class DirectVideoActivity extends Activity {
         showOverlayTemporarily();
     }
 
+    private int launchPicture = -1;
     private void readQualities(String json) {
         if (json == null || json.trim().isEmpty()) return;
         try {
-            JSONArray rows = new JSONArray(json);
+            JSONArray rows;
+            if(json.trim().startsWith("{")) {
+                JSONObject sourceOptions=new JSONObject(json);
+                int choice=sourceOptions.optInt("pictureMode",-1);
+                if(choice>=0 && choice<=3)launchPicture=choice;
+                rows=sourceOptions.optJSONArray("qualities");if(rows==null)return;
+            }else rows=new JSONArray(json);
             for (int i = 0; i < Math.min(rows.length(),32); i++) {
                 JSONObject row = rows.optJSONObject(i);if(row==null)continue;
                 String label = row.optString("label", "HD");
@@ -864,6 +907,7 @@ public class DirectVideoActivity extends Activity {
 
     @Override
     protected void onSaveInstanceState(Bundle state) {
+        state.putInt("pictureMode",upscaleMode);
         if (player != null) {
             state.putLong("position", player.getCurrentPosition());
             state.putInt("quality",qualityIndex);
@@ -884,6 +928,7 @@ public class DirectVideoActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (player != null) player.release();
+        if(runtimeIntro!=null)runtimeIntro.stop();
         super.onDestroy();
     }
 }

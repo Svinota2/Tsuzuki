@@ -13,15 +13,18 @@ final class UpscaleBudget {
         if (!safe || mode<1 || mode>3 || tier<0 || tier>2 || srcW < 1 || srcH < 1
                 || panelW < 1 || panelH < 1 || srcW > 8192 || srcH > 8192) return 0;
         // Anime is detail-preserving denoise even at 1×. It has a lower initial budget
-        // than the ordinary sharper mode to accommodate the extra source-pixel filtering.
-        double pixels = mode == 2 ? 2560.0*1440 : 1920.0*1080;
-        int longSide = mode == 2 ? 2560 : 1920;
+        // limited intermediate buffer, then drops complexity on decoder pressure.
+        double pixels = mode >= 2 ? 2560.0*1440 : 1920.0*1080;
+        int longSide = mode >= 2 ? 2560 : 1920;
         double scale = Math.min(Math.min((double) panelW / srcW, (double) panelH / srcH),
-                Math.min(mode == 2 ? 2.0 : 1.5, (double) longSide/Math.max(srcW,srcH)));
+                Math.min(mode == 3 ? 3.0 : mode == 2 ? 2.0 : 1.5, (double) longSide/Math.max(srcW,srcH)));
         scale = Math.min(scale, Math.sqrt(pixels / ((double)srcW*srcH)));
         scale *= tier==0?1.0:tier==1?.8:.65;
-        if (mode == 3 && scale >= 0.999 && panelW >= srcW && panelH >= srcH)
-            return Math.max(srcW,(int)Math.floor(srcW * scale));
+        if (mode == 3) {
+            // No fake HD: for a small preview do the cleanup at native resolution.
+            if ((double)srcW*srcH>pixels || Math.max(srcW,srcH)>longSide) return 0;
+            return Math.max(srcW,(int)Math.floor(srcW*scale));
+        }
         return scale < 1.10 ? 0 : (int)Math.floor(srcW * scale);
     }
     static boolean overloaded(int rendered, int dropped) {

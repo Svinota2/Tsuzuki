@@ -136,10 +136,19 @@ video.addEventListener('click', () => {
   if (video.paused) video.play().catch(() => {});
   else video.pause();
 });
-video.addEventListener('dblclick', () => {
-  // двойной клик — на весь экран (внутри мини-окна)
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-  else document.exitFullscreen?.().catch(() => {});
+async function toggleFull() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch { $('full').title = 'Полный экран недоступен в этом окне'; }
+}
+video.addEventListener('dblclick', toggleFull);
+$('full').onclick = toggleFull;
+document.addEventListener('fullscreenchange', () => {
+  const full = !!document.fullscreenElement;
+  $('full').title = full ? 'Свернуть (F)' : 'На весь экран (F)';
+  $('full').setAttribute('aria-label', $('full').title);
+  $('full').setAttribute('aria-pressed',String(full));
 });
 
 // ---------- Клавиатура ----------
@@ -150,7 +159,8 @@ document.addEventListener('keydown', (e) => {
     case 'KeyN': if (index < list.length - 1) load(index + 1, 0); break;
     case 'KeyP': if (index > 0) load(index - 1, 0); break;
     case 'KeyM': video.muted = !video.muted; drawButtons(); break;
-    case 'Escape': window.mini.close(); break;
+    case 'KeyF': e.preventDefault(); if(!e.repeat)toggleFull();break;
+    case 'Escape': if(document.fullscreenElement){e.preventDefault();toggleFull();}else window.mini.close();break;
   }
 });
 

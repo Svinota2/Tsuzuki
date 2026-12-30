@@ -26,13 +26,17 @@ public final class UpscaleBudgetChecks {
         expect(UpscaleBudget.target(3,3840,2160,3840,2160,true),0);
         expect(UpscaleBudget.target(3,1280,720,1920,1080,false),0);
         expect(UpscaleBudget.target(3,1280,720,1920,1080,true,1),1536);
-        expect(UpscaleBudget.target(3,1280,720,1920,1080,true,2),0);
-        expect(UpscaleBudget.target(3,640,360,1920,1080,true,1),768);
+        expect(UpscaleBudget.target(3,1280,720,1920,1080,true,2),1280);
+        expect(UpscaleBudget.target(3,640,360,1920,1080,true,1),1536);
         expect(UpscaleBudget.target(2,1280,720,3840,2160,true,1),2048);
         expect(UpscaleBudget.target(2,1280,720,3840,2160,true,2),1664);
+        expect(UpscaleBudget.target(3,1280,720,854,480,true),1280);
+        expect(UpscaleBudget.target(3,1280,720,854,480,true,2),1280);
+        expect(UpscaleBudget.target(3,1280,720,2560,1440,true),2560);
+        expect(UpscaleBudget.target(3,640,360,1920,1080,true),1920);
         expect(UpscaleBudget.sanitize(3),3);
         expect(UpscaleBudget.sanitize(-1),0);
         expect(UpscaleBudget.sanitize(30),0);
-        System.out.println("PASS: 28 native modes, aspect, anime at 1x, adaptive tiers, viewport and dropped-frame policy cases");
+        System.out.println("PASS: 32 native modes, aspect, anime at 1x, adaptive tiers, viewport and dropped-frame policy cases");
     }
 }

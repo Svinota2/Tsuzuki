@@ -1,4 +1,4 @@
-import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
+import { bindIntroAssist, bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
 // ============================================================
 //  ПЛЕЕР для своих файлов.
 //  Запоминает место, отмечает серию на CONFIG.AUTO_MARK_PERCENT %,
@@ -76,12 +76,14 @@ export async function render(root, [id, indexStr = '0']) {
   const page = root.querySelector('.player-page');
   const video = page.querySelector('#video');
   const playerVideoHost = page.querySelector('.player-video');
+  const theatreStage = window.TsuzukiStage?.bind(page,playerVideoHost);
   const stopUpscale=window.TsuzukiUpscale?.attach({video,tools:page.querySelector('.player-bar')});
   const tapSeek = page.querySelector('#local-tap-seek');
   const unbindArrows = bindArrows(playerVideoHost, () => video, {bodyFallback:true});
   let opening = null, pendingStart = null;
   const introButton = page.querySelector('#skip-local-intro');
   const opStatus = page.querySelector('#op-status');
+  const localAssist=bindIntroAssist(page,page.querySelector('.player-bar'),{media:()=>video,ready:()=>!!video.currentSrc||!!video.src,key:()=>String(index),known:()=>!!opening});
   const markKey = () => 'tsuzuki:local-opening:v1:' + JSON.stringify([String(id),files[index].path || files[index].url, video.duration]);
   function drawOpening() {
     introButton.hidden = openingTarget(video,opening) === null;
@@ -334,6 +336,7 @@ export async function render(root, [id, indexStr = '0']) {
     if (miniBtn) miniBtn.style.display = 'none';
   } else if (miniBtn) {
     miniBtn.addEventListener('click', async () => {
+      if (!document.fullscreenElement) theatreStage?.close();
       if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
       video.pause();
       const res = await window.api.openMini({
@@ -393,7 +396,7 @@ export async function render(root, [id, indexStr = '0']) {
       case 'ArrowUp':    e.preventDefault(); video.volume = Math.min(1, video.volume + 0.1); break;
       case 'ArrowDown':  e.preventDefault(); video.volume = Math.max(0, video.volume - 0.1); break;
       case 'KeyM':       video.muted = !video.muted; break;
-      case 'KeyF':       document.fullscreenElement ? document.exitFullscreen() : (video.classList.contains('ts-upscaled-video') ? playerVideoHost : video).requestFullscreen(); break;
+      case 'KeyF':       e.preventDefault(); if(!e.repeat){if(theatreStage)theatreStage.toggle();else if(document.fullscreenElement)document.exitFullscreen()?.catch(()=>{});else playerVideoHost.requestFullscreen?.()?.catch(()=>{});} break;
       case 'KeyN':       if (index < files.length - 1) play(index + 1); break;
       case 'KeyP':       if (index > 0) play(index - 1); break;
     }
@@ -404,7 +407,9 @@ export async function render(root, [id, indexStr = '0']) {
 
   // При уходе со страницы: запоминаем позицию, снимаем клавиши, останавливаем видео
   return () => {
+    theatreStage?.destroy();
     stopUpscale?.();
+    localAssist.stop();
     unbindArrows();
     detachSeekGestures();
     clearTimeout(tapSeekTimer);

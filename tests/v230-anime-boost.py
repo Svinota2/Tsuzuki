@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as td:
    p.mouse.move(985,735);img().save(os.environ['BOOST_PREVIEW'])
   # 1:1 filtering is still useful; auto/clear do not upscale native size.
   area.evaluate("el=>{el.style.width='160px';el.style.height='90px'}")
-  p.wait_for_function("document.querySelector('.ts-upscale-option small').textContent.includes('→ 160×90')")
+  p.wait_for_function("document.querySelector('.ts-upscale-option small').textContent.includes('без увеличения · 160×90')")
   assert not btn.is_disabled()
   area.evaluate("el=>{el.style.width='640px';el.style.height='360px'}")
   p.wait_for_function("document.querySelector('.ts-upscale-option small').textContent.includes('→ 640×360')")

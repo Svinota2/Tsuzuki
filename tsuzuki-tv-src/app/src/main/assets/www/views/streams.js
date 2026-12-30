@@ -1,4 +1,4 @@
-import { bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
+import { bindIntroAssist, bindArrows, jump, openingTarget, vodRange } from '../seek-input.js';
 import { officialSearchHtml, openOfficialSearch, allowSource } from '../components/source-notice.js';
 import { getAnime } from '../api/shikimori.js';
 import { getEntry } from '../store.js';
@@ -37,6 +37,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
     if (official) openOfficialSearch(official, anime);
   });
   let directPlayer = null;
+  let directAssist,libriaAssist;
   let directKeys, libriaKeys;
   let directSeekDetach = null;
   root.querySelector('#direct-form').onsubmit = async event => {
@@ -68,6 +69,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       toggle: () => { if (directVideo.paused) directVideo.play().catch(() => {}); else directVideo.pause(); },
     });
     container.insertAdjacentHTML('beforeend', '<div class="direct-tools direct-download"><button class="btn btn-sm" data-direct-download>⤓ Скачать</button><span class="faint" data-direct-status></span></div>');
+    directAssist?.stop();directAssist=bindIntroAssist(container,container.querySelector('.direct-tools'),{media:()=>directVideo,ready:active,key:()=>url.href,live:()=>!!directPlayer?.liveTracker?.isLive?.()});
     container.querySelector('[data-direct-download]').onclick = () => downloadHls(url.href, titleOf(anime), container.querySelector('[data-direct-status]'));
   };
   // ДОБАВЛЕНО В 1.9.0: скачивание HLS-серии в MP4
@@ -232,6 +234,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
     let libriaQuality = 0;
     const getTime = () => (libriaPlayer ? libriaPlayer.currentTime() : videoEl.currentTime);
     const setTime = (value) => { if (libriaPlayer) libriaPlayer.currentTime(value); else videoEl.currentTime = value; };
+    libriaAssist?.stop();libriaAssist=bindIntroAssist(libriaPlayerHost,libriaPlayerHost.querySelector('.direct-tools'),{media:()=>videoEl,ready:active,live,key:()=>String(episode?.id||label),known:()=>!!opening});
     const skipBtn = libriaPlayerHost.querySelector('[data-skip-opening]');
     const updateSkip = () => { skipBtn.hidden = openingTarget(videoEl,opening,live()) === null; };
     for (const type of ['loadedmetadata','durationchange','emptied','timeupdate','seeked','progress']) videoEl.addEventListener(type,updateSkip);
@@ -246,7 +249,7 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
         return;
       }
       if (event.target.closest('[data-direct-close]')) {
-        libriaKeys?.(); libriaKeys=null; libriaSeekDetach?.(); libriaSeekDetach=null;
+        libriaAssist?.stop();libriaAssist=null; libriaKeys?.(); libriaKeys=null; libriaSeekDetach?.(); libriaSeekDetach=null;
         if (libriaPlayer) { libriaPlayer.dispose(); libriaPlayer = null; }
         libriaPlayerHost.innerHTML = '';
       }
@@ -322,5 +325,5 @@ root.innerHTML = `<div class="page"><a class="back" href="#/anime/${esc(id)}" da
       }, 900);
     }
   } catch { /* ignore */ }
-  return () => { directKeys?.(); libriaKeys?.(); if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
+  return () => { directAssist?.stop();libriaAssist?.stop();directKeys?.(); libriaKeys?.(); if (directPlayer) directPlayer.dispose(); if (libriaPlayer) libriaPlayer.dispose(); directSeekDetach?.(); libriaSeekDetach?.(); };
 }

@@ -53,19 +53,22 @@ export async function render(root) {
     if(path!=='logout' && !(path==='me'&&!result?.login))ensureAccountContext(expected);
     return result;
   };
+  let actionsOpen=false, friendsOpen=false;
   async function signOut(){
     await request('logout','POST',{});
     if(accountContext())throw Error('На устройстве уже открыт другой аккаунт. Открой профиль снова.');
-    binding=null;login=null;feedback.textContent='';form();
+    binding=null;login=null;actionsOpen=false;friendsOpen=false;feedback.textContent='';form();
   }
   const page=element('div',null,'page account-page');
   const head=element('div',null,'page-head account-page-head');
   const headText=element('div',null,'account-page-title');
-  headText.append(
-    element('h1','Аккаунт Tsuzuki','page-title'),
-    element('p','Один вход для ПК, телефона и ТВ. Статусы и серии синхронизируются автоматически.','muted')
-  );
-  const syncBadge=element('span','Автосинхронизация','account-sync-badge');
+  headText.append(element('h1','Профиль','page-title'));
+  const syncBadge=element('span',null,'account-sync-badge');
+  function syncLabel(text,state='idle'){
+    syncBadge.textContent=text;
+    syncBadge.setAttribute('data-sync-state',state);
+  }
+  syncLabel('Подключение…');
   headText.append(syncBadge);
   head.append(headText);
   const feedback=element('p',null,'muted account-feedback');
@@ -86,7 +89,7 @@ export async function render(root) {
   }
 
   function form(reauthLogin = '') {
-    syncBadge.textContent=reauthLogin?'Подтверждение входа':'Не выполнен вход';
+    syncLabel(reauthLogin?'Подтверждение входа':'Не выполнен вход');
     box.className='box account-auth-box';
     const intro=element('div',null,'account-auth-intro');
     intro.append(
@@ -135,10 +138,15 @@ export async function render(root) {
     const expected=binding;
     const request=(path,method,body)=>cloudRequest(path,method,body,{context:expected});
     const guard=()=>ensureAccountContext(expected);
-    const panel=element('section',null,'account-friends');
-    panel.append(element('h3','Друзья'),element('p','Найди друга по логину — библиотека и история останутся личными.','muted'));
+    const panel=element('details',null,'account-friends');
+    panel.open=friendsOpen;
+    panel.addEventListener('toggle',()=>{if(panel.isConnected)friendsOpen=panel.open;});
+    const summary=element('summary',null,'profile-friends-toggle');
+    const count=element('span',null,'profile-friends-count');
+    summary.append(element('span','Друзья'),count);
+    panel.append(summary);
     const form=element('form',null,'friend-search');
-    const input=element('input',null,'input');input.placeholder='Логин друга';input.autocomplete='off';input.name='login';
+    const input=element('input',null,'input');input.placeholder='Логин друга';input.setAttribute('aria-label','Логин друга');input.autocomplete='off';input.name='login';
     const submit=element('button','Найти','btn btn-sm');submit.type='submit';
     form.append(input,submit);
     const settings=element('div',null,'friend-settings');
@@ -190,6 +198,9 @@ export async function render(root) {
       try{
         const data=await request('friends','POST',{p_action:'list'});
         guard();if(!data || !data.ok)return;
+        const n=data.incoming?.length||0;
+        count.textContent=n?'Заявки: '+n:String(data.friends?.length||0);
+        count.setAttribute('aria-label',n?'Входящие заявки: '+n:'Друзей: '+count.textContent);
         request('profile','POST',{p_login:login}).then(self=>{ if(self?.found) vis.value=self.library_visibility; }).catch(()=>{});
         guard();
         remoteAvatar=typeof data.me?.avatar==='string'?data.me.avatar:'';
@@ -272,7 +283,7 @@ export async function render(root) {
         feedback.textContent='Сессия истекла. Войди ещё раз.';
         return;
       }
-      syncBadge.textContent='Библиотека не загружена';
+      syncLabel('Библиотека не загружена','warn');
       if(storedIdentity()?.login && storedIdentity().login!==owner){login=null;await restoreProfile();return;}
       box.replaceChildren(element('h3',owner),
         element('p','Вход сохранён. Облачная библиотека пока недоступна. '+error.message,'muted'),
@@ -288,12 +299,12 @@ export async function render(root) {
     try { rows=await request('library'); }
     catch(error) {
       if(current===revision && page.isConnected && login===owner)
-        syncBadge.textContent='Библиотека не синхронизирована';
+        syncLabel('Библиотека не синхронизирована','warn');
       throw error;
     }
     if(current!==revision || !page.isConnected || !login || login!==owner || !contextMatches(binding))return;
     const blocked=cloudSyncOwnerBlocked(binding), unbound=store.needsCloudBinding?.()||false;
-    syncBadge.textContent=blocked?'Локальная библиотека другого аккаунта':unbound?'Локальная библиотека не привязана':'Автосинхронизация';
+    syncLabel(blocked?'Библиотека другого аккаунта':unbound?'Библиотека не привязана':'Автосинхронизация',blocked||unbound?'warn':'ready');
     box.className='box account-box';
     box.replaceChildren();
     const profile=element('div',null,'account-profile');
@@ -318,14 +329,30 @@ export async function render(root) {
     const ownedGuard=()=>ensureAccountContext(expected);
     avatar.addEventListener('click',()=>pickAvatar(data=>{remoteAvatar=data;paintAvatar();},ownedRequest,ownedGuard,canStore));
     const who=element('div',null,'account-who');
-    who.append(element('span','ВЫ ВОШЛИ КАК','account-overline'),element('h3',login));
-    profile.append(avatar,who,button('Выйти',signOut,'btn btn-ghost'));
-    profile.append(button('Сбросить фото',async()=>{
+    who.append(element('span','Аккаунт Tsuzuki','account-overline'),element('h3',login));
+    const refreshButton=button('Обновить',async()=>{await library();syncNow();box.querySelector?.('.profile-refresh')?.focus();},'btn profile-refresh');
+    refreshButton.setAttribute('aria-label','Обновить библиотеку');
+    refreshButton.title='Обновить библиотеку';
+    const more=element('button','Ещё','btn profile-more');
+    more.type='button';more.id='profile-actions-toggle';
+    more.setAttribute('aria-label','Действия аккаунта');more.title='Действия аккаунта';
+    more.setAttribute('aria-controls','profile-action-panel');
+    const toolbar=element('div',null,'account-toolbar');
+    toolbar.id='profile-action-panel';
+    toolbar.setAttribute('role','group');toolbar.setAttribute('aria-labelledby',more.id);
+    function showActions(open){
+      actionsOpen=open;toolbar.hidden=!open;more.setAttribute('aria-expanded',String(open));
+    }
+    showActions(actionsOpen||unbound);
+    more.onclick=()=>showActions(toolbar.hidden);
+    toolbar.addEventListener('keydown',e=>{if(e.key==='Escape'){showActions(false);more.focus();}});
+    profile.append(avatar,who,refreshButton,more);
+    const resetPhoto=button('Сбросить фото',async()=>{
       const result=await ownedRequest('friends','POST',{p_action:'avatar',p_avatar:''});ownedGuard();
       if(!result?.ok)throw Error('Не удалось сбросить аватар.');
       if(canStore())store.setPref('avatar',null);
       remoteAvatar='';paintAvatar();
-    },'btn btn-sm btn-ghost'));
+    },'btn btn-sm btn-ghost');
     box.append(profile);
 
     const stats=element('div',null,'account-stats');
@@ -336,9 +363,7 @@ export async function render(root) {
     );
     box.append(stats);
 
-    const toolbar=element('div',null,'account-toolbar');
     toolbar.append(
-      button('Обновить',async()=>{await library();syncNow();},'btn btn-sm'),
       button(unbound?'Привязать локальную библиотеку':'Мои тайтлы в аккаунт',async()=>{
         ownedGuard();if(cloudSyncOwnerBlocked(expected))throw Error('Локальные данные принадлежат другому аккаунту. Войди в него для синхронизации.');
         // Commit the explicitly selected owner before the first network write.
@@ -361,6 +386,7 @@ export async function render(root) {
         feedback.textContent='Добавлено на устройство: '+result.added;
       },'btn btn-sm btn-ghost')
     );
+    toolbar.append(resetPhoto,button('Выйти',signOut,'btn btn-sm btn-ghost profile-logout'));
     box.append(toolbar);
     if(blocked)box.append(element('p','Автосинхронизация остановлена: локальная библиотека принадлежит другому аккаунту. Данные не удалены и не отправляются. Войди в исходный аккаунт для синхронизации.','muted'));
     else if(unbound)box.append(element('p','У этой локальной библиотеки пока нет подтверждённого владельца. Чтобы объединить её с текущим аккаунтом, нажми «Привязать локальную библиотеку». До этого данные не отправляются.','muted'));
@@ -372,30 +398,74 @@ export async function render(root) {
       return;
     }
 
-    const list=element('div',null,'account-cloud-list');
+    const phoneList=window.__deviceType==='phone';
+    const list=element('div',null,'account-cloud-list'+(phoneList?' compact-shelf':''));
+    if(phoneList){
+      const heading=element('h3','Мои тайтлы','compact-shelf-heading');
+      heading.append(element('span',String(rows.length),'compact-shelf-total'));
+      list.append(heading);
+    }
     for(const a of rows){
       const card=element('article',null,'account-cloud-card');
-      const poster=element(a.poster?'img':'div',null,'account-cloud-poster');
-      if(a.poster){ poster.src=a.poster; poster.alt=''; poster.loading='lazy'; }
-      const content=element('div',null,'account-cloud-content');
-      content.append(element('h3',a.title));
-
+      const poster=element(a.poster?'img':'span',null,'account-cloud-poster');
+      if(a.poster){poster.src=a.poster;poster.alt='';poster.loading='lazy';}
+      const content=element(phoneList?'span':'div',null,'account-cloud-content');
+      const title=element(phoneList?'strong':'h3',a.title,'account-cloud-title');
+      content.append(title);
       const meta=element('div',null,'account-cloud-meta');
+      let refreshSummary=()=>{};
+      const inlineError=phoneList?element('span',null,'compact-shelf-error'):null;
+      if(inlineError)inlineError.setAttribute('role','status');
+
       const select=element('select',null,'input');
       select.setAttribute('aria-label','Статус '+a.title);
       for(const s of CONFIG.STATUSES) select.add(new Option(s.label,s.id,false,s.id===a.status));
       select.onchange=async()=>{
         select.disabled=true;
-        try{await ownedRequest('library','PATCH',{id:a.id,status:select.value});a.status=select.value;}
-        catch(e){select.value=a.status;feedback.textContent=e.message;}finally{select.disabled=false;}
+        if(inlineError)inlineError.textContent='';
+        try{await ownedRequest('library','PATCH',{id:a.id,status:select.value});a.status=select.value;refreshSummary();}
+        catch(e){select.value=a.status;(inlineError||feedback).textContent=e.message;}finally{select.disabled=false;}
       };
       const counter=element('span','Серий: '+a.watched,'account-count');
       const actions=element('div',null,'account-cloud-actions');
-      const adjust=async delta=>{await ownedRequest('library','PATCH',{id:a.id,delta});a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;};
-      actions.append(button('−',()=>adjust(-1),'btn btn-sm'),counter,button('+',()=>adjust(1),'btn btn-sm'));
+      const adjust=async delta=>{
+        if(inlineError)inlineError.textContent='';
+        try{await ownedRequest('library','PATCH',{id:a.id,delta});}
+        catch(e){if(!inlineError)throw e;inlineError.textContent=e.message;return;}
+        a.watched=Math.max(0,Number(a.watched)+delta);counter.textContent='Серий: '+a.watched;refreshSummary();
+      };
+      const less=button('−',()=>adjust(-1),'btn btn-sm'),more=button('+',()=>adjust(1),'btn btn-sm');
+      less.setAttribute('aria-label','Уменьшить число серий: '+a.title);
+      more.setAttribute('aria-label','Увеличить число серий: '+a.title);
+      actions.append(less,counter,more);
       meta.append(select,actions);
-      content.append(meta);
-      card.append(poster,content);
+      if(phoneList){
+        const toggle=element('button',null,'compact-shelf-toggle');toggle.type='button';
+        const sub=element('span',null,'compact-shelf-sub');
+        const status=element('span',null,'compact-shelf-status');
+        const episodes=element('span',null,'compact-shelf-episodes');
+        const mark=element('span',null,'compact-shelf-chevron');mark.setAttribute('aria-hidden','true');
+        sub.append(status,episodes);content.append(sub);toggle.append(poster,content,mark);
+        const editor=element('div',null,'compact-shelf-editor');
+        editor.id='cloud-edit-'+a.id;editor.hidden=true;editor.append(meta,inlineError);
+        toggle.setAttribute('aria-controls',editor.id);toggle.setAttribute('aria-expanded','false');
+        toggle.onclick=()=>{
+          editor.hidden=!editor.hidden;
+          toggle.setAttribute('aria-expanded',String(!editor.hidden));
+        };
+        editor.addEventListener('keydown',e=>{
+          if(e.key==='Escape' && !select.matches(':focus')){e.stopPropagation();editor.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}
+        });
+        refreshSummary=()=>{
+          const item=CONFIG.STATUSES.find(s=>s.id===a.status);
+          status.textContent=item?.label||a.status;
+          status.style.setProperty('--shelf-status',item?.color||'var(--accent)');
+          episodes.textContent=a.watched+' сер.';
+        };
+        refreshSummary();card.append(toggle,editor);
+      }else{
+        content.append(meta);card.append(poster,content);
+      }
       list.append(card);
     }
     box.append(list);
@@ -404,7 +474,7 @@ export async function render(root) {
   async function restoreProfile(){
     const saved=storedIdentity();
     if(!saved){form();return;}
-    syncBadge.textContent='Подключение…';
+    syncLabel('Подключение…','idle');
     box.replaceChildren(element('p','Открываем профиль…','muted'));
     try {
       const me=await request('me');
@@ -413,7 +483,7 @@ export async function render(root) {
       login=me.login;feedback.textContent='';await openProfile();
     } catch(e) {
       if(!page.isConnected || (accountContext() && !contextMatches(binding)))return;
-      syncBadge.textContent='Не синхронизировано';
+      syncLabel('Не синхронизировано','warn');
       feedback.textContent=e.message;
       const currentIdentity=storedIdentity();
       if(!currentIdentity){form();return;}
@@ -429,10 +499,10 @@ export async function render(root) {
   const refreshFromCloud=event=>{
     if(!login||!contextMatches(binding))return;
     const status=event?.detail?.status;
-    if(status==='owner-blocked')syncBadge.textContent='Локальная библиотека другого аккаунта';
-    else if(status==='needs-binding')syncBadge.textContent='Локальная библиотека не привязана';
-    else if(status==='failed')syncBadge.textContent='Не синхронизировано · повторим позже';
-    else if(status==='synced')syncBadge.textContent='Облако синхронизировано · нажмите «Обновить» для загрузки списка';
+    if(status==='owner-blocked')syncLabel('Библиотека другого аккаунта','warn');
+    else if(status==='needs-binding')syncLabel('Библиотека не привязана','warn');
+    else if(status==='failed')syncLabel('Повторим синхронизацию позже','warn');
+    else if(status==='synced')syncLabel('Синхронизировано','ready');
   };
   window.addEventListener('tsuzuki:cloud-sync',refreshFromCloud);
   return ()=>{

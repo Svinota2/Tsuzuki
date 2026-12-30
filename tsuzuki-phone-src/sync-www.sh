@@ -21,11 +21,14 @@ OUT="app/src/main/assets/www"
 
 # The checked-in host list is not part of the shared desktop renderer.
 [ -s "$OUT/adblock-hosts.txt" ] || { echo "Восстанови $OUT/adblock-hosts.txt из Git перед синхронизацией"; exit 1; }
+# The checked-in phone profile intentionally differs from the desktop renderer.
+[ -s "$OUT/views/account.js" ] || { echo "Восстанови телефонный views/account.js из Git перед синхронизацией"; exit 1; }
 DST="$(mktemp -d "${OUT}.tmp.XXXXXX")"
 trap 'rm -rf "$DST"' EXIT
 cp -r "$SRC"/. "$DST"/
 rm -f "$DST/views/player.js.bak" "$DST/styles/redesign-desktop.css"
 cp "$OUT/adblock-hosts.txt" "$DST"/
+cp "$OUT/views/account.js" "$DST/views/account.js"
 cp "$TV/android-api.js" "$TV/tv-nav.js" "$TV/tv.css" "$TV/player-embed.html" "$DST"/
 cp phone-web/phone.css "$DST"/
 

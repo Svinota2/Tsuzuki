@@ -35,7 +35,7 @@ function loadBounds() {
 
 function saveBounds() {
   if (!win || win.isDestroyed()) return;
-  try { fs.writeFileSync(boundsPath(), JSON.stringify(win.getBounds()), 'utf8'); } catch { /* не критично */ }
+  try { fs.writeFileSync(boundsPath(), JSON.stringify(win.getNormalBounds()), 'utf8'); } catch { /* не критично */ }
 }
 
 function sendToMain(data) {
@@ -109,7 +109,7 @@ function open(data) {
     resizable: true,
     movable: true,
     maximizable: false,
-    fullscreenable: false,
+    fullscreenable: true,
     alwaysOnTop: true,       // поверх всех окон (булавка в окне переключает)
     skipTaskbar: false,
     backgroundColor: '#000000',

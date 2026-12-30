@@ -1,0 +1,72 @@
+/* Playback surface owns the treatment, not the pixels. Never crop/cut off
+   authored credits, subtitles or the A/B canvas to fill a phone screen. */
+.ts-film-stage{position:relative;background:#060609}
+.ts-stage-full{position:absolute;z-index:8;inset:10px auto auto 10px;width:44px;height:44px;min-width:44px;min-height:44px;display:grid;place-items:center;padding:0;cursor:pointer;background:#17151fd9;color:#fff;border:1px solid #ffffff45;border-radius:50%;box-shadow:0 2px 8px #0005;touch-action:manipulation}
+.ts-stage-full svg,.ts-tune-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.ts-stage-full:focus-visible,.ts-stage-settings summary:focus-visible{outline:2px solid #ddc4ff;outline-offset:2px}
+.ts-stage-full[hidden],.watch-page:not([data-playback="inline"]):not([data-playback="iframe"]) .ts-stage-full{display:none!important}
+.ts-stage-open,.ts-stage-open body{overflow:hidden!important;background:#000}
+.ts-stage-open .ts-stage-path{transform:none!important;contain:none!important;overflow:visible!important;filter:none!important;perspective:none!important;isolation:auto!important}
+.ts-stage-open .ts-stage-path :is(.app-nav,.bottom-nav,.mobile-nav){visibility:hidden}
+.ts-stage-open .ts-film-stage.ts-stage-expanded,.ts-film-stage:is(:fullscreen,:-webkit-full-screen){
+ position:fixed!important;inset:0!important;z-index:2147483600!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;
+ min-width:0!important;min-height:0!important;aspect-ratio:auto!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#000!important;overflow:hidden!important;box-sizing:border-box!important
+}
+.ts-stage-expanded :is(.video-js,.vjs-tech),.ts-stage-expanded>video,.ts-stage-expanded>iframe{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;object-fit:contain!important}
+.ts-stage-expanded>.ts-stage-full{left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top))}
+.ts-stage-expanded :is(.artplayer-shell,#kodik-host):not([hidden]){position:absolute!important;inset:0!important;margin:0!important;width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important}
+.ts-stage-expanded .site-player-tools{position:absolute;left:8px;right:8px;bottom:54px;z-index:4;justify-content:center;pointer-events:none}
+.ts-stage-expanded .site-player-tools button{pointer-events:auto}
+.ts-stage-expanded #kodik-host{display:flex;flex-direction:column}
+.ts-stage-expanded #kodik-host iframe{flex:1 1 auto;width:100%;height:100%;min-height:0}
+.ts-theatre-page.watch-page .player-main{min-width:0}
+.ts-theatre-page.watch-page .online-player:not(.ts-stage-expanded){border:1px solid var(--sp-line)!important;border-radius:16px!important;background:#060609}
+.ts-theatre-page .ts-playback-caption{align-items:center!important;padding:11px 1px 5px!important;gap:6px 9px!important}
+.ts-theatre-page .ts-player-voice{color:var(--sp-muted);font-size:.84rem}
+.ts-theatre-page .ts-playback-mode{font-size:.66rem;letter-spacing:.04em}
+.ts-stage-settings{color:var(--sp-ink);background:var(--sp-bg);border:1px solid var(--sp-line);border-radius:16px;margin:6px 0 2px;box-sizing:border-box;width:100%}
+.ts-stage-settings>summary{cursor:pointer;min-height:50px;display:flex;align-items:center;gap:11px;padding:7px 13px;list-style:none;font:650 .9rem/1.15 system-ui;color:inherit;box-sizing:border-box}
+.ts-stage-settings>summary::-webkit-details-marker{display:none}
+.ts-tune-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--sp-panel);color:var(--sp-accent)}
+.ts-stage-settings summary small{display:block;color:var(--sp-muted);font:500 .74rem/1.3 system-ui;margin-top:3px}
+.ts-stage-settings summary>b{margin-inline-start:auto;color:var(--sp-muted);font:600 1.15rem/1 system-ui}
+.ts-stage-settings[open] summary>b{transform:rotate(180deg)}
+.ts-stage-settings-body{border-top:1px solid var(--sp-line);padding:8px 12px;min-width:0}
+.ts-stage-settings-body .kodik-tools{padding:0 0 6px}
+.ts-stage-settings-body .kodik-tools:not([hidden]),.ts-stage-extras{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ts-stage-settings-body :is(.btn,.select){min-height:44px;padding-inline:10px;max-width:100%;border-radius:10px;color:var(--sp-ink);background:var(--sp-panel);box-sizing:border-box}
+.ts-stage-settings-body .ts-expand:not(.ts-secondary-action){display:none!important}
+.ts-stage-settings-body .gesture-hint{margin:8px 0 2px!important;font-size:.78rem!important;line-height:1.35}
+.ts-theatre-page.ts-rolling [data-resume-bar]{display:none!important}
+.ts-theatre-page .ts-op-editor{font-size:.84rem;border-top:1px solid var(--sp-line);padding-top:8px}
+.ts-theatre-page .ts-op-editor summary{min-height:44px;align-content:center;font-weight:600;cursor:pointer}
+.ts-theatre-page .ts-op-editor :is(input,label){max-width:100%}
+.ts-theatre-page .ts-resume-bar{border:0;border-left:2px solid var(--sp-accent);background:var(--sp-panel);padding:4px 8px;margin:10px 0;border-radius:0 10px 10px 0}
+.ts-theatre-page .ts-resume-bar .btn{min-height:44px!important}
+.ts-theatre-page .tap-seek:not(.on){display:none}
+.ts-theatre-page .tap-seek.on button{min-width:44px!important;min-height:44px!important;padding:0 9px!important;background:#17151fb8!important;border:1px solid #ffffff26!important;border-radius:30px!important;font-size:12px!important;font-weight:600}
+.ts-phone-v2 .ts-theatre-page.watch-page{padding:6px 10px 16px}
+.ts-phone-v2 .ts-theatre-page.watch-page .player-top{grid-template-columns:44px minmax(0,1fr) max-content;gap:8px;padding:0 0 8px}
+.ts-phone-v2 .ts-theatre-page.watch-page .player-bar{display:flex;flex-flow:row wrap;gap:4px;position:static;padding:3px 0;font-size:12px}
+.ts-phone-v2 .ts-theatre-page.watch-page .player-bar .btn{width:auto;min-width:44px;min-height:44px;flex:1 1 auto;border-radius:11px;padding:0 8px;font-size:clamp(11px,3vw,13px);line-height:1.1;white-space:nowrap;box-shadow:none}
+.ts-phone-v2 .ts-theatre-page.watch-page .player-bar .ts-player-next{background:var(--sp-panel-active);color:var(--sp-accent);border:1px solid var(--sp-line)}
+.ts-phone-v2 .ts-theatre-page.watch-page .ts-player-title{order:0}
+.ts-phone-v2 .ts-theatre-page .ts-resume-bar>span{font-size:.76rem}
+.ts-tv-v2 .ts-stage-full{width:54px;height:54px;left:16px;top:16px}
+.ts-tv-v2 .ts-stage-settings summary,.ts-tv-v2 .ts-stage-settings button{min-height:52px}
+.ts-tv-v2 .ts-stage-settings summary:focus,.ts-tv-v2 .ts-stage-full:focus{outline:3px solid white;outline-offset:-3px}
+@media (prefers-reduced-motion:no-preference){.ts-stage-settings summary>b{transition:transform .15s ease}}
+
+.ts-stage-open body.ts-stage-path{overflow:hidden!important}
+.ts-stage-expanded :is(.ts-inline-actions,.desk-actions){max-width:calc(100% - 70px)}
+.ts-episode-strip{margin:17px 0 0;padding:0 2px;color:var(--sp-ink);width:100%;box-sizing:border-box}
+.ts-episode-strip[hidden]{display:none!important}
+.ts-episode-strip header{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font:650 .86rem/1.3 system-ui}
+.ts-episode-strip header small{font-size:.72rem;color:var(--sp-muted);font-variant-numeric:tabular-nums}
+.ts-episode-strip>div{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.ts-episode-strip button{display:grid;place-items:center;min-height:44px;background:var(--sp-panel);border:1px solid var(--sp-line);color:var(--sp-ink);border-radius:11px;font:650 .88rem/1 system-ui;cursor:pointer}
+.ts-episode-strip [aria-current=true]{border-color:var(--sp-accent);color:var(--sp-accent);background:var(--sp-panel-active)}
+
+/* ArtPlayer uses its own high-z stacking context. Keep the stage toggle above its video, but inside the page's ordinary player layer. */
+#player-stage.ts-film-stage{isolation:isolate}
+#player-stage.ts-film-stage>.ts-stage-full{z-index:2147483599;scroll-margin-top:85px}

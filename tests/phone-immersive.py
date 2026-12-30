@@ -69,7 +69,14 @@ for file, root, theatre in [('MainActivity','surface','false'),('PlayerActivity'
                             ('DirectVideoActivity','root','true')]:
     source = (src / (file+'.java')).read_text()
     assert f'PhoneSystemUi.attach(this, {root}, {theatre});' in source, file
-    assert f'PhoneSystemUi.reveal(this, {theatre});' in source.split('void onWindowFocusChanged',1)[1], file
+    focus_mode = 'theatreView != null' if file == 'MainActivity' else theatre
+    assert f'PhoneSystemUi.reveal(this, {focus_mode});' in source.split('void onWindowFocusChanged',1)[1], file
+    if file == 'MainActivity':
+        assert 'onShowCustomView(View view, CustomViewCallback callback)' in source
+        assert 'onHideCustomView() { leaveTheatre(); }' in source
+        assert 'PhoneSystemUi.reveal(MainActivity.this,true);' in source
+        assert 'PhoneSystemUi.reveal(this, false);' in source.split('void leaveTheatre()',1)[1].split('private NativeBridge',1)[0]
+        assert 'if (!inPip) PhoneSystemUi.reveal(this, theatreView != null);' in source
 direct = (src/'DirectVideoActivity.java').read_text()
 assert 'if (!inWindow && !isFinishing() && hasWindowFocus()) PhoneSystemUi.reveal(this, true);' in direct
 print('PASS inline, direct fullscreen, provider fullscreen and PiP lifecycle wiring')

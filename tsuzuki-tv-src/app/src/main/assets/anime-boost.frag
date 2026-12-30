@@ -22,6 +22,26 @@ float w(vec3 c,vec3 center) {
     vec3 d=abs(c-center);
     return 1.0-smoothstep(0.025,0.095,max(d.r,max(d.g,d.b)));
 }
+
+  float Y(vec3 v){return dot(v,vec3(.2126,.7152,.0722));}
+  vec3 shoulder(vec3 c,vec3 l,vec3 r,vec3 n,vec3 s){
+    vec3 mn=min(c,min(min(l,r),min(n,s))), mx=max(c,max(max(l,r),max(n,s)));
+    float contrast=max(max(mx.r-mn.r,mx.g-mn.g),mx.b-mn.b);
+    float residual=Y(c-(l+r+n+s)*.25);
+    float delta=clamp(residual*.95,-.072,.072)*smoothstep(.055,.245,contrast);
+    return clamp(c+vec3(delta),mn,mx);
+  }
+  // Reconstruct along the lower-contrast diagonal, rather than averaging
+  // across a sloping ink line. The decision is continuous and local. The
+  // saddle guard prevents inventing connectivity in checkerboard textures.
+  vec3 diagonal(vec3 tl,vec3 tr,vec3 bl,vec3 br,vec2 t,vec3 cubicColor){
+    float mainD=length(tl-br), otherD=length(tr-bl);
+    float strength=smoothstep(.04,.40,abs(mainD-otherD))*(1.-smoothstep(.10,.52,min(mainD,otherD)));
+    vec3 alongMain=tl*(1.-max(t.x,t.y))+br*min(t.x,t.y)+tr*max(t.x-t.y,0.)+bl*max(t.y-t.x,0.);
+    float z=t.x+t.y;
+    vec3 alongOther=tl*max(1.-z,0.)+br*max(z-1.,0.)+tr*min(t.x,1.-t.y)+bl*min(t.y,1.-t.x);
+    return mix(cubicColor,mainD<otherD?alongMain:alongOther,strength*.76);
+  }
 void main() {
     vec2 p=vUV*uSize-0.5,b=floor(p),t=fract(p);
     vec3 c11=at(b),c21=at(b+vec2(1.0,0.0));
@@ -69,11 +89,26 @@ void main() {
         n=w(r2,original);sum+=r2*n;total+=n;
         n=w(a3,original);sum+=a3*n;total+=n;
         n=w(b3,original);sum+=b3*n;total+=n;
+        if(uLite<0.5){
+            // Low-amplitude block steps/bands: include a wider cross only if
+            // its colors lie within the local range kernel. No temporal noise.
+            vec3 e=at(b+vec2(-3.0,0.0));n=.65*w(e,original);sum+=e*n;total+=n;
+            e=at(b+vec2(3.0,0.0));n=.65*w(e,original);sum+=e*n;total+=n;
+            e=at(b+vec2(0.0,-3.0));n=.65*w(e,original);sum+=e*n;total+=n;
+            e=at(b+vec2(0.0,3.0));n=.65*w(e,original);sum+=e*n;total+=n;
+        }
         float flatWeight=(1.0-smoothstep(0.035,0.14,edge));
         result=mix(result,sum/total,flatWeight*0.78);
         // Sharpen actual contour transitions, not subtle flat-field noise.
         float contour=smoothstep(0.08,0.28,edge);
-        result=clamp(result+(result-original)*(0.18*contour),lo,hi);
+        result=diagonal(c11,c21,c12,c22,t,result+(result-original)*(0.18*contour));
+        if(uLite<0.5){
+            vec3 aa=shoulder(c11,l1,c21,a0,c12),bb=shoulder(c21,c11,r1,b0,c22);
+            vec3 cc=shoulder(c12,l2,c22,c11,a3),dd=shoulder(c22,c12,r2,c21,b3);
+            result+=mix(mix(aa,bb,t.x),mix(cc,dd,t.x),t.y)-original;
+            lo=min(lo,min(min(aa,bb),min(cc,dd))); hi=max(hi,max(max(aa,bb),max(cc,dd)));
+        }
+        result=clamp(result,lo,hi);
     }
     if(uSplit>0.0 && uSplit<1.0 && vUV.x-uSplit<uDivider)
         result=mix(result,vec3(0.80,0.67,1.0),0.90);

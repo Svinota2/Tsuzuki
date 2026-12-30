@@ -24,6 +24,8 @@
     if(light<.5){
       addSample(c,vec2(1.,1.),.65,sum,total);addSample(c,vec2(-1.,1.),.65,sum,total);
       addSample(c,vec2(1.,-1.),.65,sum,total);addSample(c,vec2(-1.,-1.),.65,sum,total);
+      addSample(c,vec2(3.,0.),.65,sum,total);addSample(c,vec2(-3.,0.),.65,sum,total);
+      addSample(c,vec2(0.,3.),.65,sum,total);addSample(c,vec2(0.,-3.),.65,sum,total);
     }
     gl_FragColor=vec4(mix(c,sum/total,.85),1.);
   }`;
@@ -32,7 +34,7 @@
   // to the four surrounding texels to prevent overshoot/bright or dark halos.
   const FS = `precision highp float;
   uniform sampler2D pic,original; uniform vec2 size;
-  uniform float sharp,anime,split; varying vec2 uv;
+  uniform float sharp,anime,split,light; varying vec2 uv;
   vec4 weights(float t){
     float a=mix(-0.5,-0.75,sharp), t2=t*t,t3=t2*t;
     return vec4(a*(t3-2.*t2+t), (a+2.)*t3-(a+3.)*t2+1.,
@@ -45,6 +47,26 @@
     d=texture2D(source,(base+vec2(1.,1.))/size).rgb;
     return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
   }
+
+  float Y(vec3 v){return dot(v,vec3(.2126,.7152,.0722));}
+  vec3 shoulder(vec3 c,vec3 l,vec3 r,vec3 n,vec3 s){
+    vec3 mn=min(c,min(min(l,r),min(n,s))), mx=max(c,max(max(l,r),max(n,s)));
+    float contrast=max(max(mx.r-mn.r,mx.g-mn.g),mx.b-mn.b);
+    float residual=Y(c-(l+r+n+s)*.25);
+    float delta=clamp(residual*.95,-.072,.072)*smoothstep(.055,.245,contrast);
+    return clamp(c+vec3(delta),mn,mx);
+  }
+  // Reconstruct along the lower-contrast diagonal, rather than averaging
+  // across a sloping ink line. The decision is continuous and local. The
+  // saddle guard prevents inventing connectivity in checkerboard textures.
+  vec3 diagonal(vec3 tl,vec3 tr,vec3 bl,vec3 br,vec2 t,vec3 cubicColor){
+    float mainD=length(tl-br), otherD=length(tr-bl);
+    float strength=smoothstep(.04,.40,abs(mainD-otherD))*(1.-smoothstep(.10,.52,min(mainD,otherD)));
+    vec3 alongMain=tl*(1.-max(t.x,t.y))+br*min(t.x,t.y)+tr*max(t.x-t.y,0.)+bl*max(t.y-t.x,0.);
+    float z=t.x+t.y;
+    vec3 alongOther=tl*max(1.-z,0.)+br*max(z-1.,0.)+tr*min(t.x,1.-t.y)+bl*min(t.y,1.-t.x);
+    return mix(cubicColor,mainD<otherD?alongMain:alongOther,strength*.76);
+  }
   void main(){
     vec2 pos=uv*size-0.5, f=fract(pos), base=floor(pos)+0.5;
     if(uv.x<split){gl_FragColor=vec4(bilinear(original,base,f),1.);return;}
@@ -56,11 +78,22 @@
       if(x>=1&&x<=2&&y>=1&&y<=2){lo=min(lo,s);hi=max(hi,s);}
     }
     if(anime>.5){
-      vec3 lin=bilinear(pic,base,f), range=hi-lo;
+      vec2 q=1./size, p=base/size;
+      vec3 tl=texture2D(pic,p).rgb,tr=texture2D(pic,p+vec2(q.x,0.)).rgb,
+           bl=texture2D(pic,p+vec2(0.,q.y)).rgb,br=texture2D(pic,p+q).rgb;
+      vec3 lin=mix(mix(tl,tr,f.x),mix(bl,br,f.x),f.y),range=hi-lo;
       float edge=smoothstep(.04,.18,max(range.r,max(range.g,range.b)));
       // In smooth areas stay close to bilinear; recover clean contours near
       // genuine sharp edges. Range clamp remains the last step (anti-ringing).
-      outc=lin+(outc-lin)*mix(.55,1.22,edge);
+      outc=diagonal(tl,tr,bl,br,f,lin+(outc-lin)*mix(.55,1.22,edge));
+      if(light<.5){
+        vec3 a=shoulder(tl,texture2D(pic,p-vec2(q.x,0.)).rgb,tr,texture2D(pic,p-vec2(0.,q.y)).rgb,bl);
+        vec3 b=shoulder(tr,tl,texture2D(pic,p+vec2(2.*q.x,0.)).rgb,texture2D(pic,p+vec2(q.x,-q.y)).rgb,br);
+        vec3 c=shoulder(bl,texture2D(pic,p+vec2(-q.x,q.y)).rgb,br,tl,texture2D(pic,p+vec2(0.,2.*q.y)).rgb);
+        vec3 d=shoulder(br,bl,texture2D(pic,p+vec2(2.*q.x,q.y)).rgb,tr,texture2D(pic,p+vec2(q.x,2.*q.y)).rgb);
+        outc+=mix(mix(a,b,f.x),mix(c,d,f.x),f.y)-lin;
+        lo=min(lo,min(min(a,b),min(c,d)));hi=max(hi,max(max(a,b),max(c,d)));
+      }
     }
     gl_FragColor=vec4(clamp(outc,lo,hi),1.);
   }`;
@@ -88,7 +121,7 @@
       return tex;
     }
     try {
-      const main=makeProgram(FS,['pic','original','size','sharp','anime','split']);
+      const main=makeProgram(FS,['pic','original','size','sharp','anime','split','light']);
       let filter=null, filtered=null, fb=null, fw=0,fh=0;
       const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
       gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
@@ -127,7 +160,7 @@
           gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,anime?filtered:original);
           gl.uniform1i(main.pic,0);gl.uniform1i(main.original,1);
           gl.uniform2f(main.size,vw,vh);gl.uniform1f(main.sharp,mode==='clear'?1:(anime?.55:0));
-          gl.uniform1f(main.anime,anime?1:0);gl.uniform1f(main.split,split);
+          gl.uniform1f(main.light,tier>=2?1:0);gl.uniform1f(main.anime,anime?1:0);gl.uniform1f(main.split,split);
           gl.drawArrays(gl.TRIANGLES,0,3);
         },
         check(){return !gl.isContextLost()&&gl.getError()===gl.NO_ERROR;},
@@ -142,9 +175,9 @@
   function attach({video:v,tools,mobile=false}={}) {
     if(!v||!tools)return ()=>{};
     const ui=document.createElement('span');ui.className='ts-quality ts-upscale-option';
-    const select=document.createElement('select');select.className='select';select.setAttribute('aria-label','Апскейл видео');
+    const select=document.createElement('select');select.className='select';select.setAttribute('aria-label','Улучшение изображения');
     ['Выкл.','Авто','Чётче','Anime Boost'].forEach((name,i)=>select.add(new Option(name,MODES[i])));
-    select.title='Anime Boost: мягкое подавление шума с сохранением контуров. Локальная GPU-обработка, не ИИ.';
+    select.title='Anime Boost: чистые заливки и чёткие линии, даже в маленьком окне. При увеличении кадр пересчитывается под экран. Локальная обработка на GPU.';
     const status=document.createElement('small');status.setAttribute('role','status');status.className='faint';
     const compare=document.createElement('button');compare.type='button';compare.className='btn ts-upscale-compare';
     compare.textContent='A/B';compare.title='Сравнить оригинал и обработку одного кадра';compare.setAttribute('aria-label',compare.title);
@@ -152,7 +185,7 @@
     const range=document.createElement('input');range.type='range';range.min='0';range.max='100';range.step='1';
     range.value='50';range.className='ts-upscale-split';range.hidden=true;
     range.setAttribute('aria-label','Граница сравнения: оригинал слева, обработка справа');
-    ui.append('Апскейл ',select,compare,range,status);tools.append(ui);
+    ui.append('Изображение ',select,compare,range,status);tools.append(ui);
     let mode='off';try {const saved=localStorage.getItem(KEY);if(MODES.includes(saved))mode=saved;} catch {}
     select.value=mode;
     let closed=false,canvas=null,gpu=null,pending=null,af=null,uiAf=null,blocked='',encrypted=!!v.mediaKeys,
@@ -198,11 +231,11 @@
       const f=Math.min(r.width/v.videoWidth,r.height/v.videoHeight);
       const width=v.videoWidth*f,height=v.videoHeight*f,dpr=window.devicePixelRatio||1;
       const limit=mode==='auto'?2073600:(mobile?3686400:8294400),pixels=v.videoWidth*v.videoHeight;
-      if(f<=0||pixels>limit)return null;
+      if(f<=0||!Number.isFinite(f)||pixels>limit)return null;
       let scale=Math.min(f*dpr,Math.sqrt(limit/pixels),4)*Math.sqrt(BUDGET[tier]);
       // Anime filtering is useful at 1:1 too, never downsample the decoded
       // source just to do it. At a reduced budget preserve native pixels.
-      if(mode==='anime'&&f*dpr>=.975)scale=Math.max(1,scale);
+      if(mode==='anime')scale=Math.max(1,scale);
       else if(!(scale>1.025))return null;
       const w=Math.min(Math.round(v.videoWidth*scale),v.videoWidth*4),
             h=Math.min(Math.round(v.videoHeight*scale),v.videoHeight*4);
@@ -277,7 +310,10 @@
          (mobile&&document.documentElement.classList.contains('ts-inline-pip')))return stop('Оригинал в системном плеере');
       if(!v.requestVideoFrameCallback && !window.requestAnimationFrame)return stop('Оригинал: устройство не поддерживается',true);
       if(dirty||!dims){dims=geometry();dirty=false;}
-      if(!dims)return stop(tier?'Оригинал: не хватает скорости':'Оригинал: увеличивать не нужно',tier>0);
+      if(!dims){
+        if(mode==='anime')return stop(v.videoWidth*v.videoHeight>(mobile?3686400:8294400)?'Оригинал: кадр превышает бюджет устройства':'Ожидание видимого кадра');
+        return stop(tier?'Оригинал: не хватает скорости':'Оригинал: увеличивать не нужно',tier>0);
+      }
       try{
         const first=!gpu;
         if(first){
@@ -304,7 +340,8 @@
         overlay.style.setProperty('--split',split*100+'%');
         leftLabel.hidden=split<.22;rightLabel.hidden=split>.78;
         rightLabel.textContent=mode==='anime'?'Anime Boost':'Обработка';
-        const text=v.videoWidth+'×'+v.videoHeight+' → '+w+'×'+h;
+        const scaled=w>v.videoWidth||h>v.videoHeight;
+        const text=mode==='anime'&&!scaled ? 'Улучшение без увеличения · '+w+'×'+h : v.videoWidth+'×'+v.videoHeight+' → '+w+'×'+h;
         message(text+(tier?' · снижена нагрузка':mode==='anime'?' · GPU, не ИИ':''));
         schedule();
       }catch(e){stop(e?.name==='SecurityError'?'Оригинал: источник не разрешает обработку':'Оригинал: GPU недоступен',true);}
@@ -312,6 +349,7 @@
     function refresh(){dirty=true;cancel();paint();}
     function reset(){blocked='';encrypted=!!v.mediaKeys;dims=null;dirty=true;release();resetPower();if(mode!=='off')message('Ожидание кадра');}
     listen(select,'change',()=>{mode=select.value;try{localStorage.setItem(KEY,mode);}catch{}blocked='';release();resetPower();refresh();});
+    listen(window,'tsuzuki:picturechange',()=>{try{const next=localStorage.getItem(KEY);if(MODES.includes(next)&&next!==mode){select.value=next;select.dispatchEvent(new Event('change'));}}catch{}});
     listen(compare,'click',()=>{if(compare.disabled)return;comparing=!comparing;syncCompare(true);if(comparing)setSplit(.5);else queuePaint();});
     listen(range,'input',()=>{setSplit(Number(range.value)/100);});
     listen(range,'keydown',e=>e.stopPropagation());

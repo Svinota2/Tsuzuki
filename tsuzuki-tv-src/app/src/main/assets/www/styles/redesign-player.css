@@ -173,3 +173,12 @@
 
 /* Local, edition-specific OP controls; provider iframe has no external seek. */
 .ts-op-editor{margin:8px 0;color:var(--text);max-width:100%}.ts-op-editor[hidden]{display:none!important}.ts-op-editor summary{cursor:pointer;font-weight:600}.ts-op-editor form{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.ts-op-editor label{display:grid;gap:3px;font-size:.85rem}.ts-op-editor .input{width:7em;max-width:100%}.ts-op-editor p,.ts-op-editor [role=status]{font-size:.875rem;line-height:1.4}
+
+/* Skip assistant: one action, explicit choices only on demand. */
+.ts-intro-dialog{color:#f5efff;background:#201b2b;border:1px solid #625471;border-radius:18px;padding:1.15rem;max-width:min(23rem,88vw);box-shadow:0 12px 48px #0009}
+.ts-intro-dialog::backdrop{background:#090610ad}
+.ts-intro-dialog p{color:#cec5db;margin:.55rem 0 1rem}
+.ts-intro-dialog>div{display:flex;flex-wrap:wrap;gap:.45rem}
+.ts-intro-dialog button{background:#322a40;color:#f5efff;border:1px solid #665674;border-radius:12px;padding:.5rem .85rem;min-height:44px}
+.ts-intro-fs{position:absolute!important;z-index:6;bottom:4.2rem;right:1rem}
+[data-intro-assist][hidden]{display:none!important}

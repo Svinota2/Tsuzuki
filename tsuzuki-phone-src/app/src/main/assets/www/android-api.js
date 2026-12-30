@@ -303,15 +303,20 @@
     } : undefined,
     episodeActions: !!(B && typeof B.openTrackedEpisode === 'function'),
     openDirectVideo: function (url, opts) {
+      var picture=-1;
+      try { picture=['off','auto','clear','anime'].indexOf(localStorage.getItem('tsuzuki:upscale:v1')); } catch (_) {}
+      var entries=opts && Array.isArray(opts.qualities) ? opts.qualities : [];
+      var sourceOptions=JSON.stringify(picture<0 ? entries : {qualities:entries,pictureMode:picture});
       if (opts && opts.trackProgress && B && typeof B.openTrackedEpisode === 'function') {
-        return call('openTrackedEpisode', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0,
-          opts.canNext === true, JSON.stringify((opts.cues||[]).slice(0,65)));
+        return call('openTrackedEpisode', url, opts.title || '', sourceOptions, Number(opts.positionMs) || 0,
+          opts.canNext === true, JSON.stringify((opts.cueLookup && (opts.cues||[]).length<65?[{cueLookup:opts.cueLookup}]:[]).concat(opts.cues||[]).slice(0,65)));
       }
       if (opts && opts.trackProgress && typeof B.openTrackedVideo === 'function') {
-        return call('openTrackedVideo', url, opts.title || '', JSON.stringify(opts.qualities || []), Number(opts.positionMs) || 0);
+        return call('openTrackedVideo', url, opts.title || '', sourceOptions, Number(opts.positionMs) || 0);
       }
-      if (opts && (opts.qualities || opts.openingStop)) {
-        B.openDirectVideoEx(url, opts.title || '', Number(opts.openingStart) || 0, Number(opts.openingStop) || 0, JSON.stringify(opts.qualities || []));
+      if (picture>=0 || (opts && (opts.qualities || opts.openingStop))) {
+        opts=opts || {};
+        B.openDirectVideoEx(url, opts.title || '', Number(opts.openingStart) || 0, Number(opts.openingStop) || 0, sourceOptions);
       } else {
         B.openDirectVideo(url);
       }

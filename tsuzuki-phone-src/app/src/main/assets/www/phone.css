@@ -1,3 +1,45 @@
+/* Compact account overview. Scope to the phone profile; keep all actions reachable. */
+.account-page .account-page-head { margin:0 0 10px; padding:0; }
+.account-page .account-page-title { width:100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px; }
+.account-page .account-page-title .page-title { margin:0; font-size:clamp(23px,6vw,29px); }
+.account-page .account-sync-badge { margin:0; border:0; padding:3px 0; gap:7px; color:var(--text-2); font-size:.75rem; line-height:1.35; }
+.account-page .account-sync-badge::before { flex:none; width:6px; height:6px; background:var(--text-3); box-shadow:none; }
+.account-page .account-sync-badge[data-sync-state=ready]::before { background:var(--good); }
+.account-page .account-sync-badge[data-sync-state=warn]::before { background:var(--warn); }
+.account-page .account-feedback:empty { min-height:0; margin:0; }
+.account-page .account-box { padding:12px; }
+.account-page .account-profile { display:grid; grid-template-columns:48px minmax(0,1fr) 44px 44px; align-items:center; gap:4px; padding:2px 0 8px; border:0; }
+.account-page .account-avatar { width:46px; height:46px; min-height:44px; padding:0; border-radius:15px; box-shadow:none; }
+.account-page .account-who { padding-inline:4px; }
+.account-page .account-overline { font-size:.68rem; font-weight:550; letter-spacing:.02em; text-transform:none; line-height:1.25; }
+.account-page .account-who h3 { margin:2px 0 0; font-size:1.18rem; line-height:1.2; overflow-wrap:anywhere; }
+.account-page .account-profile .btn { display:grid; place-items:center; width:44px; min-width:44px; height:44px; min-height:44px; margin:0; padding:0; border:0; border-radius:12px; background:transparent; color:var(--text-2); font-size:0; }
+.account-page .account-profile .btn:active,.account-page .profile-more[aria-expanded=true] { color:var(--accent); background:var(--panel-2); }
+.account-page .profile-more::after { content:'⋯'; font:700 23px/1 system-ui; }
+.account-page .profile-refresh::after { content:''; width:19px; height:19px; background:currentColor; -webkit-mask:var(--profile-refresh-svg) center/contain no-repeat; mask:var(--profile-refresh-svg) center/contain no-repeat; --profile-refresh-svg:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 5v5h-5M20 10a8 8 0 1 0 0 5'/%3E%3C/svg%3E"); }
+.account-page .account-stats { display:grid; margin:4px 0 8px; padding:9px 0; gap:0; border-radius:12px; background:var(--panel-2); }
+.account-page .account-stat { background:transparent; padding:0 8px; text-align:center; border:0; border-radius:0; min-width:0; }
+.account-page .account-stat + .account-stat { border-inline-start:1px solid var(--line); }
+.account-page .account-stat strong { font-size:1.06rem; font-variant-numeric:tabular-nums; }
+.account-page .account-stat span { display:block; margin-top:3px; font-size:.71rem; line-height:1.25; overflow-wrap:anywhere; }
+.account-page .account-toolbar[hidden] { display:none; }
+.account-page .account-toolbar:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); gap:5px; margin:8px 0; }
+.account-page .account-toolbar .btn { padding:6px 9px; min-height:44px; line-height:1.3; overflow-wrap:anywhere; white-space:normal; min-width:0; }
+.account-page .account-toolbar .profile-logout { color:var(--text); }
+.account-page .account-friends { margin:0 0 8px; padding:0; border:0; border-bottom:1px solid var(--line); }
+.account-page .profile-friends-toggle { display:flex; align-items:center; min-height:44px; gap:8px; cursor:pointer; font-weight:650; list-style:none; color:var(--text); }
+.account-page .profile-friends-toggle::-webkit-details-marker { display:none; }
+.account-page .profile-friends-toggle::after { content:''; width:7px; height:7px; border:solid currentColor; border-width:0 1.7px 1.7px 0; transform:rotate(45deg); margin:-4px 8px 0 2px; color:var(--text-2); }
+.account-page .account-friends[open] .profile-friends-toggle::after { transform:rotate(225deg); margin-top:4px; }
+.account-page .profile-friends-count { margin-inline-start:auto; font-size:.78rem; color:var(--text-2); font-weight:550; }
+.account-page .friend-profile:empty { display:none; }
+.account-page .friend-search { display:flex; flex-direction:row; gap:6px; align-items:stretch; }
+.account-page .friend-search .btn { width:auto; flex:none; }
+.account-page .account-friends :is(input, select, button) { min-height:44px; }
+.account-page .friend-setting-label select { min-width:0; max-width:100%; }
+.account-page .account-friends[open] { padding-bottom:9px; }
+.account-page :is(.profile-friends-toggle,.profile-more,.profile-refresh):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+
 /* ============================================================
    ТЕЛЕФОННАЯ РАСКЛАДКА TSUZUKI.
    Переписана в 1.8.2: мобильный дизайн в духе Anixart / AnimeOn —
@@ -672,3 +714,30 @@ html.ts-android-insets .app > .sidebar { padding-bottom: 5px; }
 .parts-refresh { min-height:44px; padding:0 10px; border:0; background:transparent; color:var(--accent); font:inherit; font-size:.875rem; cursor:pointer; }
 .parts-refresh:disabled { opacity:.65; }
 .season-head .season-filter-btn { min-height:44px; }
+
+/* Compact cloud library. Browse the list first; edit only the chosen title. */
+.account-page .compact-shelf {display:grid;grid-template-columns:minmax(0,1fr);gap:0;min-width:0;margin-top:12px}
+.account-page .compact-shelf-heading {display:flex;align-items:center;gap:8px;margin:0;padding:4px 0 7px;font-size:16px;line-height:1.35}
+.compact-shelf .compact-shelf-total {font-size:12px;color:var(--text-2);font-weight:550;font-variant-numeric:tabular-nums}
+.account-page .compact-shelf .account-cloud-card {display:block;min-width:0;padding:0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;contain-intrinsic-size:auto 68px}
+.compact-shelf .compact-shelf-toggle {display:grid;grid-template-columns:34px minmax(0,1fr) 12px;gap:10px;align-items:center;width:100%;min-height:60px;padding:8px 2px;border:0;border-radius:6px;appearance:none;background:transparent;box-shadow:none;color:var(--text);font:inherit;text-align:start;cursor:pointer}
+.compact-shelf .compact-shelf-toggle:active {background:var(--panel-2)}
+.compact-shelf .account-cloud-poster {display:block;width:34px;height:48px;object-fit:cover;border-radius:6px;background:var(--panel-2)}
+.compact-shelf span.account-cloud-poster {background:linear-gradient(150deg,var(--panel-2),var(--accent-2,var(--panel-3)))}
+.compact-shelf .account-cloud-content {display:grid;gap:3px;align-content:center;min-width:0}
+.compact-shelf .account-cloud-title {font-size:14px;line-height:1.23;font-weight:650;letter-spacing:normal;overflow-wrap:anywhere}
+.compact-shelf .compact-shelf-sub {display:flex;flex-flow:row wrap;align-items:center;column-gap:9px;row-gap:2px;color:var(--text-2);font-size:12px;line-height:1.35}
+.compact-shelf .compact-shelf-status {display:inline-flex;align-items:center;gap:5px}
+.compact-shelf .compact-shelf-status::before {content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--shelf-status,var(--accent))}
+.compact-shelf .compact-shelf-episodes {white-space:nowrap;font-variant-numeric:tabular-nums}
+.compact-shelf .compact-shelf-chevron {width:8px;height:8px;justify-self:center;border:solid var(--text-2);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
+.compact-shelf .compact-shelf-toggle[aria-expanded=true] .compact-shelf-chevron {transform:rotate(225deg);margin-top:4px}
+.compact-shelf .compact-shelf-editor {padding:2px 2px 8px}
+.compact-shelf .compact-shelf-editor[hidden] {display:none!important}
+.compact-shelf .account-cloud-meta {display:flex;flex-flow:row wrap;align-items:center;gap:6px}
+.compact-shelf .account-cloud-meta select {flex:1 1 124px;width:auto;min-width:min(124px,100%);height:44px;min-height:44px;max-width:100%;padding:0 8px;font-size:13px;border-radius:10px}
+.compact-shelf .account-cloud-actions {display:flex;align-items:center;gap:0;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;max-width:100%}
+.compact-shelf .account-cloud-actions .btn {padding:0;min-width:44px;height:44px;min-height:44px;font-size:17px;border:none;background:transparent}
+.compact-shelf .account-count {min-width:0;padding:0 2px;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+.compact-shelf .compact-shelf-error:not(:empty) {display:block;margin:6px 0 0;color:var(--text);font-size:13px}
+.compact-shelf :is(button,select):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}

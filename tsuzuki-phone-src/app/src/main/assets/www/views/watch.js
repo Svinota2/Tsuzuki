@@ -1,4 +1,4 @@
-import { bindArrows, jump, openingTarget, matchOpeningCut, readMyOpening, attachOpeningEditor } from '../seek-input.js';
+import { bindIntroAssist, bindArrows, jump, openingTarget, matchOpeningCut, readMyOpening, attachOpeningEditor } from '../seek-input.js';
 import { bindInlinePip } from '../inline-pip.js';
 // ============================================================
 //  ОНЛАЙН-ПРОСМОТР (Kodik).
@@ -344,6 +344,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     </div>`;
 
   const page = root.querySelector('.player-page');
+  const theatreStage = window.TsuzukiStage?.bind(page);
   const iframe = page.querySelector('#kodik');
   const loading = page.querySelector('#loading');
   // ДОБАВЛЕНО В 1.9.0: свой плеер Kodik — без рекламы, со скачиванием
@@ -396,6 +397,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     if (mode !== 'inline') leaveUpscale();
     clearTimeout(frameRetryTimer);
     playbackMode = mode;
+    introAssist?.draw();
     const edit=page.querySelector('[data-opening-editor]');if(edit)edit.hidden=movie||!['inline','native'].includes(mode);
     if (mode !== 'inline') { inlineOpening.hidden = true; inlineNext.hidden = true; pip.clear(); }
     page.querySelector('[data-kodik-recovery]').hidden = true;
@@ -485,13 +487,26 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     changed:row=>{myOpening=row;drawInlineActions();}});
   // A personal OP is explicit and scoped to this cut. Other runtimes stay untouched.
   const nativeCuts=rows=>{
+    rows=[...rows,...(introAssist?.rows()||[])];
     if(!myOpening)return rows;
     const chosen=myOpening, d=chosen.durationMs, same=matchOpeningCut(rows,d);
-    return [{durationMs:d,openStartMs:chosen.openStartMs,openEndMs:chosen.openEndMs,endingStartMs:same?.endingStartMs??null,endingEndMs:same?.endingEndMs??null},
+    return [{personal:true,durationMs:d,openStartMs:chosen.openStartMs,openEndMs:chosen.openEndMs,endingStartMs:same?.endingStartMs??null,endingEndMs:same?.endingEndMs??null},
       ...rows.filter(r=>Math.abs(r.durationMs-d)>1000)];
   };
   const liveInline = () => !!kodikPlayer?.liveTracker?.isLive?.();
   const canStep = () => playbackMode === 'inline' && progressLoaded && !disposed;
+  const cueLookup=()=> !manual && !movie && Number.isSafeInteger(Number(anime.malId)) && Number(anime.malId)>0 &&
+    currentEp.cueTitleId===String(id) && currentEp.season===1 && currentTr.episodes.every(e=>e.season===1) &&
+    Number.isSafeInteger(currentEp.episode) && currentEp.episode>0 && currentEp.episode<=Number(anime.episodes||anime.episodesAired)
+    ? {malId:Number(anime.malId),episode:currentEp.episode,verifiedMapping:true}:null;
+  const introAssist=bindIntroAssist(page,page.querySelector('.player-bar'),{
+    media:ownVideo,ready:()=>!movie && canStep(),live:liveInline,key:opKey,rows:()=>inlineCues,
+    known:()=>matchOpeningCut(nativeCuts(inlineCues),ownVideo().duration*1000)?.openEndMs!=null,
+    query:async d=>{const q=cueLookup();if(!q)return [];
+      const {fetchEpisodeCueCandidates}=await import('../api/episode-cues.js');
+      return fetchEpisodeCueCandidates({...q,durationSeconds:d});},onRows:drawInlineActions
+  });
+
   const pip = bindInlinePip({
     page, video:ownVideo,
     ready:() => canStep() && iframe.hidden && !openingNative,
@@ -951,7 +966,7 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
     const cues = window.api.episodeActions ? await episodeCues(startEp,startTr) : [];
     if (disposed || seq !== nativeRequest || startVersion !== requestVersion || startEp !== currentEp) return;
     const result = await window.api.openDirectVideo(quality.url, {
-      canNext, cues:nativeCuts(cues),
+      canNext, cues:nativeCuts(cues), cueLookup:window.api.episodeActions || window.api.openingActions ? cueLookup():null,
       trackProgress: true,
       positionMs: startPosition,
       title: label,
@@ -1238,6 +1253,8 @@ export async function render(root, [id, trParam, seasonParam, epParam]) {
   select(currentTr, startIndex);
 
   return () => {
+    theatreStage?.destroy();
+    introAssist.stop();
     saveWatchProgress(true);
     disposed = true;
     leaveUpscale();
